@@ -2,9 +2,8 @@ class_name CombatUI
 extends Control
 
 ## 3D 던전 화면 위 투명 오버레이 형태의 임시 전투 UI 및 코드 기반 타격 피드백.
-## - 상단 중앙: 최대 3체의 적 슬롯 (PNG 또는 ColorRect 폴백, 타겟 선택, 피격 플래시/흔들림)
-## - 중단 하부: 커맨드 패널 ([공격], [방어], [도주], [취소])
-## - 하단(MessageLogUI 위): 6인 파티 상태 바 (HP, EXP, 입력 차례 하이라이트, 피격 플래시)
+## - 통일된 키보드 조작: 방향키/WASD 커서 이동 + Enter 확인 + Space 취소(타겟 취소 / 이전 파티원)
+## - 마우스 클릭 및 1~3 숫자키 타겟 지정 병행 지원
 
 @export var game_state: GameState
 @export var party_manager: PartyManager
@@ -20,6 +19,7 @@ const PANEL_BORDER_DEAD: Color = Color(0.32, 0.20, 0.22, 0.75)
 
 var _selecting_target: bool = false
 var _selected_target_index: int = -1
+var _selected_cmd_index: int = 0
 
 var _enemy_container: HBoxContainer
 var _enemy_slots: Array[Dictionary] = []
@@ -30,6 +30,7 @@ var _attack_btn: Button
 var _defend_btn: Button
 var _flee_btn: Button
 var _cancel_btn: Button
+var _command_buttons: Array[Button] = []
 
 var _party_container: HBoxContainer
 var _party_cards: Array[Dictionary] = []
@@ -45,10 +46,10 @@ func _ready() -> void:
 	_refresh_party_cards()
 
 
-func _unhandled_input(event: InputEvent) -> void:
+func _input(event: InputEvent) -> void:
 	if not visible or combat_manager == null:
 		return
-	if combat_manager.phase != CombatManager.Phase.INPUT_PHASE:
+	if game_state != null and game_state.current_mode != GameState.Mode.COMBAT:
 		return
 	if not (event is InputEventKey):
 		return
@@ -57,8 +58,26 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not key_ev.pressed or key_ev.echo:
 		return
 
+	# 실행/종료 단계에서는 UI 키 입력을 모두 소비해 중복 입력 방지
+	if combat_manager.phase != CombatManager.Phase.INPUT_PHASE:
+		if _is_ui_control_key(key_ev.physical_keycode):
+			get_viewport().set_input_as_handled()
+		return
+
 	if _selecting_target:
 		match key_ev.physical_keycode:
+			KEY_LEFT, KEY_UP, KEY_A, KEY_W:
+				_move_target_cursor(-1)
+				get_viewport().set_input_as_handled()
+			KEY_RIGHT, KEY_DOWN, KEY_D, KEY_S:
+				_move_target_cursor(1)
+				get_viewport().set_input_as_handled()
+			KEY_ENTER, KEY_KP_ENTER:
+				_try_select_enemy_target(_selected_target_index)
+				get_viewport().set_input_as_handled()
+			KEY_SPACE, KEY_ESCAPE:
+				_set_target_selection_mode(false)
+				get_viewport().set_input_as_handled()
 			KEY_1, KEY_KP_1:
 				_try_select_enemy_target(0)
 				get_viewport().set_input_as_handled()
@@ -68,13 +87,30 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_3, KEY_KP_3:
 				_try_select_enemy_target(2)
 				get_viewport().set_input_as_handled()
-			KEY_ESCAPE:
-				_set_target_selection_mode(false)
-				get_viewport().set_input_as_handled()
 	else:
-		if key_ev.physical_keycode == KEY_ESCAPE and combat_manager.can_cancel_command():
-			combat_manager.cancel_previous_command()
-			get_viewport().set_input_as_handled()
+		match key_ev.physical_keycode:
+			KEY_LEFT, KEY_UP, KEY_A, KEY_W:
+				_move_command_cursor(-1)
+				get_viewport().set_input_as_handled()
+			KEY_RIGHT, KEY_DOWN, KEY_D, KEY_S:
+				_move_command_cursor(1)
+				get_viewport().set_input_as_handled()
+			KEY_ENTER, KEY_KP_ENTER:
+				_activate_selected_command()
+				get_viewport().set_input_as_handled()
+			KEY_SPACE, KEY_ESCAPE:
+				if combat_manager.can_cancel_command():
+					combat_manager.cancel_previous_command()
+				get_viewport().set_input_as_handled()
+
+
+func _is_ui_control_key(keycode: int) -> bool:
+	return keycode in [
+		KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN,
+		KEY_W, KEY_A, KEY_S, KEY_D,
+		KEY_ENTER, KEY_KP_ENTER, KEY_SPACE, KEY_ESCAPE,
+		KEY_1, KEY_2, KEY_3, KEY_KP_1, KEY_KP_2, KEY_KP_3,
+	]
 
 
 func _connect_signals() -> void:
@@ -152,21 +188,23 @@ func _build_layout() -> void:
 	_prompt_label.add_theme_color_override("font_color", Color(0.96, 0.94, 0.84))
 	cmd_hbox.add_child(_prompt_label)
 
-	_attack_btn = _create_cmd_button("공격")
+	_attack_btn = _create_cmd_button("공격", 0)
 	_attack_btn.pressed.connect(_on_attack_pressed)
 	cmd_hbox.add_child(_attack_btn)
 
-	_defend_btn = _create_cmd_button("방어")
+	_defend_btn = _create_cmd_button("방어", 1)
 	_defend_btn.pressed.connect(_on_defend_pressed)
 	cmd_hbox.add_child(_defend_btn)
 
-	_flee_btn = _create_cmd_button("도주")
+	_flee_btn = _create_cmd_button("도주", 2)
 	_flee_btn.pressed.connect(_on_flee_pressed)
 	cmd_hbox.add_child(_flee_btn)
 
-	_cancel_btn = _create_cmd_button("취소")
+	_cancel_btn = _create_cmd_button("취소", 3)
 	_cancel_btn.pressed.connect(_on_cancel_pressed)
 	cmd_hbox.add_child(_cancel_btn)
+
+	_command_buttons = [_attack_btn, _defend_btn, _flee_btn, _cancel_btn]
 
 	# 3. 하단 6인 파티 상태 바 (MessageLogUI 바로 위)
 	_party_container = HBoxContainer.new()
@@ -190,11 +228,18 @@ func _build_layout() -> void:
 		_party_container.add_child(card["panel"])
 
 
-func _create_cmd_button(label_text: String) -> Button:
+func _create_cmd_button(label_text: String, btn_index: int) -> Button:
 	var btn: Button = Button.new()
 	btn.text = label_text
 	btn.custom_minimum_size = Vector2(74.0, 34.0)
 	btn.add_theme_font_size_override("font_size", 14)
+	btn.add_theme_stylebox_override("focus", _make_focus_style())
+	btn.focus_entered.connect(func() -> void: _selected_cmd_index = btn_index)
+	btn.mouse_entered.connect(func() -> void:
+		if not btn.disabled and not _selecting_target:
+			_selected_cmd_index = btn_index
+			btn.grab_focus()
+	)
 	return btn
 
 
@@ -386,25 +431,101 @@ func _make_panel_style(border_color: Color, bg_color: Color = PANEL_BG) -> Style
 	return style
 
 
+func _make_focus_style() -> StyleBoxFlat:
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = Color(0.24, 0.28, 0.38, 0.94)
+	style.border_color = PANEL_BORDER_ACTIVE
+	style.border_width_left = 2
+	style.border_width_top = 2
+	style.border_width_right = 2
+	style.border_width_bottom = 2
+	style.corner_radius_top_left = 4
+	style.corner_radius_top_right = 4
+	style.corner_radius_bottom_left = 4
+	style.corner_radius_bottom_right = 4
+	return style
+
+
+func _focus_attack_command() -> void:
+	if not visible or _selecting_target:
+		return
+	if combat_manager == null or combat_manager.phase != CombatManager.Phase.INPUT_PHASE:
+		return
+	_selected_cmd_index = 0
+	if _attack_btn != null and not _attack_btn.disabled:
+		_attack_btn.grab_focus()
+
+
+func _release_command_focus() -> void:
+	for btn: Button in _command_buttons:
+		if btn.has_focus():
+			btn.release_focus()
+
+
+func _move_command_cursor(step: int) -> void:
+	var count: int = _command_buttons.size()
+	if count == 0:
+		return
+
+	for offset: int in range(1, count + 1):
+		var candidate: int = posmod(_selected_cmd_index + step * offset, count)
+		if not _command_buttons[candidate].disabled:
+			_selected_cmd_index = candidate
+			_command_buttons[candidate].grab_focus()
+			return
+
+
+func _activate_selected_command() -> void:
+	if _selected_cmd_index < 0 or _selected_cmd_index >= _command_buttons.size():
+		return
+	var btn: Button = _command_buttons[_selected_cmd_index]
+	if not btn.disabled:
+		btn.pressed.emit()
+
+
+func _move_target_cursor(step: int) -> void:
+	if combat_manager == null:
+		return
+	var alive_indices: Array[int] = combat_manager.get_alive_enemy_indices()
+	if alive_indices.is_empty():
+		return
+
+	var pos: int = alive_indices.find(_selected_target_index)
+	if pos < 0:
+		_selected_target_index = alive_indices[0]
+	else:
+		_selected_target_index = alive_indices[posmod(pos + step, alive_indices.size())]
+
+	_refresh_enemy_slots()
+
+
 func _on_mode_changed(new_mode: GameState.Mode) -> void:
 	visible = (new_mode == GameState.Mode.COMBAT)
 	if not visible:
 		_selecting_target = false
 		_selected_target_index = -1
+		_release_command_focus()
 
 
 func _on_combat_started(enemies: Array) -> void:
 	_selecting_target = false
 	_selected_target_index = -1
+	_selected_cmd_index = 0
 	_rebuild_enemy_slots(enemies)
 	visible = true
 	_refresh_all()
+	call_deferred("_focus_attack_command")
 
 
-func _on_input_member_changed(_member_index: int) -> void:
+func _on_input_member_changed(member_index: int) -> void:
 	_selecting_target = false
 	_selected_target_index = -1
+	_selected_cmd_index = 0
 	_refresh_all()
+	if member_index >= 0:
+		call_deferred("_focus_attack_command")
+	else:
+		_release_command_focus()
 
 
 func _on_combat_state_changed() -> void:
@@ -414,6 +535,7 @@ func _on_combat_state_changed() -> void:
 func _on_combat_ended(_result: String) -> void:
 	_selecting_target = false
 	_selected_target_index = -1
+	_release_command_focus()
 	visible = false
 
 
@@ -481,9 +603,14 @@ func _try_select_enemy_target(slot_idx: int) -> void:
 
 func _set_target_selection_mode(enabled: bool) -> void:
 	_selecting_target = enabled
-	if not enabled:
+	if enabled:
+		_release_command_focus()
+	else:
 		_selected_target_index = -1
+		_selected_cmd_index = 0
 	_refresh_all()
+	if not enabled:
+		call_deferred("_focus_attack_command")
 
 
 func _refresh_all() -> void:
@@ -510,6 +637,11 @@ func _refresh_enemy_slots() -> void:
 
 		var alive: bool = enemy.is_alive()
 		key_hint.visible = _selecting_target and alive
+		if _selecting_target and i == _selected_target_index and alive:
+			key_hint.text = "▶ [%d] ◀" % (i + 1)
+		else:
+			key_hint.text = "[%d]" % (i + 1)
+
 		panel.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if (_selecting_target and alive) else Control.CURSOR_ARROW
 
 		if not alive:
@@ -573,13 +705,13 @@ func _refresh_command_panel() -> void:
 		return
 
 	if _selecting_target:
-		_prompt_label.text = "%s: 공격 대상 선택 (적 클릭 또는 1~3 키)" % active_name
+		_prompt_label.text = "%s: 대상 선택 (←/→ + Enter, Space 취소)" % active_name
 		_attack_btn.disabled = true
 		_defend_btn.disabled = true
 		_flee_btn.disabled = true
 		_cancel_btn.disabled = false
 	else:
-		_prompt_label.text = "[라운드 %d] %s의 행동 선택" % [combat_manager.round_number, active_name]
+		_prompt_label.text = "[라운드 %d] %s 행동 선택 (Enter 확인, Space 취소)" % [combat_manager.round_number, active_name]
 		_attack_btn.disabled = false
 		_defend_btn.disabled = false
 		_flee_btn.disabled = false
@@ -596,11 +728,9 @@ func _on_enemy_damaged(enemy_index: int, _damage: int, defeated: bool) -> void:
 
 	var tween: Tween = create_tween()
 	tween.set_parallel(true)
-	# 짧은 흰색/붉은색 플래시
 	tween.tween_property(visual_root, "modulate", Color(2.0, 0.45, 0.45, 1.0), 0.04)
 	tween.chain().tween_property(visual_root, "modulate", Color.WHITE, 0.14)
 
-	# 좌우 미세 흔들림 (약 0.18초)
 	var shake_tween: Tween = create_tween()
 	shake_tween.tween_property(visual_root, "position:x", -10.0, 0.045)
 	shake_tween.tween_property(visual_root, "position:x", 10.0, 0.045)

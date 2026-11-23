@@ -57,6 +57,15 @@ const FLOORS: Dictionary = {
 			[1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], # 19
 		],
 		"events": {
+			Vector2i(1, 1): {
+				"id": "b1f_town_exit_01",
+				"type": "town_exit",
+				"trigger": "on_interact",
+				"once": false,
+				"data": {
+					"text": "지상의 트레보르의 마을로 귀환했습니다.",
+				},
+			},
 			Vector2i(1, 2): {
 				"id": "b1f_encounter_test_01",
 				"type": "encounter",

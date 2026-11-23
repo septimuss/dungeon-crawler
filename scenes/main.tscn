@@ -1,4 +1,4 @@
-[gd_scene load_steps=12 format=3]
+[gd_scene load_steps=14 format=3]
 
 [ext_resource type="Script" path="res://scripts/game_state.gd" id="1_state"]
 [ext_resource type="Script" path="res://scripts/dungeon_builder.gd" id="2_dungeon"]
@@ -9,6 +9,8 @@
 [ext_resource type="Script" path="res://scripts/party_manager.gd" id="7_party"]
 [ext_resource type="Script" path="res://scripts/combat/combat_manager.gd" id="8_combat"]
 [ext_resource type="Script" path="res://scripts/combat/combat_ui.gd" id="9_combat_ui"]
+[ext_resource type="Script" path="res://scripts/save_manager.gd" id="10_save"]
+[ext_resource type="Script" path="res://scripts/town/town_ui.gd" id="11_town_ui"]
 
 [sub_resource type="Environment" id="Environment_dungeon"]
 background_mode = 1
@@ -46,6 +48,11 @@ script = ExtResource("1_state")
 
 [node name="PartyManager" type="Node" parent="."]
 script = ExtResource("7_party")
+
+[node name="SaveManager" type="Node" parent="." node_paths=PackedStringArray("party_manager", "game_state")]
+script = ExtResource("10_save")
+party_manager = NodePath("../PartyManager")
+game_state = NodePath("../GameState")
 
 [node name="DungeonBuilder" type="Node3D" parent="." node_paths=PackedStringArray("game_state")]
 script = ExtResource("2_dungeon")
@@ -170,3 +177,18 @@ layout_mode = 2
 theme_override_font_sizes/normal_font_size = 15
 bbcode_enabled = false
 scroll_following = true
+
+[node name="TownUI" type="Control" parent="DebugHUD" node_paths=PackedStringArray("game_state", "party_manager", "save_manager", "dungeon_builder", "player_controller", "message_log")]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("11_town_ui")
+game_state = NodePath("../../GameState")
+party_manager = NodePath("../../PartyManager")
+save_manager = NodePath("../../SaveManager")
+dungeon_builder = NodePath("../../DungeonBuilder")
+player_controller = NodePath("../../PlayerController")
+message_log = NodePath("../MessageLogUI")

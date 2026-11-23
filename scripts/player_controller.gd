@@ -46,12 +46,47 @@ func _ready() -> void:
 	_snap_transform()
 
 	if game_state != null:
-		game_state.mark_explored(floor_id, grid_pos)
+		if not game_state.mode_changed.is_connected(_on_mode_changed):
+			game_state.mode_changed.connect(_on_mode_changed)
+		if not game_state.is_in_town():
+			game_state.mark_explored(floor_id, grid_pos)
 
+	_sync_dungeon_hud_visibility()
 	_update_hud()
+
+	if message_log != null and (game_state == null or not game_state.is_in_town()):
+		message_log.add_message("%s에 입장했습니다." % MapData.get_floor_name(floor_id), COLOR_SYSTEM)
+
+
+func enter_dungeon(floor_id: int = MapData.START_FLOOR) -> void:
+	if game_state != null:
+		game_state.set_floor(floor_id)
+
+	if dungeon_builder != null and dungeon_builder.current_built_floor != floor_id:
+		dungeon_builder.build_floor(floor_id)
+
+	teleport_to(
+		MapData.get_floor_start_pos(floor_id),
+		MapData.get_floor_start_facing(floor_id)
+	)
+
+	if game_state != null:
+		game_state.set_mode(GameState.Mode.EXPLORE)
 
 	if message_log != null:
 		message_log.add_message("%s에 입장했습니다." % MapData.get_floor_name(floor_id), COLOR_SYSTEM)
+
+
+func _on_mode_changed(_new_mode: GameState.Mode) -> void:
+	_sync_dungeon_hud_visibility()
+
+
+func _sync_dungeon_hud_visibility() -> void:
+	var show_dungeon_ui: bool = game_state == null or not game_state.is_in_town()
+	if hud_label != null:
+		hud_label.visible = show_dungeon_ui
+	if message_log != null:
+		message_log.visible = show_dungeon_ui
 
 
 func _process(_delta: float) -> void:

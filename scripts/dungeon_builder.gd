@@ -160,6 +160,8 @@ func build_floor(floor_id: int) -> void:
 				stairs_up_quads += _add_stairs_marker(stairs_up_st, cx, cz)
 			else:
 				stairs_down_quads += _add_stairs_marker(stairs_down_st, cx, cz)
+		elif ev_type == "town_exit":
+			stairs_up_quads += _add_stairs_marker(stairs_up_st, cx, cz)
 		elif String(ev.get("trigger", "")) == "on_interact":
 			event_marker_quads += _add_event_plinth_marker(event_marker_st, cx, cz)
 

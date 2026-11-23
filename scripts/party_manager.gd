@@ -1,10 +1,14 @@
 class_name PartyManager
 extends Node
 
-## 초기 6인 파티 생성·보관, 생존/전멸 판정, 경험치 지급, 전멸 시 회복 처리.
+## 초기 6인 파티 생성·보관, 골드 관리, 생존/전멸 판정, 회복/부활 분리, 레벨업, 직렬화.
 
 signal party_updated()
+signal gold_changed(new_gold: int)
 
+const STARTING_GOLD: int = 100
+
+var gold: int = STARTING_GOLD
 var members: Array[CharacterData] = []
 
 
@@ -14,6 +18,7 @@ func _ready() -> void:
 
 
 func init_default_party() -> void:
+	gold = STARTING_GOLD
 	members.clear()
 	members.append(_create_member("fighter_1", "전사1", 42, 10, 9))
 	members.append(_create_member("fighter_2", "전사2", 38, 9, 11))
@@ -21,6 +26,7 @@ func init_default_party() -> void:
 	members.append(_create_member("rogue", "도적", 30, 9, 15))
 	members.append(_create_member("mage", "마법사", 24, 11, 10))
 	members.append(_create_member("priest", "승려", 32, 6, 8))
+	gold_changed.emit(gold)
 	party_updated.emit()
 
 
@@ -48,6 +54,30 @@ func is_wiped_out() -> bool:
 	return get_alive_members().is_empty()
 
 
+func has_dead_members() -> bool:
+	for member: CharacterData in members:
+		if not member.is_alive():
+			return true
+	return false
+
+
+func add_gold(amount: int) -> void:
+	if amount <= 0:
+		return
+	gold += amount
+	gold_changed.emit(gold)
+	party_updated.emit()
+
+
+func spend_gold(amount: int) -> bool:
+	if amount < 0 or gold < amount:
+		return false
+	gold -= amount
+	gold_changed.emit(gold)
+	party_updated.emit()
+	return true
+
+
 func grant_exp_to_alive(total_exp: int) -> int:
 	var alive: Array[CharacterData] = get_alive_members()
 	if alive.is_empty() or total_exp <= 0:
@@ -61,10 +91,97 @@ func grant_exp_to_alive(total_exp: int) -> int:
 	return per_member
 
 
-func heal_all() -> void:
+## 생존 파티원 HP 전액 회복 (추후 여관/사원 분리 대비)
+func heal_alive_members() -> int:
+	var count: int = 0
 	for member: CharacterData in members:
-		member.heal_full()
+		if member.is_alive() and member.chp < member.mhp:
+			member.heal_full()
+			count += 1
+	if count > 0:
+		party_updated.emit()
+	return count
+
+
+## 사망 파티원 부활 및 HP 전액 회복 (추후 사원 시설로 분리하기 쉽도록 별도 메서드 제공)
+func revive_dead_members() -> int:
+	var count: int = 0
+	for member: CharacterData in members:
+		if not member.is_alive():
+			member.heal_full()
+			count += 1
+	if count > 0:
+		party_updated.emit()
+	return count
+
+
+func heal_all() -> void:
+	heal_alive_members()
+	revive_dead_members()
 	party_updated.emit()
+
+
+## 여관 숙박 시 호출: 조건 충족 캐릭터 다중 레벨업 판정 및 결과 반환
+func try_level_up_all() -> Array[Dictionary]:
+	var results: Array[Dictionary] = []
+	for member: CharacterData in members:
+		if not member.is_alive():
+			continue
+		var levels_gained: int = 0
+		var total_mhp: int = 0
+		var total_atk: int = 0
+		var total_dex: int = 0
+		while member.can_level_up():
+			var gain: Dictionary = member.apply_level_up()
+			levels_gained += 1
+			total_mhp += int(gain.get("mhp_gain", 0))
+			total_atk += int(gain.get("atk_gain", 0))
+			total_dex += int(gain.get("dex_gain", 0))
+		if levels_gained > 0:
+			results.append({
+				"id": member.id,
+				"display_name": member.display_name,
+				"levels_gained": levels_gained,
+				"new_level": member.level,
+				"mhp_gain": total_mhp,
+				"atk_gain": total_atk,
+				"dex_gain": total_dex,
+			})
+
+	if not results.is_empty():
+		party_updated.emit()
+	return results
+
+
+func to_dict() -> Dictionary:
+	var party_arr: Array[Dictionary] = []
+	for member: CharacterData in members:
+		party_arr.append(member.to_dict())
+	return {
+		"gold": gold,
+		"party": party_arr,
+	}
+
+
+func from_dict(data: Dictionary) -> bool:
+	if not data.has("party") or not (data["party"] is Array):
+		return false
+
+	var raw_party: Array = data["party"]
+	if raw_party.is_empty():
+		return false
+
+	var loaded_members: Array[CharacterData] = []
+	for item: Variant in raw_party:
+		if not (item is Dictionary):
+			return false
+		loaded_members.append(CharacterData.from_dict(item as Dictionary))
+
+	members = loaded_members
+	gold = maxi(0, int(data.get("gold", STARTING_GOLD)))
+	gold_changed.emit(gold)
+	party_updated.emit()
+	return true
 
 
 func _create_member(

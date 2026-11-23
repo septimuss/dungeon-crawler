@@ -2,7 +2,7 @@ class_name GameState
 extends Node
 
 ## 게임 전역/씬 상태 관리 뼈대.
-## 향후 전투·대화·마을 화면 전환 시 입력 충돌을 막고, 층별 탐험/이벤트 완료 기록을 보존한다.
+## 초기 모드는 Mode.TOWN(마을 허브)이며, 층별 탐험/이벤트 완료 기록 보존 및 직렬화를 제공한다.
 
 enum Mode {
 	EXPLORE,
@@ -15,7 +15,7 @@ signal mode_changed(new_mode: Mode)
 signal floor_changed(new_floor: int)
 signal map_updated()
 
-var current_mode: Mode = Mode.EXPLORE
+var current_mode: Mode = Mode.TOWN
 var current_floor: int = MapData.START_FLOOR
 
 ## { floor_id: { Vector2i: true } }
@@ -31,6 +31,10 @@ func _ready() -> void:
 
 func is_exploring() -> bool:
 	return current_mode == Mode.EXPLORE
+
+
+func is_in_town() -> bool:
+	return current_mode == Mode.TOWN
 
 
 func set_mode(new_mode: Mode) -> void:
@@ -79,6 +83,65 @@ func mark_event_triggered(event_id: String) -> void:
 	if event_id.is_empty():
 		return
 	triggered_events[event_id] = true
+	map_updated.emit()
+
+
+func reset_progress() -> void:
+	explored_tiles.clear()
+	triggered_events.clear()
+	current_floor = MapData.START_FLOOR
+	_ensure_floor_bucket(current_floor)
+	floor_changed.emit(current_floor)
+	map_updated.emit()
+
+
+func to_dict() -> Dictionary:
+	var serialized_explored: Dictionary = {}
+	for floor_key: Variant in explored_tiles.keys():
+		var bucket: Dictionary = explored_tiles[floor_key]
+		var coords: Array = []
+		for pos_key: Variant in bucket.keys():
+			if pos_key is Vector2i:
+				var p: Vector2i = pos_key as Vector2i
+				coords.append([p.x, p.y])
+		serialized_explored[str(floor_key)] = coords
+
+	var serialized_events: Array[String] = []
+	for ev_id: Variant in triggered_events.keys():
+		serialized_events.append(String(ev_id))
+	serialized_events.sort()
+
+	return {
+		"explored_tiles": serialized_explored,
+		"triggered_events": serialized_events,
+	}
+
+
+func from_dict(data: Dictionary) -> void:
+	explored_tiles.clear()
+	triggered_events.clear()
+
+	var raw_explored: Variant = data.get("explored_tiles", {})
+	if raw_explored is Dictionary:
+		var exp_dict: Dictionary = raw_explored as Dictionary
+		for floor_str: Variant in exp_dict.keys():
+			var floor_id: int = int(str(floor_str))
+			var bucket: Dictionary = _ensure_floor_bucket(floor_id)
+			var coords: Variant = exp_dict[floor_str]
+			if coords is Array:
+				for pair: Variant in (coords as Array):
+					if pair is Array and (pair as Array).size() >= 2:
+						var arr: Array = pair as Array
+						bucket[Vector2i(int(arr[0]), int(arr[1]))] = true
+
+	var raw_events: Variant = data.get("triggered_events", [])
+	if raw_events is Array:
+		for ev_id: Variant in (raw_events as Array):
+			var id_str: String = String(ev_id)
+			if not id_str.is_empty():
+				triggered_events[id_str] = true
+
+	_ensure_floor_bucket(current_floor)
 	map_updated.emit()
 
 

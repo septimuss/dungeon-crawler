@@ -40,6 +40,8 @@ func try_trigger(floor_id: int, pos: Vector2i, trigger_type: String) -> bool:
 			_handle_message(data)
 		"stairs":
 			_handle_stairs(floor_id, data)
+		"town_exit":
+			_handle_town_exit(data)
 		"encounter":
 			_handle_encounter(data)
 		"npc", "trap":
@@ -77,6 +79,14 @@ func _handle_stairs(current_floor_id: int, data: Dictionary) -> void:
 	if message_log != null:
 		var floor_name: String = MapData.get_floor_name(target_floor)
 		message_log.add_message("계단을 이용해 %s(으)로 이동했습니다." % floor_name, COLOR_STAIRS)
+
+
+func _handle_town_exit(data: Dictionary) -> void:
+	if message_log != null:
+		var text: String = String(data.get("text", "지상의 트레보르의 마을로 귀환했습니다."))
+		message_log.add_message(text, COLOR_STAIRS)
+	if game_state != null:
+		game_state.set_mode(GameState.Mode.TOWN)
 
 
 func _handle_encounter(data: Dictionary) -> void:

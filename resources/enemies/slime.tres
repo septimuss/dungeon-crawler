@@ -10,5 +10,6 @@ mhp = 18
 atk = 4
 dex = 6
 exp_reward = 20
+gold_reward = 12
 fallback_texture_path = "res://assets/monsters/slime.png"
 fallback_color = Color(0.24, 0.62, 0.56, 1)

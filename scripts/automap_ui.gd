@@ -23,6 +23,7 @@ const PLAYER_COLOR: Color = Color(1.0, 0.35, 0.28, 1.0)
 const PLAYER_OUTLINE_COLOR: Color = Color(1.0, 0.96, 0.80, 1.0)
 
 @onready var title_label: Label = get_node_or_null("TitleLabel") as Label
+var _user_visible: bool = true
 
 
 func _ready() -> void:
@@ -34,23 +35,40 @@ func _ready() -> void:
 			game_state.map_updated.connect(_on_map_changed)
 		if not game_state.floor_changed.is_connected(_on_floor_changed):
 			game_state.floor_changed.connect(_on_floor_changed)
+		if not game_state.mode_changed.is_connected(_on_mode_changed):
+			game_state.mode_changed.connect(_on_mode_changed)
 
 	if player_controller != null:
 		if not player_controller.state_changed.is_connected(_on_player_state_changed):
 			player_controller.state_changed.connect(_on_player_state_changed)
 
+	_sync_visibility()
 	_update_title()
 	queue_redraw()
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if game_state != null and game_state.is_in_town():
+		return
 	if event.is_action_pressed(&"toggle_map") and not event.is_echo():
 		toggle_visibility()
 		get_viewport().set_input_as_handled()
 
 
 func toggle_visibility() -> void:
-	visible = not visible
+	_user_visible = not _user_visible
+	_sync_visibility()
+	if visible:
+		queue_redraw()
+
+
+func _sync_visibility() -> void:
+	var in_town: bool = game_state != null and game_state.is_in_town()
+	visible = (not in_town) and _user_visible
+
+
+func _on_mode_changed(_new_mode: GameState.Mode) -> void:
+	_sync_visibility()
 	if visible:
 		queue_redraw()
 
@@ -120,9 +138,9 @@ func _draw() -> void:
 				var ev: Dictionary = events[pos]
 				var ev_type: String = String(ev.get("type", ""))
 				var ev_center: Vector2 = cell_pos + Vector2(cell_size * 0.5, cell_size * 0.5)
-				if ev_type == "stairs":
+				if ev_type == "stairs" or ev_type == "town_exit":
 					var ev_data: Dictionary = ev.get("data", {})
-					var is_up: bool = String(ev_data.get("direction", "down")) == "up"
+					var is_up: bool = ev_type == "town_exit" or String(ev_data.get("direction", "down")) == "up"
 					var stair_color: Color = STAIRS_UP_COLOR if is_up else STAIRS_DOWN_COLOR
 					var stair_rect: Rect2 = Rect2(
 						cell_pos + Vector2(2.0, 2.0),

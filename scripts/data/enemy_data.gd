@@ -12,6 +12,7 @@ extends Resource
 @export var atk: int = 5
 @export var dex: int = 8
 @export var exp_reward: int = 25
+@export var gold_reward: int = 10
 @export var sprite_texture: Texture2D
 @export var fallback_texture_path: String = ""
 @export var fallback_color: Color = Color(0.32, 0.58, 0.42, 1.0)

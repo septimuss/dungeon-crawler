@@ -69,6 +69,7 @@ class EnemyInstance extends RefCounted:
 	var atk: int = 1
 	var dex: int = 1
 	var exp_reward: int = 0
+	var gold_reward: int = 0
 
 	func _init(source_data: EnemyData, slot: int, label_name: String) -> void:
 		data = source_data
@@ -79,6 +80,7 @@ class EnemyInstance extends RefCounted:
 		atk = source_data.atk
 		dex = source_data.dex
 		exp_reward = source_data.exp_reward
+		gold_reward = source_data.gold_reward
 
 	func is_alive() -> bool:
 		return chp > 0
@@ -472,18 +474,24 @@ func _finish_victory() -> void:
 	combat_state_changed.emit()
 
 	var total_exp: int = 0
+	var total_gold: int = 0
 	for enemy: EnemyInstance in enemies:
 		total_exp += enemy.exp_reward
+		total_gold += enemy.gold_reward
 
 	var per_member: int = party_manager.grant_exp_to_alive(total_exp)
-	_log("전투에서 승리했습니다! 생존 파티원 각자 경험치 +%d 획득 (총 %d EXP)." % [per_member, total_exp], COLOR_VICTORY)
+	party_manager.add_gold(total_gold)
+	_log(
+		"전투에서 승리했습니다! 생존 파티원 각자 경험치 +%d, 골드 +%d GOLD 획득 (총 %d EXP)." % [per_member, total_gold, total_exp],
+		COLOR_VICTORY
+	)
 
 	if action_delay > 0.0:
 		await get_tree().create_timer(action_delay).timeout
 		if not is_inside_tree():
 			return
 
-	_complete_combat_exit("victory")
+	_complete_combat_exit("victory", GameState.Mode.EXPLORE)
 
 
 func _finish_flee() -> void:
@@ -496,7 +504,7 @@ func _finish_flee() -> void:
 		if not is_inside_tree():
 			return
 
-	_complete_combat_exit("flee")
+	_complete_combat_exit("flee", GameState.Mode.EXPLORE)
 
 
 func _finish_defeat() -> void:
@@ -504,33 +512,18 @@ func _finish_defeat() -> void:
 	_defending_members.clear()
 	combat_state_changed.emit()
 
-	_log("파티가 전멸했습니다! 시작 지점으로 귀환합니다.", COLOR_DEFEAT)
+	_log("파티가 전멸했습니다! 구조대에 의해 마을로 이송됩니다.", COLOR_DEFEAT)
 
 	if action_delay > 0.0:
 		await get_tree().create_timer(action_delay).timeout
 		if not is_inside_tree():
 			return
 
-	if party_manager != null:
-		party_manager.heal_all()
-
-	var start_floor: int = MapData.START_FLOOR
-	if game_state != null:
-		game_state.set_floor(start_floor)
-
-	if dungeon_builder != null and dungeon_builder.current_built_floor != start_floor:
-		dungeon_builder.build_floor(start_floor)
-
-	if player_controller != null:
-		player_controller.teleport_to(
-			MapData.get_floor_start_pos(start_floor),
-			MapData.get_floor_start_facing(start_floor)
-		)
-
-	_complete_combat_exit("defeat")
+	# 전멸 시 마을로 이송 (여관에서 무료 긴급 회복·부활 가능)
+	_complete_combat_exit("defeat", GameState.Mode.TOWN)
 
 
-func _complete_combat_exit(result: String) -> void:
+func _complete_combat_exit(result: String, next_mode: GameState.Mode = GameState.Mode.EXPLORE) -> void:
 	enemies.clear()
 	_queued_commands.clear()
 	_input_queue.clear()
@@ -538,7 +531,7 @@ func _complete_combat_exit(result: String) -> void:
 	phase = Phase.IDLE
 
 	if game_state != null:
-		game_state.set_mode(GameState.Mode.EXPLORE)
+		game_state.set_mode(next_mode)
 
 	combat_ended.emit(result)
 
