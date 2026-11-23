@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="EnemyData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/enemy_data.gd" id="1_enemy_data"]
+
+[resource]
+script = ExtResource("1_enemy_data")
+id = "slime"
+display_name = "슬라임"
+mhp = 18
+atk = 4
+dex = 6
+exp_reward = 20
+fallback_texture_path = "res://assets/monsters/slime.png"
+fallback_color = Color(0.24, 0.62, 0.56, 1)

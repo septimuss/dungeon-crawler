@@ -1,15 +1,24 @@
 class_name PlayerController
 extends Node3D
 
-## 1인칭 카메라 + 횃불 조명 및 그리드 논리 기반 WASD 이동 컨트롤러.
+## 1인칭 카메라 + 횃불 조명 및 그리드 논리 기반 WASD/상호작용 컨트롤러.
 
 signal state_changed(new_grid_pos: Vector2i, new_facing: int)
 
+const COLOR_DOOR: Color = Color(0.88, 0.76, 0.58)
+const COLOR_SYSTEM: Color = Color(0.75, 0.82, 0.90)
+
+@export var game_state: GameState
 @export var dungeon_builder: DungeonBuilder
+@export var event_manager: EventManager
+@export var combat_manager: CombatManager
+@export var message_log: MessageLogUI
 @export var hud_label: Label
 @export_range(0.05, 0.5, 0.01) var move_duration: float = 0.16
 @export_range(0.05, 0.3, 0.01) var bump_duration: float = 0.12
 @export_range(0.02, 0.4, 0.01) var bump_distance: float = 0.12
+@export var enable_random_encounter: bool = true
+@export_range(0.0, 1.0, 0.01) var encounter_rate: float = 0.15
 
 var grid_pos: Vector2i = MapData.START_GRID_POS
 var facing: int = MapData.START_FACING
@@ -18,6 +27,7 @@ var is_moving: bool = false
 var _tile_size: float = 2.0
 var _wall_height: float = 2.2
 var _blocked_action: StringName = &""
+var _shake_tween: Tween
 
 @onready var camera: Camera3D = $Camera3D
 @onready var torch_light: OmniLight3D = $TorchLight
@@ -28,19 +38,35 @@ func _ready() -> void:
 		_tile_size = dungeon_builder.tile_size
 		_wall_height = dungeon_builder.wall_height
 
+	var floor_id: int = _get_current_floor()
+	grid_pos = MapData.get_floor_start_pos(floor_id)
+	facing = MapData.get_floor_start_facing(floor_id)
+
 	_setup_camera_and_light()
 	_snap_transform()
+
+	if game_state != null:
+		game_state.mark_explored(floor_id, grid_pos)
+
 	_update_hud()
+
+	if message_log != null:
+		message_log.add_message("%s에 입장했습니다." % MapData.get_floor_name(floor_id), COLOR_SYSTEM)
 
 
 func _process(_delta: float) -> void:
 	if _blocked_action != &"" and not Input.is_action_pressed(_blocked_action):
 		_blocked_action = &""
 
+	if game_state != null and not game_state.is_exploring():
+		return
+
 	if is_moving:
 		return
 
-	if Input.is_action_pressed(&"move_forward"):
+	if Input.is_action_just_pressed(&"interact"):
+		_try_interact()
+	elif Input.is_action_pressed(&"move_forward"):
 		_try_move(1, &"move_forward")
 	elif Input.is_action_pressed(&"move_backward"):
 		_try_move(-1, &"move_backward")
@@ -48,6 +74,38 @@ func _process(_delta: float) -> void:
 		_turn(-1)
 	elif Input.is_action_pressed(&"turn_right"):
 		_turn(1)
+
+
+func teleport_to(target_pos: Vector2i, target_facing: int) -> void:
+	grid_pos = target_pos
+	facing = posmod(target_facing, 4)
+	is_moving = false
+	_blocked_action = &""
+
+	_snap_transform()
+
+	if game_state != null:
+		game_state.mark_explored(_get_current_floor(), grid_pos)
+
+	_update_hud()
+
+
+func play_screen_shake(intensity: float = 0.08, duration: float = 0.22) -> void:
+	if camera == null:
+		return
+
+	if _shake_tween != null and _shake_tween.is_running():
+		_shake_tween.kill()
+
+	var base_cam_pos: Vector3 = Vector3(0.0, _wall_height * 0.52, 0.0)
+	camera.position = base_cam_pos
+	var step_dur: float = maxf(0.02, duration / 4.0)
+
+	_shake_tween = create_tween()
+	_shake_tween.tween_property(camera, "position", base_cam_pos + Vector3(-intensity, intensity * 0.4, 0.0), step_dur)
+	_shake_tween.tween_property(camera, "position", base_cam_pos + Vector3(intensity, -intensity * 0.4, 0.0), step_dur)
+	_shake_tween.tween_property(camera, "position", base_cam_pos + Vector3(-intensity * 0.5, -intensity * 0.2, 0.0), step_dur)
+	_shake_tween.tween_property(camera, "position", base_cam_pos, step_dur)
 
 
 func _setup_camera_and_light() -> void:
@@ -63,11 +121,29 @@ func _setup_camera_and_light() -> void:
 		torch_light.position = Vector3(0.0, eye_height, 0.0)
 
 
+func _try_interact() -> void:
+	var floor_id: int = _get_current_floor()
+	var front_pos: Vector2i = grid_pos + MapData.get_direction_vector(facing)
+
+	# 1. 현재 밟고 있는 타일의 on_interact 이벤트 우선 확인
+	if event_manager != null and event_manager.try_trigger(floor_id, grid_pos, "on_interact"):
+		return
+
+	# 2. 바로 앞 1칸 타일의 on_interact 이벤트 확인
+	if event_manager != null and event_manager.try_trigger(floor_id, front_pos, "on_interact"):
+		return
+
+	# 3. 둘 다 없고 바로 앞이 문(2)이면 전진과 동일하게 문을 열고 통과
+	if MapData.is_door(front_pos, floor_id):
+		_try_move(1, &"move_forward")
+
+
 func _try_move(step_sign: int, action_name: StringName) -> void:
+	var floor_id: int = _get_current_floor()
 	var dir_vec: Vector2i = MapData.get_direction_vector(facing) * step_sign
 	var target_grid: Vector2i = grid_pos + dir_vec
 
-	if not MapData.is_walkable(target_grid):
+	if not MapData.is_walkable(target_grid, floor_id):
 		if _blocked_action != action_name:
 			_blocked_action = action_name
 			_play_wall_bump(step_sign)
@@ -83,7 +159,7 @@ func _try_move(step_sign: int, action_name: StringName) -> void:
 	tween.set_trans(Tween.TRANS_SINE)
 	tween.set_ease(Tween.EASE_OUT)
 	tween.tween_property(self, "position", target_world, move_duration)
-	tween.finished.connect(_on_action_finished)
+	tween.finished.connect(_on_move_finished)
 
 
 func _turn(turn_step: int) -> void:
@@ -105,7 +181,7 @@ func _turn(turn_step: int) -> void:
 	tween.set_trans(Tween.TRANS_SINE)
 	tween.set_ease(Tween.EASE_OUT)
 	tween.tween_property(self, "rotation:y", target_yaw, move_duration)
-	tween.finished.connect(_on_action_finished)
+	tween.finished.connect(_on_turn_finished)
 
 
 func _play_wall_bump(step_sign: int) -> void:
@@ -127,7 +203,28 @@ func _play_wall_bump(step_sign: int) -> void:
 	tween.finished.connect(_on_bump_finished)
 
 
-func _on_action_finished() -> void:
+func _on_move_finished() -> void:
+	_snap_transform()
+	is_moving = false
+
+	var floor_id: int = _get_current_floor()
+	if game_state != null:
+		game_state.mark_explored(floor_id, grid_pos)
+
+	if MapData.is_door(grid_pos, floor_id) and message_log != null:
+		message_log.add_message("문을 열고 지나갑니다.", COLOR_DOOR)
+
+	var event_triggered: bool = false
+	if event_manager != null:
+		event_triggered = event_manager.try_trigger(floor_id, grid_pos, "on_enter")
+
+	if not event_triggered and enable_random_encounter and combat_manager != null:
+		if game_state == null or game_state.is_exploring():
+			if randf() < encounter_rate:
+				combat_manager.start_random_combat()
+
+
+func _on_turn_finished() -> void:
 	_snap_transform()
 	is_moving = false
 
@@ -148,8 +245,13 @@ func _facing_to_yaw(dir: int) -> float:
 	return wrapf(-float(posmod(dir, 4)) * (PI * 0.5), -PI, PI)
 
 
+func _get_current_floor() -> int:
+	return game_state.current_floor if game_state != null else MapData.START_FLOOR
+
+
 func _update_hud() -> void:
+	var floor_short: String = MapData.get_floor_short_name(_get_current_floor())
 	var dir_name: String = MapData.get_direction_name(facing)
 	if hud_label != null:
-		hud_label.text = "POS: (%d, %d) | DIR: %s" % [grid_pos.x, grid_pos.y, dir_name]
+		hud_label.text = "%s | POS: (%d, %d) | DIR: %s" % [floor_short, grid_pos.x, grid_pos.y, dir_name]
 	state_changed.emit(grid_pos, facing)

@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="EnemyData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/enemy_data.gd" id="1_enemy_data"]
+
+[resource]
+script = ExtResource("1_enemy_data")
+id = "goblin"
+display_name = "고블린"
+mhp = 26
+atk = 7
+dex = 12
+exp_reward = 35
+fallback_texture_path = "res://assets/monsters/goblin.png"
+fallback_color = Color(0.48, 0.54, 0.24, 1)

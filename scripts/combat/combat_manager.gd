@@ -1,0 +1,548 @@
+class_name CombatManager
+extends Node
+
+## 위저드리 스타일 턴제 라운드 전투 상태 머신.
+## 1) 생존 아군 전원 커맨드 일괄 입력 (INPUT_PHASE)
+## 2) 아군 + 적 전체 DEX 내림차순 정렬 및 순차 실행 (EXECUTE_PHASE)
+## 3) 승리(경험치 지급) / 도주 / 전멸(B1F 귀환 및 전원 회복) 판정
+
+enum Phase {
+	IDLE,
+	INPUT_PHASE,
+	EXECUTE_PHASE,
+	ENDING,
+}
+
+enum ActionType {
+	ATTACK,
+	DEFEND,
+	FLEE,
+}
+
+signal combat_started(enemies: Array)
+signal input_member_changed(member_index: int)
+signal combat_state_changed()
+signal enemy_damaged(enemy_index: int, damage: int, defeated: bool)
+signal ally_damaged(member_index: int, damage: int, defeated: bool)
+signal combat_ended(result: String)
+
+const MAX_ENEMIES: int = 3
+const ENEMY_RESOURCE_DIR: String = "res://resources/enemies"
+const DEFAULT_ENEMY_PATHS: Array[String] = [
+	"res://resources/enemies/slime.tres",
+	"res://resources/enemies/goblin.tres",
+]
+
+const COLOR_COMBAT_HEADER: Color = Color(1.0, 0.72, 0.42)
+const COLOR_ALLY_ACTION: Color = Color(0.92, 0.96, 1.0)
+const COLOR_ENEMY_ACTION: Color = Color(1.0, 0.56, 0.52)
+const COLOR_VICTORY: Color = Color(0.55, 0.95, 0.62)
+const COLOR_FLEE: Color = Color(0.75, 0.88, 1.0)
+const COLOR_DEFEAT: Color = Color(1.0, 0.36, 0.36)
+
+@export var game_state: GameState
+@export var party_manager: PartyManager
+@export var message_log: MessageLogUI
+@export var dungeon_builder: DungeonBuilder
+@export var player_controller: PlayerController
+@export var enemy_resources: Array[EnemyData] = []
+@export_range(0.0, 1.0, 0.05) var flee_chance: float = 0.60
+@export_range(0.0, 1.5, 0.05) var action_delay: float = 0.45
+
+var phase: Phase = Phase.IDLE
+var round_number: int = 0
+var enemies: Array[EnemyInstance] = []
+
+var _enemy_registry: Dictionary = {}
+var _input_queue: Array[int] = []
+var _input_cursor: int = 0
+var _queued_commands: Dictionary = {}
+var _defending_members: Dictionary = {}
+
+
+class EnemyInstance extends RefCounted:
+	var data: EnemyData
+	var slot_index: int = 0
+	var display_name: String = ""
+	var mhp: int = 1
+	var chp: int = 1
+	var atk: int = 1
+	var dex: int = 1
+	var exp_reward: int = 0
+
+	func _init(source_data: EnemyData, slot: int, label_name: String) -> void:
+		data = source_data
+		slot_index = slot
+		display_name = label_name
+		mhp = source_data.mhp
+		chp = source_data.mhp
+		atk = source_data.atk
+		dex = source_data.dex
+		exp_reward = source_data.exp_reward
+
+	func is_alive() -> bool:
+		return chp > 0
+
+	func take_damage(amount: int) -> int:
+		var dmg: int = maxi(0, amount)
+		chp = maxi(0, chp - dmg)
+		return dmg
+
+
+func _ready() -> void:
+	_load_enemy_registry()
+
+
+func _load_enemy_registry() -> void:
+	_enemy_registry.clear()
+
+	# 1. 인스펙터에 직접 등록된 EnemyData 우선 등록
+	for res: EnemyData in enemy_resources:
+		if res != null and not res.id.is_empty():
+			_enemy_registry[res.id] = res
+
+	# 2. res://resources/enemies/ 폴더의 .tres 자동 스캔
+	var dir: DirAccess = DirAccess.open(ENEMY_RESOURCE_DIR)
+	if dir != null:
+		dir.list_dir_begin()
+		var file_name: String = dir.get_next()
+		while not file_name.is_empty():
+			if not dir.current_is_dir() and file_name.ends_with(".tres"):
+				var full_path: String = "%s/%s" % [ENEMY_RESOURCE_DIR, file_name]
+				_register_enemy_path(full_path)
+			file_name = dir.get_next()
+		dir.list_dir_end()
+
+	# 3. 기본 몬스터 경로 폴백 보장
+	for path: String in DEFAULT_ENEMY_PATHS:
+		_register_enemy_path(path)
+
+
+func _register_enemy_path(path: String) -> void:
+	if not ResourceLoader.exists(path):
+		return
+	var loaded: Resource = load(path)
+	if loaded is EnemyData:
+		var enemy_res: EnemyData = loaded as EnemyData
+		if not enemy_res.id.is_empty() and not _enemy_registry.has(enemy_res.id):
+			_enemy_registry[enemy_res.id] = enemy_res
+
+
+func get_registered_enemy_ids() -> Array[String]:
+	var ids: Array[String] = []
+	for key: Variant in _enemy_registry.keys():
+		ids.append(String(key))
+	ids.sort()
+	return ids
+
+
+func is_in_combat() -> bool:
+	return phase != Phase.IDLE
+
+
+func start_random_combat() -> bool:
+	if _enemy_registry.is_empty():
+		_load_enemy_registry()
+	var pool: Array[String] = get_registered_enemy_ids()
+	if pool.is_empty():
+		push_warning("CombatManager: 등록된 몬스터 리소스가 없습니다.")
+		return false
+
+	var count: int = randi_range(1, MAX_ENEMIES)
+	var chosen: Array[String] = []
+	for _i: int in range(count):
+		chosen.append(pool[randi() % pool.size()])
+	return start_combat(chosen)
+
+
+func start_combat(enemy_ids: Array = []) -> bool:
+	if phase != Phase.IDLE:
+		return false
+	if party_manager == null or party_manager.is_wiped_out():
+		return false
+
+	if _enemy_registry.is_empty():
+		_load_enemy_registry()
+
+	var resolved_ids: Array[String] = []
+	for raw_id: Variant in enemy_ids:
+		var id_str: String = String(raw_id)
+		if _enemy_registry.has(id_str):
+			resolved_ids.append(id_str)
+		else:
+			push_warning("CombatManager: 알 수 없는 몬스터 ID '%s'" % id_str)
+		if resolved_ids.size() >= MAX_ENEMIES:
+			break
+
+	if resolved_ids.is_empty():
+		var pool: Array[String] = get_registered_enemy_ids()
+		if pool.is_empty():
+			return false
+		resolved_ids.append(pool[0])
+
+	enemies = _spawn_enemy_instances(resolved_ids)
+	round_number = 0
+	_defending_members.clear()
+	_queued_commands.clear()
+
+	if game_state != null:
+		game_state.set_mode(GameState.Mode.COMBAT)
+
+	var names: PackedStringArray = PackedStringArray()
+	for enemy: EnemyInstance in enemies:
+		names.append(enemy.display_name)
+	_log("적과 조우했습니다! [%s]" % ", ".join(names), COLOR_COMBAT_HEADER)
+
+	combat_started.emit(enemies)
+	_start_input_phase()
+	return true
+
+
+func get_current_input_member_index() -> int:
+	if phase != Phase.INPUT_PHASE:
+		return -1
+	if _input_cursor < 0 or _input_cursor >= _input_queue.size():
+		return -1
+	return _input_queue[_input_cursor]
+
+
+func can_cancel_command() -> bool:
+	return phase == Phase.INPUT_PHASE and _input_cursor > 0
+
+
+func get_alive_enemy_indices() -> Array[int]:
+	var alive: Array[int] = []
+	for i: int in range(enemies.size()):
+		if enemies[i].is_alive():
+			alive.append(i)
+	return alive
+
+
+func submit_command(action_type: ActionType, target_enemy_index: int = -1) -> bool:
+	if phase != Phase.INPUT_PHASE:
+		return false
+
+	var member_idx: int = get_current_input_member_index()
+	if member_idx < 0:
+		return false
+
+	var resolved_target: int = target_enemy_index
+	if action_type == ActionType.ATTACK:
+		if resolved_target < 0 or resolved_target >= enemies.size() or not enemies[resolved_target].is_alive():
+			var alive_enemies: Array[int] = get_alive_enemy_indices()
+			if alive_enemies.is_empty():
+				return false
+			resolved_target = alive_enemies[0]
+
+	_queued_commands[member_idx] = {
+		"type": action_type,
+		"target_index": resolved_target,
+	}
+	_input_cursor += 1
+
+	if _input_cursor < _input_queue.size():
+		input_member_changed.emit(_input_queue[_input_cursor])
+		combat_state_changed.emit()
+	else:
+		_execute_round()
+
+	return true
+
+
+func cancel_previous_command() -> bool:
+	if not can_cancel_command():
+		return false
+
+	_input_cursor -= 1
+	var prev_idx: int = _input_queue[_input_cursor]
+	_queued_commands.erase(prev_idx)
+	input_member_changed.emit(prev_idx)
+	combat_state_changed.emit()
+	return true
+
+
+func _spawn_enemy_instances(enemy_ids: Array[String]) -> Array[EnemyInstance]:
+	var total_counts: Dictionary = {}
+	for id_str: String in enemy_ids:
+		total_counts[id_str] = int(total_counts.get(id_str, 0)) + 1
+
+	var seen_counts: Dictionary = {}
+	var suffixes: Array[String] = ["A", "B", "C"]
+	var result: Array[EnemyInstance] = []
+
+	for i: int in range(enemy_ids.size()):
+		var id_str: String = enemy_ids[i]
+		var res: EnemyData = _enemy_registry[id_str]
+		var seen: int = int(seen_counts.get(id_str, 0))
+		seen_counts[id_str] = seen + 1
+
+		var label_name: String = res.display_name
+		if int(total_counts[id_str]) > 1:
+			var suffix: String = suffixes[seen] if seen < suffixes.size() else str(seen + 1)
+			label_name = "%s %s" % [res.display_name, suffix]
+
+		result.append(EnemyInstance.new(res, i, label_name))
+
+	return result
+
+
+func _start_input_phase() -> void:
+	if party_manager == null or party_manager.is_wiped_out():
+		_finish_defeat()
+		return
+	if get_alive_enemy_indices().is_empty():
+		_finish_victory()
+		return
+
+	round_number += 1
+	phase = Phase.INPUT_PHASE
+	_defending_members.clear()
+	_queued_commands.clear()
+	_input_queue = party_manager.get_alive_indices()
+	_input_cursor = 0
+
+	input_member_changed.emit(_input_queue[0])
+	combat_state_changed.emit()
+
+
+func _execute_round() -> void:
+	phase = Phase.EXECUTE_PHASE
+	input_member_changed.emit(-1)
+	combat_state_changed.emit()
+
+	# 방어 선택한 아군은 라운드 시작 시점부터 방어 적용 (선공 적의 공격도 반감)
+	_defending_members.clear()
+	for member_idx: Variant in _queued_commands.keys():
+		var cmd: Dictionary = _queued_commands[member_idx]
+		if int(cmd.get("type", ActionType.ATTACK)) == ActionType.DEFEND:
+			_defending_members[int(member_idx)] = true
+
+	# 적 행동 사전 결정 (생존 아군 중 무작위 1명 공격)
+	var enemy_targets: Dictionary = {}
+	var alive_allies_start: Array[int] = party_manager.get_alive_indices()
+	for enemy_idx: int in get_alive_enemy_indices():
+		if not alive_allies_start.is_empty():
+			enemy_targets[enemy_idx] = alive_allies_start[randi() % alive_allies_start.size()]
+
+	# 아군 + 적 전체 DEX 내림차순 정렬 (동점 시 랜덤 타이브레이커)
+	var turn_order: Array[Dictionary] = []
+	var members: Array[CharacterData] = party_manager.get_members()
+	for idx: int in _input_queue:
+		if members[idx].is_alive():
+			turn_order.append({
+				"is_ally": true,
+				"index": idx,
+				"dex": members[idx].dex,
+				"tie": randf(),
+			})
+	for enemy_idx: int in get_alive_enemy_indices():
+		turn_order.append({
+			"is_ally": false,
+			"index": enemy_idx,
+			"dex": enemies[enemy_idx].dex,
+			"tie": randf(),
+		})
+
+	turn_order.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var dex_a: int = int(a["dex"])
+		var dex_b: int = int(b["dex"])
+		if dex_a != dex_b:
+			return dex_a > dex_b
+		return float(a["tie"]) > float(b["tie"])
+	)
+
+	for actor: Dictionary in turn_order:
+		if phase != Phase.EXECUTE_PHASE:
+			return
+
+		if action_delay > 0.0:
+			await get_tree().create_timer(action_delay).timeout
+			if not is_inside_tree() or phase != Phase.EXECUTE_PHASE:
+				return
+
+		var is_ally: bool = bool(actor["is_ally"])
+		var idx: int = int(actor["index"])
+
+		if is_ally:
+			if _execute_ally_turn(idx):
+				return
+		else:
+			if _execute_enemy_turn(idx, int(enemy_targets.get(idx, -1))):
+				return
+
+	if phase == Phase.EXECUTE_PHASE:
+		_defending_members.clear()
+		_start_input_phase()
+
+
+func _execute_ally_turn(member_idx: int) -> bool:
+	var members: Array[CharacterData] = party_manager.get_members()
+	if member_idx < 0 or member_idx >= members.size():
+		return false
+
+	var ally: CharacterData = members[member_idx]
+	if not ally.is_alive():
+		return false
+
+	var cmd: Dictionary = _queued_commands.get(member_idx, { "type": ActionType.ATTACK, "target_index": 0 })
+	var action_type: int = int(cmd.get("type", ActionType.ATTACK))
+
+	match action_type:
+		ActionType.ATTACK:
+			var target_idx: int = int(cmd.get("target_index", -1))
+			if target_idx < 0 or target_idx >= enemies.size() or not enemies[target_idx].is_alive():
+				var remaining: Array[int] = get_alive_enemy_indices()
+				if remaining.is_empty():
+					_finish_victory()
+					return true
+				target_idx = remaining[0]
+
+			var target_enemy: EnemyInstance = enemies[target_idx]
+			var dmg: int = target_enemy.take_damage(ally.atk)
+			var defeated: bool = not target_enemy.is_alive()
+
+			_log("%s의 공격! %s에게 %d의 피해!" % [ally.display_name, target_enemy.display_name, dmg], COLOR_ALLY_ACTION)
+			enemy_damaged.emit(target_idx, dmg, defeated)
+			combat_state_changed.emit()
+
+			if defeated:
+				_log("%s을(를) 쓰러뜨렸습니다!" % target_enemy.display_name, COLOR_VICTORY)
+
+			if get_alive_enemy_indices().is_empty():
+				_finish_victory()
+				return true
+
+		ActionType.DEFEND:
+			_log("%s은(는) 방어 태세를 취했습니다." % ally.display_name, COLOR_ALLY_ACTION)
+
+		ActionType.FLEE:
+			if randf() < flee_chance:
+				_log("%s의 도주 성공! 전투에서 이탈했습니다." % ally.display_name, COLOR_FLEE)
+				_finish_flee()
+				return true
+			else:
+				_log("%s의 도주 시도... 실패했습니다!" % ally.display_name, COLOR_ALLY_ACTION)
+
+	return false
+
+
+func _execute_enemy_turn(enemy_idx: int, planned_ally_idx: int) -> bool:
+	if enemy_idx < 0 or enemy_idx >= enemies.size():
+		return false
+
+	var enemy: EnemyInstance = enemies[enemy_idx]
+	if not enemy.is_alive():
+		return false
+
+	var members: Array[CharacterData] = party_manager.get_members()
+	var target_idx: int = planned_ally_idx
+	if target_idx < 0 or target_idx >= members.size() or not members[target_idx].is_alive():
+		var alive_allies: Array[int] = party_manager.get_alive_indices()
+		if alive_allies.is_empty():
+			_finish_defeat()
+			return true
+		target_idx = alive_allies[randi() % alive_allies.size()]
+
+	var target_ally: CharacterData = members[target_idx]
+	var is_defending: bool = _defending_members.has(target_idx)
+	var raw_dmg: int = maxi(1, int(enemy.atk / 2)) if is_defending else enemy.atk
+	var dmg: int = target_ally.take_damage(raw_dmg)
+	var defeated: bool = not target_ally.is_alive()
+
+	party_manager.party_updated.emit()
+
+	var suffix: String = " (방어)" if is_defending else ""
+	_log("%s의 공격! %s에게 %d의 피해!%s" % [enemy.display_name, target_ally.display_name, dmg, suffix], COLOR_ENEMY_ACTION)
+	ally_damaged.emit(target_idx, dmg, defeated)
+	combat_state_changed.emit()
+
+	if defeated:
+		_log("%s은(는) 쓰러졌습니다!" % target_ally.display_name, COLOR_DEFEAT)
+
+	if party_manager.is_wiped_out():
+		_finish_defeat()
+		return true
+
+	return false
+
+
+func _finish_victory() -> void:
+	phase = Phase.ENDING
+	_defending_members.clear()
+	combat_state_changed.emit()
+
+	var total_exp: int = 0
+	for enemy: EnemyInstance in enemies:
+		total_exp += enemy.exp_reward
+
+	var per_member: int = party_manager.grant_exp_to_alive(total_exp)
+	_log("전투에서 승리했습니다! 생존 파티원 각자 경험치 +%d 획득 (총 %d EXP)." % [per_member, total_exp], COLOR_VICTORY)
+
+	if action_delay > 0.0:
+		await get_tree().create_timer(action_delay).timeout
+		if not is_inside_tree():
+			return
+
+	_complete_combat_exit("victory")
+
+
+func _finish_flee() -> void:
+	phase = Phase.ENDING
+	_defending_members.clear()
+	combat_state_changed.emit()
+
+	if action_delay > 0.0:
+		await get_tree().create_timer(action_delay * 0.6).timeout
+		if not is_inside_tree():
+			return
+
+	_complete_combat_exit("flee")
+
+
+func _finish_defeat() -> void:
+	phase = Phase.ENDING
+	_defending_members.clear()
+	combat_state_changed.emit()
+
+	_log("파티가 전멸했습니다! 시작 지점으로 귀환합니다.", COLOR_DEFEAT)
+
+	if action_delay > 0.0:
+		await get_tree().create_timer(action_delay).timeout
+		if not is_inside_tree():
+			return
+
+	if party_manager != null:
+		party_manager.heal_all()
+
+	var start_floor: int = MapData.START_FLOOR
+	if game_state != null:
+		game_state.set_floor(start_floor)
+
+	if dungeon_builder != null and dungeon_builder.current_built_floor != start_floor:
+		dungeon_builder.build_floor(start_floor)
+
+	if player_controller != null:
+		player_controller.teleport_to(
+			MapData.get_floor_start_pos(start_floor),
+			MapData.get_floor_start_facing(start_floor)
+		)
+
+	_complete_combat_exit("defeat")
+
+
+func _complete_combat_exit(result: String) -> void:
+	enemies.clear()
+	_queued_commands.clear()
+	_input_queue.clear()
+	_input_cursor = 0
+	phase = Phase.IDLE
+
+	if game_state != null:
+		game_state.set_mode(GameState.Mode.EXPLORE)
+
+	combat_ended.emit(result)
+
+
+func _log(text: String, color: Color = Color.WHITE) -> void:
+	if message_log != null:
+		message_log.add_message(text, color)
