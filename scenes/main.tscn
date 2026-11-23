@@ -1,0 +1,57 @@
+[gd_scene format=3 uid="uid://wkemevm8tigc"]
+
+[ext_resource type="Script" uid="uid://bvo6ln00thxnr" path="res://scripts/dungeon_builder.gd" id="1_dungeon"]
+[ext_resource type="Script" uid="uid://cmsn4ouplyfqn" path="res://scripts/player_controller.gd" id="2_player"]
+
+[sub_resource type="Environment" id="Environment_dungeon"]
+background_mode = 1
+background_color = Color(0.02, 0.02, 0.03, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.28, 0.3, 0.36, 1)
+ambient_light_energy = 0.25
+fog_enabled = true
+fog_mode = 1
+fog_light_color = Color(0.03, 0.03, 0.045, 1)
+fog_density = 1.0
+fog_depth_begin = 3.0
+fog_depth_end = 13.0
+
+[node name="Main" type="Node3D" unique_id=901212077]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=1490638031]
+environment = SubResource("Environment_dungeon")
+
+[node name="DungeonBuilder" type="Node3D" parent="." unique_id=770552389]
+script = ExtResource("1_dungeon")
+
+[node name="PlayerController" type="Node3D" parent="." unique_id=1425394518 node_paths=PackedStringArray("dungeon_builder", "hud_label")]
+script = ExtResource("2_player")
+dungeon_builder = NodePath("../DungeonBuilder")
+hud_label = NodePath("../DebugHUD/StatusLabel")
+
+[node name="Camera3D" type="Camera3D" parent="PlayerController" unique_id=1676080297]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.144, 0)
+current = true
+
+[node name="TorchLight" type="OmniLight3D" parent="PlayerController" unique_id=1851630862]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.144, 0)
+light_color = Color(1, 0.85, 0.65, 1)
+light_energy = 1.8
+shadow_enabled = true
+shadow_bias = 0.05
+omni_range = 7.0
+omni_attenuation = 1.4
+
+[node name="DebugHUD" type="CanvasLayer" parent="." unique_id=1459705191]
+
+[node name="StatusLabel" type="Label" parent="DebugHUD" unique_id=1693840495]
+offset_left = 16.0
+offset_top = 12.0
+offset_right = 340.0
+offset_bottom = 44.0
+theme_override_colors/font_color = Color(0.95, 0.95, 0.9, 1)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.85)
+theme_override_constants/shadow_offset_x = 1
+theme_override_constants/shadow_offset_y = 1
+theme_override_font_sizes/font_size = 20
+text = "POS: (1, 1) | DIR: E"
