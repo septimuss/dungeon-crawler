@@ -9,7 +9,7 @@ extends Control
 @export var party_manager: PartyManager
 @export var combat_manager: CombatManager
 @export var player_controller: PlayerController
-@export var use_pixel_filter: bool = true
+@export var use_pixel_filter: bool = false
 
 const PANEL_BG: Color = Color(0.05, 0.06, 0.09, 0.84)
 const PANEL_BORDER_NORMAL: Color = Color(0.42, 0.46, 0.54, 0.90)
@@ -354,7 +354,7 @@ func _create_enemy_slot(slot_idx: int, enemy: CombatManager.EnemyInstance) -> Di
 		tex_rect.texture = tex
 		tex_rect.texture_filter = (
 			CanvasItem.TEXTURE_FILTER_NEAREST if use_pixel_filter
-			else CanvasItem.TEXTURE_FILTER_LINEAR
+			else CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		)
 		tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED

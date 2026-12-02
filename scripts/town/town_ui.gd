@@ -40,6 +40,7 @@ var _party_cards: Array[Dictionary] = []
 var _feedback_label: RichTextLabel
 
 var _depart_btn: Button
+var _forest_depart_btn: Button
 var _inn_btn: Button
 var _save_btn: Button
 var _load_btn: Button
@@ -214,33 +215,37 @@ func _build_layout() -> void:
 	_feedback_label.add_theme_color_override("default_color", Color(0.92, 0.94, 0.96))
 	fb_margin.add_child(_feedback_label)
 
-	# 4. 하단 액션 버튼 5종
+	# 4. 하단 액션 버튼 6종 (실내 던전 / 야외 숲 출발 포함)
 	var btn_hbox: HBoxContainer = HBoxContainer.new()
 	btn_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	btn_hbox.add_theme_constant_override("separation", 12)
+	btn_hbox.add_theme_constant_override("separation", 10)
 	main_vbox.add_child(btn_hbox)
 
 	_depart_btn = _create_action_button("던전으로 출발", 0)
 	_depart_btn.pressed.connect(on_depart_pressed)
 	btn_hbox.add_child(_depart_btn)
 
-	_inn_btn = _create_action_button("여관 숙박 (%d GOLD)" % inn_cost, 1)
+	_forest_depart_btn = _create_action_button("숲의 미궁 출발 (야외)", 1)
+	_forest_depart_btn.pressed.connect(on_depart_forest_pressed)
+	btn_hbox.add_child(_forest_depart_btn)
+
+	_inn_btn = _create_action_button("여관 숙박 (%d GOLD)" % inn_cost, 2)
 	_inn_btn.pressed.connect(on_inn_pressed)
 	btn_hbox.add_child(_inn_btn)
 
-	_save_btn = _create_action_button("저장하기", 2)
+	_save_btn = _create_action_button("저장하기", 3)
 	_save_btn.pressed.connect(on_save_pressed)
 	btn_hbox.add_child(_save_btn)
 
-	_load_btn = _create_action_button("불러오기", 3)
+	_load_btn = _create_action_button("불러오기", 4)
 	_load_btn.pressed.connect(on_load_pressed)
 	btn_hbox.add_child(_load_btn)
 
-	_reset_btn = _create_action_button("새 게임 (초기화)", 4)
+	_reset_btn = _create_action_button("새 게임 (초기화)", 5)
 	_reset_btn.pressed.connect(_on_reset_requested)
 	btn_hbox.add_child(_reset_btn)
 
-	_action_buttons = [_depart_btn, _inn_btn, _save_btn, _load_btn, _reset_btn]
+	_action_buttons = [_depart_btn, _forest_depart_btn, _inn_btn, _save_btn, _load_btn, _reset_btn]
 
 	# 5. 새 게임 초기화 확인 대화상자
 	_reset_dialog = ConfirmationDialog.new()
@@ -361,9 +366,9 @@ func _create_party_card() -> Dictionary:
 func _create_action_button(label_text: String, btn_index: int) -> Button:
 	var btn: Button = Button.new()
 	btn.text = label_text
-	btn.custom_minimum_size = Vector2(180.0, 44.0)
+	btn.custom_minimum_size = Vector2(140.0, 44.0)
 	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn.add_theme_font_size_override("font_size", 15)
+	btn.add_theme_font_size_override("font_size", 14)
 	btn.add_theme_stylebox_override("focus", _make_focus_style())
 	btn.focus_entered.connect(func() -> void: _selected_button_index = btn_index)
 	btn.mouse_entered.connect(func() -> void:
@@ -538,16 +543,24 @@ func _refresh_party_cards() -> void:
 
 
 func on_depart_pressed() -> void:
+	_depart_to_floor(MapData.START_FLOOR)
+
+
+func on_depart_forest_pressed() -> void:
+	_depart_to_floor(MapData.FOREST_FLOOR)
+
+
+func _depart_to_floor(floor_id: int) -> void:
 	if party_manager != null and party_manager.is_wiped_out():
 		_set_feedback("생존한 파티원이 없습니다! 먼저 여관에서 회복·부활한 뒤 출발하세요.")
 		return
 
 	if player_controller != null:
-		player_controller.enter_dungeon(MapData.START_FLOOR)
+		player_controller.enter_dungeon(floor_id)
 	elif game_state != null:
-		game_state.set_floor(MapData.START_FLOOR)
+		game_state.set_floor(floor_id)
 		if dungeon_builder != null:
-			dungeon_builder.build_floor(MapData.START_FLOOR)
+			dungeon_builder.build_floor(floor_id)
 		game_state.set_mode(GameState.Mode.EXPLORE)
 
 

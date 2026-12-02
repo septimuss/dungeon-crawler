@@ -1,4 +1,4 @@
-[gd_scene load_steps=14 format=3]
+[gd_scene load_steps=15 format=3]
 
 [ext_resource type="Script" path="res://scripts/game_state.gd" id="1_state"]
 [ext_resource type="Script" path="res://scripts/dungeon_builder.gd" id="2_dungeon"]
@@ -11,6 +11,7 @@
 [ext_resource type="Script" path="res://scripts/combat/combat_ui.gd" id="9_combat_ui"]
 [ext_resource type="Script" path="res://scripts/save_manager.gd" id="10_save"]
 [ext_resource type="Script" path="res://scripts/town/town_ui.gd" id="11_town_ui"]
+[ext_resource type="Script" path="res://scripts/environment_controller.gd" id="12_env_ctrl"]
 
 [sub_resource type="Environment" id="Environment_dungeon"]
 background_mode = 1
@@ -42,6 +43,21 @@ corner_radius_bottom_left = 4
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
 environment = SubResource("Environment_dungeon")
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.848048, -0.354341, 0.393772, 0, 0.743145, 0.669131, -0.529919, -0.567455, 0.630222, 0, 8, 0)
+visible = false
+light_color = Color(1, 0.94, 0.8, 1)
+light_energy = 1.35
+shadow_enabled = true
+
+[node name="EnvironmentController" type="Node" parent="." node_paths=PackedStringArray("game_state", "dungeon_builder", "world_environment", "directional_light", "torch_light")]
+script = ExtResource("12_env_ctrl")
+game_state = NodePath("../GameState")
+dungeon_builder = NodePath("../DungeonBuilder")
+world_environment = NodePath("../WorldEnvironment")
+directional_light = NodePath("../DirectionalLight3D")
+torch_light = NodePath("../PlayerController/TorchLight")
 
 [node name="GameState" type="Node" parent="."]
 script = ExtResource("1_state")
