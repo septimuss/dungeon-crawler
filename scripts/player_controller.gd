@@ -82,7 +82,10 @@ func _on_mode_changed(_new_mode: GameState.Mode) -> void:
 
 
 func _sync_dungeon_hud_visibility() -> void:
-	var show_dungeon_ui: bool = game_state == null or not game_state.is_in_town()
+	var show_dungeon_ui: bool = (
+		game_state == null
+		or (not game_state.is_in_town() and game_state.current_mode != GameState.Mode.COMBAT)
+	)
 	if hud_label != null:
 		hud_label.visible = show_dungeon_ui
 	if message_log != null:

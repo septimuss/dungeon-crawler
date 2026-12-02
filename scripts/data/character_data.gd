@@ -1,7 +1,9 @@
 class_name CharacterData
 extends Resource
 
-## 아군 파티원 1명의 기본 스탯, 레벨업 성장 및 직렬화 데이터 리소스.
+## 아군 파티원 1명의 기본 스탯, 캐릭터 이미지(스탠딩/페이스), 레벨업 성장 및 직렬화 데이터 리소스.
+
+const CHARACTER_ASSET_DIR: String = "res://assets/characters"
 
 const LEVEL_UP_MHP_GAIN: int = 6
 const LEVEL_UP_ATK_GAIN: int = 2
@@ -15,6 +17,10 @@ const LEVEL_UP_DEX_GAIN: int = 1
 @export var chp: int = 30
 @export var atk: int = 8
 @export var dex: int = 10
+@export var standing_texture: Texture2D
+@export var face_texture: Texture2D
+@export var standing_texture_path: String = ""
+@export var face_texture_path: String = ""
 
 
 func is_alive() -> bool:
@@ -55,6 +61,49 @@ func apply_level_up() -> Dictionary:
 	}
 
 
+func get_default_standing_path() -> String:
+	if id.is_empty():
+		return ""
+	return "%s/%s_standing.png" % [CHARACTER_ASSET_DIR, id]
+
+
+func get_default_face_path() -> String:
+	if id.is_empty():
+		return ""
+	return "%s/%s_face.png" % [CHARACTER_ASSET_DIR, id]
+
+
+func resolve_standing_texture() -> Texture2D:
+	if standing_texture != null:
+		return standing_texture
+	return _load_first_available_texture([standing_texture_path, get_default_standing_path()])
+
+
+func resolve_face_texture() -> Texture2D:
+	if face_texture != null:
+		return face_texture
+	return _load_first_available_texture([face_texture_path, get_default_face_path()])
+
+
+func _load_first_available_texture(paths: Array[String]) -> Texture2D:
+	var tried: Dictionary = {}
+	for path: String in paths:
+		if path.is_empty() or tried.has(path):
+			continue
+		tried[path] = true
+		if ResourceLoader.exists(path):
+			var resource: Resource = load(path)
+			if resource is Texture2D:
+				return resource as Texture2D
+		elif FileAccess.file_exists(path):
+			var img: Image = Image.load_from_file(ProjectSettings.globalize_path(path))
+			if img != null and not img.is_empty():
+				if not img.has_mipmaps():
+					img.generate_mipmaps()
+				return ImageTexture.create_from_image(img)
+	return null
+
+
 func to_dict() -> Dictionary:
 	return {
 		"id": id,
@@ -78,4 +127,6 @@ static func from_dict(data: Dictionary) -> CharacterData:
 	ch.chp = clampi(int(data.get("chp", ch.mhp)), 0, ch.mhp)
 	ch.atk = maxi(1, int(data.get("atk", 8)))
 	ch.dex = maxi(1, int(data.get("dex", 10)))
+	ch.standing_texture_path = ch.get_default_standing_path()
+	ch.face_texture_path = ch.get_default_face_path()
 	return ch

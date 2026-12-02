@@ -2,12 +2,14 @@ class_name CombatManager
 extends Node
 
 ## 위저드리 스타일 턴제 라운드 전투 상태 머신.
+## 0) 조우 배너 연출 (ENCOUNTER_INTRO — encounter_banner_duration 대기 후 자동 전환)
 ## 1) 생존 아군 전원 커맨드 일괄 입력 (INPUT_PHASE)
-## 2) 아군 + 적 전체 DEX 내림차순 정렬 및 순차 실행 (EXECUTE_PHASE)
-## 3) 승리(경험치 지급) / 도주 / 전멸(B1F 귀환 및 전원 회복) 판정
+## 2) 아군 + 적 전체 DEX 내림차순 정렬 및 간략 전투 로그 순차 실행 (EXECUTE_PHASE)
+## 3) 승리(경험치·골드 지급) / 도주 / 전멸(마을 이송) 판정 및 결과 요약 출력 (ENDING)
 
 enum Phase {
 	IDLE,
+	ENCOUNTER_INTRO,
 	INPUT_PHASE,
 	EXECUTE_PHASE,
 	ENDING,
@@ -19,9 +21,12 @@ enum ActionType {
 	FLEE,
 }
 
+signal encounter_intro_started(enemies: Array)
 signal combat_started(enemies: Array)
 signal input_member_changed(member_index: int)
 signal combat_state_changed()
+signal battle_log_cleared()
+signal battle_log_line(text: String, color: Color)
 signal enemy_damaged(enemy_index: int, damage: int, defeated: bool)
 signal ally_damaged(member_index: int, damage: int, defeated: bool)
 signal combat_ended(result: String)
@@ -34,8 +39,10 @@ const DEFAULT_ENEMY_PATHS: Array[String] = [
 ]
 
 const COLOR_COMBAT_HEADER: Color = Color(1.0, 0.72, 0.42)
+const COLOR_LOG_ACTOR: Color = Color(1.0, 0.92, 0.62)
 const COLOR_ALLY_ACTION: Color = Color(0.92, 0.96, 1.0)
-const COLOR_ENEMY_ACTION: Color = Color(1.0, 0.56, 0.52)
+const COLOR_ENEMY_ACTION: Color = Color(1.0, 0.62, 0.56)
+const COLOR_LOG_DAMAGE: Color = Color(1.0, 0.80, 0.48)
 const COLOR_VICTORY: Color = Color(0.55, 0.95, 0.62)
 const COLOR_FLEE: Color = Color(0.75, 0.88, 1.0)
 const COLOR_DEFEAT: Color = Color(1.0, 0.36, 0.36)
@@ -47,7 +54,9 @@ const COLOR_DEFEAT: Color = Color(1.0, 0.36, 0.36)
 @export var player_controller: PlayerController
 @export var enemy_resources: Array[EnemyData] = []
 @export_range(0.0, 1.0, 0.05) var flee_chance: float = 0.60
+@export_range(0.0, 3.0, 0.05) var encounter_banner_duration: float = 1.0
 @export_range(0.0, 1.5, 0.05) var action_delay: float = 0.45
+@export_range(0.0, 1.0, 0.05) var log_line_delay: float = 0.25
 
 var phase: Phase = Phase.IDLE
 var round_number: int = 0
@@ -58,6 +67,7 @@ var _input_queue: Array[int] = []
 var _input_cursor: int = 0
 var _queued_commands: Dictionary = {}
 var _defending_members: Dictionary = {}
+var _combat_session_id: int = 0
 
 
 class EnemyInstance extends RefCounted:
@@ -142,6 +152,18 @@ func is_in_combat() -> bool:
 	return phase != Phase.IDLE
 
 
+static func get_default_action_name(action_type: ActionType) -> String:
+	match action_type:
+		ActionType.ATTACK:
+			return "공격"
+		ActionType.DEFEND:
+			return "방어"
+		ActionType.FLEE:
+			return "도주"
+		_:
+			return "행동"
+
+
 func start_random_combat() -> bool:
 	if _enemy_registry.is_empty():
 		_load_enemy_registry()
@@ -182,10 +204,14 @@ func start_combat(enemy_ids: Array = []) -> bool:
 			return false
 		resolved_ids.append(pool[0])
 
+	_combat_session_id += 1
+	var session_id: int = _combat_session_id
+
 	enemies = _spawn_enemy_instances(resolved_ids)
 	round_number = 0
 	_defending_members.clear()
 	_queued_commands.clear()
+	phase = Phase.ENCOUNTER_INTRO
 
 	if game_state != null:
 		game_state.set_mode(GameState.Mode.COMBAT)
@@ -195,9 +221,21 @@ func start_combat(enemy_ids: Array = []) -> bool:
 		names.append(enemy.display_name)
 	_log("적과 조우했습니다! [%s]" % ", ".join(names), COLOR_COMBAT_HEADER)
 
+	encounter_intro_started.emit(enemies)
+	combat_state_changed.emit()
+
+	_run_encounter_intro(session_id)
+	return true
+
+
+func _run_encounter_intro(session_id: int) -> void:
+	if encounter_banner_duration > 0.0:
+		await get_tree().create_timer(encounter_banner_duration).timeout
+		if not is_inside_tree() or _combat_session_id != session_id or phase != Phase.ENCOUNTER_INTRO:
+			return
+
 	combat_started.emit(enemies)
 	_start_input_phase()
-	return true
 
 
 func get_current_input_member_index() -> int:
@@ -220,7 +258,11 @@ func get_alive_enemy_indices() -> Array[int]:
 	return alive
 
 
-func submit_command(action_type: ActionType, target_enemy_index: int = -1) -> bool:
+func submit_command(
+	action_type: ActionType,
+	target_enemy_index: int = -1,
+	action_name: String = ""
+) -> bool:
 	if phase != Phase.INPUT_PHASE:
 		return false
 
@@ -236,9 +278,15 @@ func submit_command(action_type: ActionType, target_enemy_index: int = -1) -> bo
 				return false
 			resolved_target = alive_enemies[0]
 
+	var resolved_action_name: String = (
+		action_name if not action_name.is_empty()
+		else get_default_action_name(action_type)
+	)
+
 	_queued_commands[member_idx] = {
 		"type": action_type,
 		"target_index": resolved_target,
+		"action_name": resolved_action_name,
 	}
 	_input_cursor += 1
 
@@ -246,7 +294,7 @@ func submit_command(action_type: ActionType, target_enemy_index: int = -1) -> bo
 		input_member_changed.emit(_input_queue[_input_cursor])
 		combat_state_changed.emit()
 	else:
-		_execute_round()
+		_execute_round(_combat_session_id)
 
 	return true
 
@@ -290,10 +338,10 @@ func _spawn_enemy_instances(enemy_ids: Array[String]) -> Array[EnemyInstance]:
 
 func _start_input_phase() -> void:
 	if party_manager == null or party_manager.is_wiped_out():
-		_finish_defeat()
+		_finish_defeat(_combat_session_id)
 		return
 	if get_alive_enemy_indices().is_empty():
-		_finish_victory()
+		_finish_victory(_combat_session_id)
 		return
 
 	round_number += 1
@@ -307,9 +355,10 @@ func _start_input_phase() -> void:
 	combat_state_changed.emit()
 
 
-func _execute_round() -> void:
+func _execute_round(session_id: int) -> void:
 	phase = Phase.EXECUTE_PHASE
 	input_member_changed.emit(-1)
+	battle_log_cleared.emit()
 	combat_state_changed.emit()
 
 	# 방어 선택한 아군은 라운드 시작 시점부터 방어 적용 (선공 적의 공격도 반감)
@@ -353,31 +402,46 @@ func _execute_round() -> void:
 		return float(a["tie"]) > float(b["tie"])
 	)
 
-	for actor: Dictionary in turn_order:
-		if phase != Phase.EXECUTE_PHASE:
+	for i: int in range(turn_order.size()):
+		if not _is_active_execute_session(session_id):
 			return
 
-		if action_delay > 0.0:
+		if i > 0 and action_delay > 0.0:
 			await get_tree().create_timer(action_delay).timeout
-			if not is_inside_tree() or phase != Phase.EXECUTE_PHASE:
+			if not _is_active_execute_session(session_id):
 				return
 
+		var actor: Dictionary = turn_order[i]
 		var is_ally: bool = bool(actor["is_ally"])
 		var idx: int = int(actor["index"])
 
 		if is_ally:
-			if _execute_ally_turn(idx):
+			if await _execute_ally_turn(idx, session_id):
 				return
 		else:
-			if _execute_enemy_turn(idx, int(enemy_targets.get(idx, -1))):
+			if await _execute_enemy_turn(idx, int(enemy_targets.get(idx, -1)), session_id):
 				return
 
-	if phase == Phase.EXECUTE_PHASE:
+	if _is_active_execute_session(session_id):
+		if action_delay > 0.0:
+			await get_tree().create_timer(action_delay * 0.6).timeout
+			if not _is_active_execute_session(session_id):
+				return
 		_defending_members.clear()
 		_start_input_phase()
 
 
-func _execute_ally_turn(member_idx: int) -> bool:
+func _is_active_execute_session(session_id: int) -> bool:
+	return is_inside_tree() and _combat_session_id == session_id and phase == Phase.EXECUTE_PHASE
+
+
+func _wait_log_step(session_id: int) -> bool:
+	if log_line_delay > 0.0:
+		await get_tree().create_timer(log_line_delay).timeout
+	return _is_active_execute_session(session_id)
+
+
+func _execute_ally_turn(member_idx: int, session_id: int) -> bool:
 	var members: Array[CharacterData] = party_manager.get_members()
 	if member_idx < 0 or member_idx >= members.size():
 		return false
@@ -386,8 +450,12 @@ func _execute_ally_turn(member_idx: int) -> bool:
 	if not ally.is_alive():
 		return false
 
-	var cmd: Dictionary = _queued_commands.get(member_idx, { "type": ActionType.ATTACK, "target_index": 0 })
+	var cmd: Dictionary = _queued_commands.get(
+		member_idx,
+		{ "type": ActionType.ATTACK, "target_index": 0, "action_name": "공격" }
+	)
 	var action_type: int = int(cmd.get("type", ActionType.ATTACK))
+	var action_label: String = String(cmd.get("action_name", get_default_action_name(action_type as ActionType)))
 
 	match action_type:
 		ActionType.ATTACK:
@@ -395,40 +463,80 @@ func _execute_ally_turn(member_idx: int) -> bool:
 			if target_idx < 0 or target_idx >= enemies.size() or not enemies[target_idx].is_alive():
 				var remaining: Array[int] = get_alive_enemy_indices()
 				if remaining.is_empty():
-					_finish_victory()
+					_finish_victory(session_id)
 					return true
 				target_idx = remaining[0]
 
 			var target_enemy: EnemyInstance = enemies[target_idx]
+
+			# 1. 행동자 이름
+			battle_log_cleared.emit()
+			battle_log_line.emit(ally.display_name, COLOR_LOG_ACTOR)
+			if not await _wait_log_step(session_id):
+				return true
+
+			# 2. 사용 행동/무기/마법명
+			battle_log_line.emit(action_label, COLOR_ALLY_ACTION)
+			if not await _wait_log_step(session_id):
+				return true
+
+			# 3. 데미지 결과 적용 및 표시
 			var dmg: int = target_enemy.take_damage(ally.atk)
 			var defeated: bool = not target_enemy.is_alive()
 
-			_log("%s의 공격! %s에게 %d의 피해!" % [ally.display_name, target_enemy.display_name, dmg], COLOR_ALLY_ACTION)
+			_log("%s의 %s! %s에게 %d의 피해!" % [ally.display_name, action_label, target_enemy.display_name, dmg], COLOR_ALLY_ACTION)
 			enemy_damaged.emit(target_idx, dmg, defeated)
 			combat_state_changed.emit()
+			battle_log_line.emit("%d 데미지" % dmg, COLOR_LOG_DAMAGE)
 
+			# 4. 사망 알림 (대상 사망 시에만 표시)
 			if defeated:
+				if not await _wait_log_step(session_id):
+					return true
 				_log("%s을(를) 쓰러뜨렸습니다!" % target_enemy.display_name, COLOR_VICTORY)
+				battle_log_line.emit("%s 사망" % target_enemy.display_name, COLOR_VICTORY)
 
 			if get_alive_enemy_indices().is_empty():
-				_finish_victory()
+				if not await _wait_log_step(session_id):
+					return true
+				_finish_victory(session_id)
 				return true
 
 		ActionType.DEFEND:
+			battle_log_cleared.emit()
+			battle_log_line.emit(ally.display_name, COLOR_LOG_ACTOR)
+			if not await _wait_log_step(session_id):
+				return true
+			battle_log_line.emit(action_label, COLOR_ALLY_ACTION)
+			if not await _wait_log_step(session_id):
+				return true
+			battle_log_line.emit("방어 태세", COLOR_ALLY_ACTION)
 			_log("%s은(는) 방어 태세를 취했습니다." % ally.display_name, COLOR_ALLY_ACTION)
 
 		ActionType.FLEE:
+			battle_log_cleared.emit()
+			battle_log_line.emit(ally.display_name, COLOR_LOG_ACTOR)
+			if not await _wait_log_step(session_id):
+				return true
+			battle_log_line.emit(action_label, COLOR_ALLY_ACTION)
+			if not await _wait_log_step(session_id):
+				return true
+
 			if randf() < flee_chance:
+				battle_log_line.emit("도주 성공!", COLOR_FLEE)
 				_log("%s의 도주 성공! 전투에서 이탈했습니다." % ally.display_name, COLOR_FLEE)
-				_finish_flee()
+				if not await _wait_log_step(session_id):
+					return true
+				_finish_flee(session_id)
 				return true
 			else:
+				battle_log_line.emit("도주 실패", COLOR_ALLY_ACTION)
 				_log("%s의 도주 시도... 실패했습니다!" % ally.display_name, COLOR_ALLY_ACTION)
 
 	return false
 
 
-func _execute_enemy_turn(enemy_idx: int, planned_ally_idx: int) -> bool:
+func _execute_enemy_turn(enemy_idx: int, planned_ally_idx: int, session_id: int) -> bool:
 	if enemy_idx < 0 or enemy_idx >= enemies.size():
 		return false
 
@@ -441,11 +549,24 @@ func _execute_enemy_turn(enemy_idx: int, planned_ally_idx: int) -> bool:
 	if target_idx < 0 or target_idx >= members.size() or not members[target_idx].is_alive():
 		var alive_allies: Array[int] = party_manager.get_alive_indices()
 		if alive_allies.is_empty():
-			_finish_defeat()
+			_finish_defeat(session_id)
 			return true
 		target_idx = alive_allies[randi() % alive_allies.size()]
 
 	var target_ally: CharacterData = members[target_idx]
+
+	# 1. 행동자 이름
+	battle_log_cleared.emit()
+	battle_log_line.emit(enemy.display_name, COLOR_ENEMY_ACTION)
+	if not await _wait_log_step(session_id):
+		return true
+
+	# 2. 사용 행동명
+	battle_log_line.emit("공격", COLOR_ALLY_ACTION)
+	if not await _wait_log_step(session_id):
+		return true
+
+	# 3. 데미지 적용 및 표시
 	var is_defending: bool = _defending_members.has(target_idx)
 	var raw_dmg: int = maxi(1, int(enemy.atk / 2)) if is_defending else enemy.atk
 	var dmg: int = target_ally.take_damage(raw_dmg)
@@ -457,18 +578,25 @@ func _execute_enemy_turn(enemy_idx: int, planned_ally_idx: int) -> bool:
 	_log("%s의 공격! %s에게 %d의 피해!%s" % [enemy.display_name, target_ally.display_name, dmg, suffix], COLOR_ENEMY_ACTION)
 	ally_damaged.emit(target_idx, dmg, defeated)
 	combat_state_changed.emit()
+	battle_log_line.emit("%s %d 데미지%s" % [target_ally.display_name, dmg, suffix], COLOR_LOG_DAMAGE)
 
+	# 4. 사망 알림 (대상 사망 시에만 표시)
 	if defeated:
+		if not await _wait_log_step(session_id):
+			return true
 		_log("%s은(는) 쓰러졌습니다!" % target_ally.display_name, COLOR_DEFEAT)
+		battle_log_line.emit("%s 사망" % target_ally.display_name, COLOR_DEFEAT)
 
 	if party_manager.is_wiped_out():
-		_finish_defeat()
+		if not await _wait_log_step(session_id):
+			return true
+		_finish_defeat(session_id)
 		return true
 
 	return false
 
 
-func _finish_victory() -> void:
+func _finish_victory(session_id: int) -> void:
 	phase = Phase.ENDING
 	_defending_members.clear()
 	combat_state_changed.emit()
@@ -486,37 +614,46 @@ func _finish_victory() -> void:
 		COLOR_VICTORY
 	)
 
+	battle_log_cleared.emit()
+	battle_log_line.emit("전투 승리! EXP +%d, %d GOLD" % [total_exp, total_gold], COLOR_VICTORY)
+
 	if action_delay > 0.0:
-		await get_tree().create_timer(action_delay).timeout
-		if not is_inside_tree():
+		await get_tree().create_timer(maxf(action_delay * 1.6, 0.75)).timeout
+		if not is_inside_tree() or _combat_session_id != session_id:
 			return
 
 	_complete_combat_exit("victory", GameState.Mode.EXPLORE)
 
 
-func _finish_flee() -> void:
+func _finish_flee(session_id: int) -> void:
 	phase = Phase.ENDING
 	_defending_members.clear()
 	combat_state_changed.emit()
 
+	battle_log_cleared.emit()
+	battle_log_line.emit("전투에서 도주했습니다.", COLOR_FLEE)
+
 	if action_delay > 0.0:
-		await get_tree().create_timer(action_delay * 0.6).timeout
-		if not is_inside_tree():
+		await get_tree().create_timer(action_delay).timeout
+		if not is_inside_tree() or _combat_session_id != session_id:
 			return
 
 	_complete_combat_exit("flee", GameState.Mode.EXPLORE)
 
 
-func _finish_defeat() -> void:
+func _finish_defeat(session_id: int) -> void:
 	phase = Phase.ENDING
 	_defending_members.clear()
 	combat_state_changed.emit()
 
 	_log("파티가 전멸했습니다! 구조대에 의해 마을로 이송됩니다.", COLOR_DEFEAT)
 
+	battle_log_cleared.emit()
+	battle_log_line.emit("파티 전멸... 마을로 이송됩니다.", COLOR_DEFEAT)
+
 	if action_delay > 0.0:
-		await get_tree().create_timer(action_delay).timeout
-		if not is_inside_tree():
+		await get_tree().create_timer(maxf(action_delay * 1.6, 0.75)).timeout
+		if not is_inside_tree() or _combat_session_id != session_id:
 			return
 
 	# 전멸 시 마을로 이송 (여관에서 무료 긴급 회복·부활 가능)
@@ -524,6 +661,7 @@ func _finish_defeat() -> void:
 
 
 func _complete_combat_exit(result: String, next_mode: GameState.Mode = GameState.Mode.EXPLORE) -> void:
+	_combat_session_id += 1
 	enemies.clear()
 	_queued_commands.clear()
 	_input_queue.clear()

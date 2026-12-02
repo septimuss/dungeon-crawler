@@ -200,4 +200,6 @@ func _create_member(
 	ch.chp = mhp_val
 	ch.atk = atk_val
 	ch.dex = dex_val
+	ch.standing_texture_path = ch.get_default_standing_path()
+	ch.face_texture_path = ch.get_default_face_path()
 	return ch

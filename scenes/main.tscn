@@ -1,17 +1,17 @@
-[gd_scene load_steps=15 format=3]
+[gd_scene format=3 uid="uid://rnrt0bmphjid"]
 
-[ext_resource type="Script" path="res://scripts/game_state.gd" id="1_state"]
-[ext_resource type="Script" path="res://scripts/dungeon_builder.gd" id="2_dungeon"]
-[ext_resource type="Script" path="res://scripts/player_controller.gd" id="3_player"]
-[ext_resource type="Script" path="res://scripts/event_manager.gd" id="4_event"]
-[ext_resource type="Script" path="res://scripts/automap_ui.gd" id="5_automap"]
-[ext_resource type="Script" path="res://scripts/message_log_ui.gd" id="6_msglog"]
-[ext_resource type="Script" path="res://scripts/party_manager.gd" id="7_party"]
-[ext_resource type="Script" path="res://scripts/combat/combat_manager.gd" id="8_combat"]
-[ext_resource type="Script" path="res://scripts/combat/combat_ui.gd" id="9_combat_ui"]
-[ext_resource type="Script" path="res://scripts/save_manager.gd" id="10_save"]
-[ext_resource type="Script" path="res://scripts/town/town_ui.gd" id="11_town_ui"]
-[ext_resource type="Script" path="res://scripts/environment_controller.gd" id="12_env_ctrl"]
+[ext_resource type="Script" uid="uid://d4k41a2lcxs64" path="res://scripts/game_state.gd" id="1_state"]
+[ext_resource type="Script" uid="uid://bvo6ln00thxnr" path="res://scripts/dungeon_builder.gd" id="2_dungeon"]
+[ext_resource type="Script" uid="uid://cmsn4ouplyfqn" path="res://scripts/player_controller.gd" id="3_player"]
+[ext_resource type="Script" uid="uid://c2wwej5mnthwb" path="res://scripts/event_manager.gd" id="4_event"]
+[ext_resource type="Script" uid="uid://brshb8ocgi0lv" path="res://scripts/automap_ui.gd" id="5_automap"]
+[ext_resource type="Script" uid="uid://be4ie05egow30" path="res://scripts/message_log_ui.gd" id="6_msglog"]
+[ext_resource type="Script" uid="uid://cv1ygtvsv4o7j" path="res://scripts/party_manager.gd" id="7_party"]
+[ext_resource type="Script" uid="uid://v2h3fp6y2jxo" path="res://scripts/combat/combat_manager.gd" id="8_combat"]
+[ext_resource type="Script" uid="uid://cenufburhpfm4" path="res://scripts/combat/combat_ui.gd" id="9_combat_ui"]
+[ext_resource type="Script" uid="uid://dkrvdthcevq15" path="res://scripts/save_manager.gd" id="10_save"]
+[ext_resource type="Script" uid="uid://nwsyht5bvg2u" path="res://scripts/town/town_ui.gd" id="11_town_ui"]
+[ext_resource type="Script" uid="uid://4b67eafbi3ca" path="res://scripts/environment_controller.gd" id="12_env_ctrl"]
 
 [sub_resource type="Environment" id="Environment_dungeon"]
 background_mode = 1
@@ -22,7 +22,6 @@ ambient_light_energy = 0.25
 fog_enabled = true
 fog_mode = 1
 fog_light_color = Color(0.03, 0.03, 0.045, 1)
-fog_light_energy = 1.0
 fog_density = 1.0
 fog_depth_begin = 3.0
 fog_depth_end = 13.0
@@ -39,19 +38,19 @@ corner_radius_top_right = 4
 corner_radius_bottom_right = 4
 corner_radius_bottom_left = 4
 
-[node name="Main" type="Node3D"]
+[node name="Main" type="Node3D" unique_id=929457280]
 
-[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=384276168]
 environment = SubResource("Environment_dungeon")
 
-[node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=2035918978]
 transform = Transform3D(0.848048, -0.354341, 0.393772, 0, 0.743145, 0.669131, -0.529919, -0.567455, 0.630222, 0, 8, 0)
 visible = false
 light_color = Color(1, 0.94, 0.8, 1)
 light_energy = 1.35
 shadow_enabled = true
 
-[node name="EnvironmentController" type="Node" parent="." node_paths=PackedStringArray("game_state", "dungeon_builder", "world_environment", "directional_light", "torch_light")]
+[node name="EnvironmentController" type="Node" parent="." unique_id=111674709 node_paths=PackedStringArray("game_state", "dungeon_builder", "world_environment", "directional_light", "torch_light")]
 script = ExtResource("12_env_ctrl")
 game_state = NodePath("../GameState")
 dungeon_builder = NodePath("../DungeonBuilder")
@@ -59,22 +58,22 @@ world_environment = NodePath("../WorldEnvironment")
 directional_light = NodePath("../DirectionalLight3D")
 torch_light = NodePath("../PlayerController/TorchLight")
 
-[node name="GameState" type="Node" parent="."]
+[node name="GameState" type="Node" parent="." unique_id=590033810]
 script = ExtResource("1_state")
 
-[node name="PartyManager" type="Node" parent="."]
+[node name="PartyManager" type="Node" parent="." unique_id=200087412]
 script = ExtResource("7_party")
 
-[node name="SaveManager" type="Node" parent="." node_paths=PackedStringArray("party_manager", "game_state")]
+[node name="SaveManager" type="Node" parent="." unique_id=1886568847 node_paths=PackedStringArray("party_manager", "game_state")]
 script = ExtResource("10_save")
 party_manager = NodePath("../PartyManager")
 game_state = NodePath("../GameState")
 
-[node name="DungeonBuilder" type="Node3D" parent="." node_paths=PackedStringArray("game_state")]
+[node name="DungeonBuilder" type="Node3D" parent="." unique_id=957448101 node_paths=PackedStringArray("game_state")]
 script = ExtResource("2_dungeon")
 game_state = NodePath("../GameState")
 
-[node name="PlayerController" type="Node3D" parent="." node_paths=PackedStringArray("game_state", "dungeon_builder", "event_manager", "combat_manager", "message_log", "hud_label")]
+[node name="PlayerController" type="Node3D" parent="." unique_id=150375472 node_paths=PackedStringArray("game_state", "dungeon_builder", "event_manager", "combat_manager", "message_log", "hud_label")]
 script = ExtResource("3_player")
 game_state = NodePath("../GameState")
 dungeon_builder = NodePath("../DungeonBuilder")
@@ -83,13 +82,11 @@ combat_manager = NodePath("../CombatManager")
 message_log = NodePath("../DebugHUD/MessageLogUI")
 hud_label = NodePath("../DebugHUD/StatusLabel")
 
-[node name="Camera3D" type="Camera3D" parent="PlayerController"]
+[node name="Camera3D" type="Camera3D" parent="PlayerController" unique_id=893639880]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.144, 0)
 current = true
-fov = 75.0
-near = 0.05
 
-[node name="TorchLight" type="OmniLight3D" parent="PlayerController"]
+[node name="TorchLight" type="OmniLight3D" parent="PlayerController" unique_id=445224429]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.144, 0)
 light_color = Color(1, 0.85, 0.65, 1)
 light_energy = 1.8
@@ -98,7 +95,7 @@ shadow_bias = 0.05
 omni_range = 7.0
 omni_attenuation = 1.4
 
-[node name="EventManager" type="Node" parent="." node_paths=PackedStringArray("game_state", "message_log", "dungeon_builder", "player_controller", "combat_manager")]
+[node name="EventManager" type="Node" parent="." unique_id=1087770757 node_paths=PackedStringArray("game_state", "message_log", "dungeon_builder", "player_controller", "combat_manager")]
 script = ExtResource("4_event")
 game_state = NodePath("../GameState")
 message_log = NodePath("../DebugHUD/MessageLogUI")
@@ -106,7 +103,7 @@ dungeon_builder = NodePath("../DungeonBuilder")
 player_controller = NodePath("../PlayerController")
 combat_manager = NodePath("../CombatManager")
 
-[node name="CombatManager" type="Node" parent="." node_paths=PackedStringArray("game_state", "party_manager", "message_log", "dungeon_builder", "player_controller")]
+[node name="CombatManager" type="Node" parent="." unique_id=401540284 node_paths=PackedStringArray("game_state", "party_manager", "message_log", "dungeon_builder", "player_controller")]
 script = ExtResource("8_combat")
 game_state = NodePath("../GameState")
 party_manager = NodePath("../PartyManager")
@@ -114,9 +111,9 @@ message_log = NodePath("../DebugHUD/MessageLogUI")
 dungeon_builder = NodePath("../DungeonBuilder")
 player_controller = NodePath("../PlayerController")
 
-[node name="DebugHUD" type="CanvasLayer" parent="."]
+[node name="DebugHUD" type="CanvasLayer" parent="." unique_id=132251934]
 
-[node name="StatusLabel" type="Label" parent="DebugHUD"]
+[node name="StatusLabel" type="Label" parent="DebugHUD" unique_id=811748484]
 offset_left = 16.0
 offset_top = 12.0
 offset_right = 400.0
@@ -128,7 +125,7 @@ theme_override_constants/shadow_offset_y = 1
 theme_override_font_sizes/font_size = 20
 text = "B1F | POS: (1, 1) | DIR: E"
 
-[node name="AutoMapUI" type="Control" parent="DebugHUD" node_paths=PackedStringArray("game_state", "player_controller")]
+[node name="AutoMapUI" type="Control" parent="DebugHUD" unique_id=1046130066 node_paths=PackedStringArray("game_state", "player_controller")]
 layout_mode = 3
 anchors_preset = 1
 anchor_left = 1.0
@@ -142,7 +139,7 @@ script = ExtResource("5_automap")
 game_state = NodePath("../../GameState")
 player_controller = NodePath("../../PlayerController")
 
-[node name="TitleLabel" type="Label" parent="DebugHUD/AutoMapUI"]
+[node name="TitleLabel" type="Label" parent="DebugHUD/AutoMapUI" unique_id=788702772]
 layout_mode = 0
 offset_left = 10.0
 offset_top = 6.0
@@ -152,8 +149,7 @@ theme_override_colors/font_color = Color(0.86, 0.89, 0.94, 1)
 theme_override_font_sizes/font_size = 13
 text = "MAP - B1F [M]"
 
-[node name="CombatUI" type="Control" parent="DebugHUD" node_paths=PackedStringArray("game_state", "party_manager", "combat_manager", "player_controller")]
-visible = false
+[node name="CombatUI" type="Control" parent="DebugHUD" unique_id=687825248 node_paths=PackedStringArray("game_state", "party_manager", "combat_manager", "player_controller")]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -166,7 +162,7 @@ party_manager = NodePath("../../PartyManager")
 combat_manager = NodePath("../../CombatManager")
 player_controller = NodePath("../../PlayerController")
 
-[node name="MessageLogUI" type="PanelContainer" parent="DebugHUD"]
+[node name="MessageLogUI" type="PanelContainer" parent="DebugHUD" unique_id=1812159856]
 anchors_preset = 7
 anchor_left = 0.5
 anchor_top = 1.0
@@ -181,20 +177,19 @@ grow_vertical = 0
 theme_override_styles/panel = SubResource("StyleBoxFlat_logpanel")
 script = ExtResource("6_msglog")
 
-[node name="MarginContainer" type="MarginContainer" parent="DebugHUD/MessageLogUI"]
+[node name="MarginContainer" type="MarginContainer" parent="DebugHUD/MessageLogUI" unique_id=1676084240]
 layout_mode = 2
 theme_override_constants/margin_left = 12
 theme_override_constants/margin_top = 8
 theme_override_constants/margin_right = 12
 theme_override_constants/margin_bottom = 8
 
-[node name="RichTextLabel" type="RichTextLabel" parent="DebugHUD/MessageLogUI/MarginContainer"]
+[node name="RichTextLabel" type="RichTextLabel" parent="DebugHUD/MessageLogUI/MarginContainer" unique_id=270972915]
 layout_mode = 2
 theme_override_font_sizes/normal_font_size = 15
-bbcode_enabled = false
 scroll_following = true
 
-[node name="TownUI" type="Control" parent="DebugHUD" node_paths=PackedStringArray("game_state", "party_manager", "save_manager", "dungeon_builder", "player_controller", "message_log")]
+[node name="TownUI" type="Control" parent="DebugHUD" unique_id=1208382696 node_paths=PackedStringArray("game_state", "party_manager", "save_manager", "dungeon_builder", "player_controller", "message_log")]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0

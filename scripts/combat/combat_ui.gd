@@ -1,48 +1,110 @@
 class_name CombatUI
 extends Control
 
-## 3D 던전 화면 위 투명 오버레이 형태의 임시 전투 UI 및 코드 기반 타격 피드백.
-## - 통일된 키보드 조작: 방향키/WASD 커서 이동 + Enter 확인 + Space 취소(타겟 취소 / 이전 파티원)
-## - 마우스 클릭 및 1~3 숫자키 타겟 지정 병행 지원
+## 정통 DRPG 4단계 전투 UI (조우 배너 -> 커맨드 입력 -> 타겟 선택 -> 좌상단 간략 배틀 로그).
+## - 별도 전투 배경(바이옴별 자동 로드 + 단색 폴백)으로 3D 던전 뷰를 분리
+## - 중앙 대형 몬스터 스프라이트 + 상단 바운스 타겟 커서(▼) + 우상단 대상 이름
+## - 좌측 상단 캐릭터 이름 + 세로 4커맨드 스택 + 우측 캐릭터 스탠딩 일러스트
+## - 하단 6인 Face + 현재 HP 수치 + HP Bar (AC/EXP 미표시, 전투 전 단계 공통 유지)
+## - 통일된 키보드 조작(방향키/WASD + Enter 확인 + Space 취소 + 1~3 숫자키 타겟) 및 마우스 병행 지원
 
 @export var game_state: GameState
 @export var party_manager: PartyManager
 @export var combat_manager: CombatManager
 @export var player_controller: PlayerController
 @export var use_pixel_filter: bool = false
+@export var default_battle_bg: Texture2D
+@export_range(0.4, 1.1, 0.02) var standing_height_ratio: float = 0.90:
+	set(value):
+		standing_height_ratio = value
+		_update_standing_layout()
+@export var standing_right_margin: float = 16.0:
+	set(value):
+		standing_right_margin = value
+		_update_standing_layout()
+@export var standing_bottom_offset: float = 0.0:
+	set(value):
+		standing_bottom_offset = value
+		_update_standing_layout()
 
-const PANEL_BG: Color = Color(0.05, 0.06, 0.09, 0.84)
-const PANEL_BORDER_NORMAL: Color = Color(0.42, 0.46, 0.54, 0.90)
-const PANEL_BORDER_ACTIVE: Color = Color(1.0, 0.84, 0.28, 1.0)
-const PANEL_BORDER_TARGET: Color = Color(1.0, 0.42, 0.32, 1.0)
-const PANEL_BORDER_DEAD: Color = Color(0.32, 0.20, 0.22, 0.75)
+const BATTLE_BG_DIR: String = "res://assets/backgrounds"
+const FALLBACK_BATTLE_BG_COLOR: Color = Color(0.06, 0.05, 0.08, 1.0)
+
+const PANEL_BG: Color = Color(0.05, 0.06, 0.10, 0.88)
+const PANEL_BG_SOFT: Color = Color(0.06, 0.07, 0.11, 0.72)
+const PANEL_BORDER_NORMAL: Color = Color(0.46, 0.50, 0.60, 0.92)
+const PANEL_BORDER_ACTIVE: Color = Color(1.0, 0.85, 0.30, 1.0)
+const PANEL_BORDER_TARGET: Color = Color(1.0, 0.48, 0.34, 1.0)
+const PANEL_BORDER_DEAD: Color = Color(0.42, 0.20, 0.22, 0.85)
+const HP_FILL_HIGH: Color = Color(0.28, 0.78, 0.42, 1.0)
+const HP_FILL_MID: Color = Color(0.92, 0.76, 0.24, 1.0)
+const HP_FILL_LOW: Color = Color(0.88, 0.28, 0.26, 1.0)
+const HP_BG_COLOR: Color = Color(0.10, 0.11, 0.15, 0.95)
 
 var _selecting_target: bool = false
 var _selected_target_index: int = -1
 var _selected_cmd_index: int = 0
 
+# 전체 전투 무대 (배경 + 적 + 커맨드/타겟/배틀로그, ENCOUNTER_INTRO 중에는 숨김)
+var _battle_stage: Control
+var _battle_bg_fallback: ColorRect
+var _battle_bg_tex: TextureRect
+var _battle_bg_scrim: ColorRect
+
+# 대형 몬스터 영역
+var _enemy_stage: Control
 var _enemy_container: HBoxContainer
 var _enemy_slots: Array[Dictionary] = []
 
+# 우측 캐릭터 스탠딩 영역 (COMMAND 전용)
+var _standing_panel: Control
+var _standing_tex_rect: TextureRect
+var _standing_fallback_panel: PanelContainer
+var _standing_fallback_initial: Label
+var _standing_fallback_name: Label
+
+# 상단 좌측 행동 캐릭터 이름 (COMMAND / TARGETING)
+var _top_left_actor_panel: PanelContainer
+var _actor_name_label: Label
+
+# 좌측 세로 커맨드 버튼 스택 (COMMAND 전용)
 var _command_panel: PanelContainer
-var _prompt_label: Label
 var _attack_btn: Button
 var _defend_btn: Button
 var _flee_btn: Button
 var _cancel_btn: Button
 var _command_buttons: Array[Button] = []
 
-var _party_container: HBoxContainer
+# 상단 우측 대상 적 이름 (TARGETING 전용)
+var _top_right_target_panel: PanelContainer
+var _target_name_label: Label
+
+# 상단 좌측 간략 배틀 로그창 (EXECUTE_PHASE / ENDING 전용)
+var _battle_log_panel: PanelContainer
+var _battle_log_vbox: VBoxContainer
+var _battle_log_lines: Array[String] = []
+
+# 조우 배너 팝업 (ENCOUNTER_INTRO 전용 — 3D 던전 뷰 위에 표시)
+var _encounter_overlay: Control
+var _encounter_banner_panel: PanelContainer
+var _encounter_label: Label
+
+# 하단 6인 파티 바 (전투 4단계 전체 공통 유지)
+var _party_bar: HBoxContainer
 var _party_cards: Array[Dictionary] = []
 
 var _ui_shake_tween: Tween
+var _cursor_bounce_tween: Tween
 
 
 func _ready() -> void:
 	visible = false
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mouse_filter = Control.MOUSE_FILTER_STOP
 	_build_layout()
 	_connect_signals()
+	if not resized.is_connected(_update_standing_layout):
+		resized.connect(_update_standing_layout)
+	_update_standing_layout()
 	_refresh_party_cards()
 
 
@@ -58,7 +120,7 @@ func _input(event: InputEvent) -> void:
 	if not key_ev.pressed or key_ev.echo:
 		return
 
-	# 실행/종료 단계에서는 UI 키 입력을 모두 소비해 중복 입력 방지
+	# 조우 배너 / 실행 / 종료 단계에서는 사용자 입력을 일절 받지 않고 소비
 	if combat_manager.phase != CombatManager.Phase.INPUT_PHASE:
 		if _is_ui_control_key(key_ev.physical_keycode):
 			get_viewport().set_input_as_handled()
@@ -89,10 +151,10 @@ func _input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 	else:
 		match key_ev.physical_keycode:
-			KEY_LEFT, KEY_UP, KEY_A, KEY_W:
+			KEY_UP, KEY_LEFT, KEY_W, KEY_A:
 				_move_command_cursor(-1)
 				get_viewport().set_input_as_handled()
-			KEY_RIGHT, KEY_DOWN, KEY_D, KEY_S:
+			KEY_DOWN, KEY_RIGHT, KEY_S, KEY_D:
 				_move_command_cursor(1)
 				get_viewport().set_input_as_handled()
 			KEY_ENTER, KEY_KP_ENTER:
@@ -107,7 +169,7 @@ func _input(event: InputEvent) -> void:
 func _is_ui_control_key(keycode: int) -> bool:
 	return keycode in [
 		KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN,
-		KEY_W, KEY_A, KEY_S, KEY_D,
+		KEY_W, KEY_A, KEY_S, KEY_D, KEY_E, KEY_M,
 		KEY_ENTER, KEY_KP_ENTER, KEY_SPACE, KEY_ESCAPE,
 		KEY_1, KEY_2, KEY_3, KEY_KP_1, KEY_KP_2, KEY_KP_3,
 	]
@@ -121,12 +183,18 @@ func _connect_signals() -> void:
 		party_manager.party_updated.connect(_refresh_party_cards)
 
 	if combat_manager != null:
+		if not combat_manager.encounter_intro_started.is_connected(_on_encounter_intro_started):
+			combat_manager.encounter_intro_started.connect(_on_encounter_intro_started)
 		if not combat_manager.combat_started.is_connected(_on_combat_started):
 			combat_manager.combat_started.connect(_on_combat_started)
 		if not combat_manager.input_member_changed.is_connected(_on_input_member_changed):
 			combat_manager.input_member_changed.connect(_on_input_member_changed)
 		if not combat_manager.combat_state_changed.is_connected(_on_combat_state_changed):
 			combat_manager.combat_state_changed.connect(_on_combat_state_changed)
+		if not combat_manager.battle_log_cleared.is_connected(_on_battle_log_cleared):
+			combat_manager.battle_log_cleared.connect(_on_battle_log_cleared)
+		if not combat_manager.battle_log_line.is_connected(_on_battle_log_line):
+			combat_manager.battle_log_line.connect(_on_battle_log_line)
 		if not combat_manager.enemy_damaged.is_connected(_on_enemy_damaged):
 			combat_manager.enemy_damaged.connect(_on_enemy_damaged)
 		if not combat_manager.ally_damaged.is_connected(_on_ally_damaged):
@@ -136,103 +204,301 @@ func _connect_signals() -> void:
 
 
 func _build_layout() -> void:
-	# 1. 상단 중앙 적 영역 (StatusLabel / AutoMapUI / CommandPanel과 겹치지 않음)
-	var enemy_center: CenterContainer = CenterContainer.new()
-	enemy_center.name = "EnemyArea"
-	enemy_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	enemy_center.anchor_left = 0.5
-	enemy_center.anchor_right = 0.5
-	enemy_center.anchor_top = 0.0
-	enemy_center.anchor_bottom = 0.0
-	enemy_center.offset_left = -330.0
-	enemy_center.offset_right = 330.0
-	enemy_center.offset_top = 56.0
-	enemy_center.offset_bottom = 292.0
-	add_child(enemy_center)
+	# =========================================================
+	# 1. 별도 전투 무대 (BattleStage: ENCOUNTER_INTRO 이후 전체 화면 커버)
+	# =========================================================
+	_battle_stage = Control.new()
+	_battle_stage.name = "BattleStage"
+	_battle_stage.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_battle_stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_battle_stage.visible = false
+	add_child(_battle_stage)
+
+	# 1-A. 배경 단색 폴백 + 바이옴 전투 배경 이미지
+	_battle_bg_fallback = ColorRect.new()
+	_battle_bg_fallback.name = "BattleBgFallback"
+	_battle_bg_fallback.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_battle_bg_fallback.color = FALLBACK_BATTLE_BG_COLOR
+	_battle_bg_fallback.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_battle_stage.add_child(_battle_bg_fallback)
+
+	_battle_bg_tex = TextureRect.new()
+	_battle_bg_tex.name = "BattleBgTexture"
+	_battle_bg_tex.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_battle_bg_tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_battle_bg_tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_battle_bg_tex.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_battle_bg_tex.visible = false
+	_battle_stage.add_child(_battle_bg_tex)
+
+	_battle_bg_scrim = ColorRect.new()
+	_battle_bg_scrim.name = "BattleBgScrim"
+	_battle_bg_scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_battle_bg_scrim.color = Color(0.02, 0.02, 0.04, 0.20)
+	_battle_bg_scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_battle_stage.add_child(_battle_bg_scrim)
+
+	# 1-B. 중앙 대형 몬스터 스프라이트 영역 (상단 이름 박스와 하단 파티 바 사이 최대 공간 활용)
+	_enemy_stage = Control.new()
+	_enemy_stage.name = "EnemyStage"
+	_enemy_stage.anchor_left = 0.0
+	_enemy_stage.anchor_right = 1.0
+	_enemy_stage.anchor_top = 0.0
+	_enemy_stage.anchor_bottom = 1.0
+	_enemy_stage.offset_left = 56.0
+	_enemy_stage.offset_right = -56.0
+	_enemy_stage.offset_top = 94.0
+	_enemy_stage.offset_bottom = -156.0
+	_enemy_stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_battle_stage.add_child(_enemy_stage)
 
 	_enemy_container = HBoxContainer.new()
+	_enemy_container.name = "EnemyContainer"
+	_enemy_container.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_enemy_container.alignment = BoxContainer.ALIGNMENT_CENTER
 	_enemy_container.add_theme_constant_override("separation", 18)
 	_enemy_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	enemy_center.add_child(_enemy_container)
+	_enemy_stage.add_child(_enemy_container)
 
-	# 2. 커맨드 패널 (파티 상태 바 바로 위)
+	# 1-C. 우측 캐릭터 스탠딩 일러스트 (COMMAND 단계 전용, 몬스터 앞 / 파티 바·커맨드 뒤, 화면 최하단 밀착 정렬)
+	_standing_panel = Control.new()
+	_standing_panel.name = "StandingPanel"
+	_standing_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_standing_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_standing_panel.visible = false
+	_battle_stage.add_child(_standing_panel)
+
+	_standing_tex_rect = TextureRect.new()
+	_standing_tex_rect.name = "StandingTexture"
+	_standing_tex_rect.anchor_left = 1.0
+	_standing_tex_rect.anchor_right = 1.0
+	_standing_tex_rect.anchor_top = 1.0
+	_standing_tex_rect.anchor_bottom = 1.0
+	_standing_tex_rect.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_standing_tex_rect.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_standing_tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_standing_tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT
+	_standing_tex_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_standing_tex_rect.visible = false
+	_standing_panel.add_child(_standing_tex_rect)
+
+	_standing_fallback_panel = PanelContainer.new()
+	_standing_fallback_panel.name = "StandingFallback"
+	_standing_fallback_panel.anchor_left = 1.0
+	_standing_fallback_panel.anchor_right = 1.0
+	_standing_fallback_panel.anchor_top = 1.0
+	_standing_fallback_panel.anchor_bottom = 1.0
+	_standing_fallback_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_standing_fallback_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_standing_fallback_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_standing_fallback_panel.add_theme_stylebox_override("panel", _make_panel_style(PANEL_BORDER_NORMAL, PANEL_BG_SOFT))
+	_standing_panel.add_child(_standing_fallback_panel)
+
+	var standing_fb_vbox: VBoxContainer = VBoxContainer.new()
+	standing_fb_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	standing_fb_vbox.add_theme_constant_override("separation", 10)
+	standing_fb_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_standing_fallback_panel.add_child(standing_fb_vbox)
+
+	_standing_fallback_initial = Label.new()
+	_standing_fallback_initial.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_standing_fallback_initial.add_theme_font_size_override("font_size", 64)
+	_standing_fallback_initial.add_theme_color_override("font_color", Color(0.88, 0.90, 0.96, 0.78))
+	_standing_fallback_initial.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	standing_fb_vbox.add_child(_standing_fallback_initial)
+
+	_standing_fallback_name = Label.new()
+	_standing_fallback_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_standing_fallback_name.add_theme_font_size_override("font_size", 20)
+	_standing_fallback_name.add_theme_color_override("font_color", Color(0.95, 0.92, 0.80, 0.92))
+	_standing_fallback_name.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	standing_fb_vbox.add_child(_standing_fallback_name)
+
+	# 1-D. 상단 좌측 행동 캐릭터 이름 박스 (COMMAND / TARGETING)
+	_top_left_actor_panel = PanelContainer.new()
+	_top_left_actor_panel.name = "TopLeftActorPanel"
+	_top_left_actor_panel.anchor_left = 0.0
+	_top_left_actor_panel.anchor_top = 0.0
+	_top_left_actor_panel.offset_left = 20.0
+	_top_left_actor_panel.offset_top = 18.0
+	_top_left_actor_panel.offset_right = 224.0
+	_top_left_actor_panel.offset_bottom = 64.0
+	_top_left_actor_panel.add_theme_stylebox_override("panel", _make_panel_style(PANEL_BORDER_ACTIVE, PANEL_BG))
+	_top_left_actor_panel.visible = false
+	_battle_stage.add_child(_top_left_actor_panel)
+
+	var actor_margin: MarginContainer = MarginContainer.new()
+	actor_margin.add_theme_constant_override("margin_left", 14)
+	actor_margin.add_theme_constant_override("margin_right", 14)
+	actor_margin.add_theme_constant_override("margin_top", 6)
+	actor_margin.add_theme_constant_override("margin_bottom", 6)
+	_top_left_actor_panel.add_child(actor_margin)
+
+	_actor_name_label = Label.new()
+	_actor_name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_actor_name_label.add_theme_font_size_override("font_size", 20)
+	_actor_name_label.add_theme_color_override("font_color", Color(0.98, 0.96, 0.88))
+	actor_margin.add_child(_actor_name_label)
+
+	# 1-E. 좌측 세로 1열 커맨드 버튼 스택 (COMMAND 전용, 캐릭터 이름 바로 아래)
 	_command_panel = PanelContainer.new()
 	_command_panel.name = "CommandPanel"
-	_command_panel.anchor_left = 0.5
-	_command_panel.anchor_right = 0.5
-	_command_panel.anchor_top = 1.0
-	_command_panel.anchor_bottom = 1.0
-	_command_panel.offset_left = -360.0
-	_command_panel.offset_right = 360.0
-	_command_panel.offset_top = -296.0
-	_command_panel.offset_bottom = -238.0
-	_command_panel.add_theme_stylebox_override("panel", _make_panel_style(PANEL_BORDER_NORMAL))
-	add_child(_command_panel)
+	_command_panel.anchor_left = 0.0
+	_command_panel.anchor_top = 0.0
+	_command_panel.offset_left = 20.0
+	_command_panel.offset_top = 72.0
+	_command_panel.offset_right = 224.0
+	_command_panel.offset_bottom = 266.0
+	_command_panel.add_theme_stylebox_override("panel", _make_panel_style(PANEL_BORDER_NORMAL, PANEL_BG))
+	_command_panel.visible = false
+	_battle_stage.add_child(_command_panel)
 
 	var cmd_margin: MarginContainer = MarginContainer.new()
-	cmd_margin.add_theme_constant_override("margin_left", 14)
-	cmd_margin.add_theme_constant_override("margin_right", 14)
-	cmd_margin.add_theme_constant_override("margin_top", 8)
-	cmd_margin.add_theme_constant_override("margin_bottom", 8)
+	cmd_margin.add_theme_constant_override("margin_left", 10)
+	cmd_margin.add_theme_constant_override("margin_right", 10)
+	cmd_margin.add_theme_constant_override("margin_top", 10)
+	cmd_margin.add_theme_constant_override("margin_bottom", 10)
 	_command_panel.add_child(cmd_margin)
 
-	var cmd_hbox: HBoxContainer = HBoxContainer.new()
-	cmd_hbox.add_theme_constant_override("separation", 10)
-	cmd_margin.add_child(cmd_hbox)
-
-	_prompt_label = Label.new()
-	_prompt_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_prompt_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_prompt_label.add_theme_font_size_override("font_size", 15)
-	_prompt_label.add_theme_color_override("font_color", Color(0.96, 0.94, 0.84))
-	cmd_hbox.add_child(_prompt_label)
+	var cmd_vbox: VBoxContainer = VBoxContainer.new()
+	cmd_vbox.add_theme_constant_override("separation", 8)
+	cmd_margin.add_child(cmd_vbox)
 
 	_attack_btn = _create_cmd_button("공격", 0)
 	_attack_btn.pressed.connect(_on_attack_pressed)
-	cmd_hbox.add_child(_attack_btn)
+	cmd_vbox.add_child(_attack_btn)
 
 	_defend_btn = _create_cmd_button("방어", 1)
 	_defend_btn.pressed.connect(_on_defend_pressed)
-	cmd_hbox.add_child(_defend_btn)
+	cmd_vbox.add_child(_defend_btn)
 
 	_flee_btn = _create_cmd_button("도주", 2)
 	_flee_btn.pressed.connect(_on_flee_pressed)
-	cmd_hbox.add_child(_flee_btn)
+	cmd_vbox.add_child(_flee_btn)
 
 	_cancel_btn = _create_cmd_button("취소", 3)
 	_cancel_btn.pressed.connect(_on_cancel_pressed)
-	cmd_hbox.add_child(_cancel_btn)
+	cmd_vbox.add_child(_cancel_btn)
 
 	_command_buttons = [_attack_btn, _defend_btn, _flee_btn, _cancel_btn]
 
-	# 3. 하단 6인 파티 상태 바 (MessageLogUI 바로 위)
-	_party_container = HBoxContainer.new()
-	_party_container.name = "PartyStatusBar"
-	_party_container.anchor_left = 0.5
-	_party_container.anchor_right = 0.5
-	_party_container.anchor_top = 1.0
-	_party_container.anchor_bottom = 1.0
-	_party_container.offset_left = -440.0
-	_party_container.offset_right = 440.0
-	_party_container.offset_top = -230.0
-	_party_container.offset_bottom = -144.0
-	_party_container.alignment = BoxContainer.ALIGNMENT_CENTER
-	_party_container.add_theme_constant_override("separation", 8)
-	add_child(_party_container)
+	# 1-F. 상단 우측 대상 적 이름 박스 (TARGETING 전용)
+	_top_right_target_panel = PanelContainer.new()
+	_top_right_target_panel.name = "TopRightTargetPanel"
+	_top_right_target_panel.anchor_left = 1.0
+	_top_right_target_panel.anchor_right = 1.0
+	_top_right_target_panel.anchor_top = 0.0
+	_top_right_target_panel.offset_left = -244.0
+	_top_right_target_panel.offset_right = -20.0
+	_top_right_target_panel.offset_top = 18.0
+	_top_right_target_panel.offset_bottom = 64.0
+	_top_right_target_panel.add_theme_stylebox_override("panel", _make_panel_style(PANEL_BORDER_TARGET, PANEL_BG))
+	_top_right_target_panel.visible = false
+	_battle_stage.add_child(_top_right_target_panel)
+
+	var target_margin: MarginContainer = MarginContainer.new()
+	target_margin.add_theme_constant_override("margin_left", 14)
+	target_margin.add_theme_constant_override("margin_right", 14)
+	target_margin.add_theme_constant_override("margin_top", 6)
+	target_margin.add_theme_constant_override("margin_bottom", 6)
+	_top_right_target_panel.add_child(target_margin)
+
+	_target_name_label = Label.new()
+	_target_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_target_name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_target_name_label.add_theme_font_size_override("font_size", 20)
+	_target_name_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.72))
+	target_margin.add_child(_target_name_label)
+
+	# 1-G. 상단 좌측 간략 배틀 로그창 (EXECUTE_PHASE / ENDING 전용)
+	_battle_log_panel = PanelContainer.new()
+	_battle_log_panel.name = "BattleLogPanel"
+	_battle_log_panel.anchor_left = 0.0
+	_battle_log_panel.anchor_top = 0.0
+	_battle_log_panel.offset_left = 20.0
+	_battle_log_panel.offset_top = 18.0
+	_battle_log_panel.offset_right = 392.0
+	_battle_log_panel.offset_bottom = 166.0
+	_battle_log_panel.custom_minimum_size = Vector2(360.0, 128.0)
+	_battle_log_panel.add_theme_stylebox_override("panel", _make_panel_style(PANEL_BORDER_NORMAL, PANEL_BG))
+	_battle_log_panel.visible = false
+	_battle_stage.add_child(_battle_log_panel)
+
+	var log_margin: MarginContainer = MarginContainer.new()
+	log_margin.add_theme_constant_override("margin_left", 16)
+	log_margin.add_theme_constant_override("margin_right", 16)
+	log_margin.add_theme_constant_override("margin_top", 12)
+	log_margin.add_theme_constant_override("margin_bottom", 12)
+	_battle_log_panel.add_child(log_margin)
+
+	_battle_log_vbox = VBoxContainer.new()
+	_battle_log_vbox.name = "BattleLogLines"
+	_battle_log_vbox.add_theme_constant_override("separation", 6)
+	log_margin.add_child(_battle_log_vbox)
+
+	# =========================================================
+	# 2. 조우 배너 팝업 (ENCOUNTER_INTRO 전용 — 3D 던전 뷰 위에 오버레이)
+	# =========================================================
+	_encounter_overlay = Control.new()
+	_encounter_overlay.name = "EncounterBannerOverlay"
+	_encounter_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_encounter_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_encounter_overlay.visible = false
+	add_child(_encounter_overlay)
+
+	_encounter_banner_panel = PanelContainer.new()
+	_encounter_banner_panel.name = "EncounterBannerPanel"
+	_encounter_banner_panel.anchor_left = 0.0
+	_encounter_banner_panel.anchor_right = 1.0
+	_encounter_banner_panel.anchor_top = 0.36
+	_encounter_banner_panel.anchor_bottom = 0.50
+	_encounter_banner_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_encounter_banner_panel.add_theme_stylebox_override("panel", _make_banner_style())
+	_encounter_overlay.add_child(_encounter_banner_panel)
+
+	_encounter_label = Label.new()
+	_encounter_label.name = "EncounterLabel"
+	_encounter_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_encounter_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_encounter_label.add_theme_font_size_override("font_size", 32)
+	_encounter_label.add_theme_color_override("font_color", Color(1.0, 0.94, 0.74))
+	_encounter_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.90))
+	_encounter_label.add_theme_constant_override("shadow_offset_x", 2)
+	_encounter_label.add_theme_constant_override("shadow_offset_y", 2)
+	_encounter_label.text = "적과 조우했습니다!"
+	_encounter_banner_panel.add_child(_encounter_label)
+
+	# =========================================================
+	# 3. 하단 6인 파티 바 (전투 4단계 전체 공통 유지 — Face + 현재 HP + HP Bar)
+	# =========================================================
+	_party_bar = HBoxContainer.new()
+	_party_bar.name = "PartyStatusBar"
+	_party_bar.anchor_left = 0.0
+	_party_bar.anchor_right = 1.0
+	_party_bar.anchor_top = 1.0
+	_party_bar.anchor_bottom = 1.0
+	_party_bar.offset_left = 16.0
+	_party_bar.offset_right = -16.0
+	_party_bar.offset_top = -148.0
+	_party_bar.offset_bottom = -10.0
+	_party_bar.alignment = BoxContainer.ALIGNMENT_CENTER
+	_party_bar.add_theme_constant_override("separation", 10)
+	add_child(_party_bar)
 
 	_party_cards.clear()
-	for i: int in range(6):
+	for _i: int in range(6):
 		var card: Dictionary = _create_party_card()
 		_party_cards.append(card)
-		_party_container.add_child(card["panel"])
+		_party_bar.add_child(card["panel"])
 
 
 func _create_cmd_button(label_text: String, btn_index: int) -> Button:
 	var btn: Button = Button.new()
 	btn.text = label_text
-	btn.custom_minimum_size = Vector2(74.0, 34.0)
-	btn.add_theme_font_size_override("font_size", 14)
+	btn.custom_minimum_size = Vector2(0.0, 38.0)
+	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	btn.add_theme_font_size_override("font_size", 16)
 	btn.add_theme_stylebox_override("focus", _make_focus_style())
 	btn.focus_entered.connect(func() -> void: _selected_cmd_index = btn_index)
 	btn.mouse_entered.connect(func() -> void:
@@ -245,104 +511,211 @@ func _create_cmd_button(label_text: String, btn_index: int) -> Button:
 
 func _create_party_card() -> Dictionary:
 	var panel: PanelContainer = PanelContainer.new()
-	panel.custom_minimum_size = Vector2(138.0, 82.0)
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var style: StyleBoxFlat = _make_panel_style(PANEL_BORDER_NORMAL)
+	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var style: StyleBoxFlat = _make_panel_style(PANEL_BORDER_NORMAL, Color(0.07, 0.08, 0.12, 0.92))
 	panel.add_theme_stylebox_override("panel", style)
 
-	var margin: MarginContainer = MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 8)
-	margin.add_theme_constant_override("margin_right", 8)
-	margin.add_theme_constant_override("margin_top", 6)
-	margin.add_theme_constant_override("margin_bottom", 6)
-	panel.add_child(margin)
+	var content: Control = Control.new()
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content.clip_contents = true
+	content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(content)
 
-	var vbox: VBoxContainer = VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 3)
-	margin.add_child(vbox)
+	# 페이스 이미지 폴백 프레임 + 이니셜
+	var face_fallback: ColorRect = ColorRect.new()
+	face_fallback.set_anchors_preset(Control.PRESET_FULL_RECT)
+	face_fallback.color = Color(0.11, 0.13, 0.19, 0.92)
+	face_fallback.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	content.add_child(face_fallback)
+
+	var face_initial: Label = Label.new()
+	face_initial.set_anchors_preset(Control.PRESET_FULL_RECT)
+	face_initial.offset_top = 18.0
+	face_initial.offset_bottom = -28.0
+	face_initial.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	face_initial.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	face_initial.add_theme_font_size_override("font_size", 36)
+	face_initial.add_theme_color_override("font_color", Color(0.70, 0.75, 0.85, 0.55))
+	face_initial.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	face_fallback.add_child(face_initial)
+
+	# 페이스 TextureRect
+	var face_tex: TextureRect = TextureRect.new()
+	face_tex.set_anchors_preset(Control.PRESET_FULL_RECT)
+	face_tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	face_tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	face_tex.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	face_tex.visible = false
+	content.add_child(face_tex)
+
+	# 상단 이름 밴드
+	var top_strip: ColorRect = ColorRect.new()
+	top_strip.anchor_left = 0.0
+	top_strip.anchor_right = 1.0
+	top_strip.anchor_top = 0.0
+	top_strip.anchor_bottom = 0.0
+	top_strip.offset_bottom = 24.0
+	top_strip.color = Color(0.03, 0.04, 0.07, 0.78)
+	top_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	content.add_child(top_strip)
 
 	var name_label: Label = Label.new()
+	name_label.anchor_left = 0.0
+	name_label.anchor_right = 1.0
+	name_label.anchor_top = 0.0
+	name_label.anchor_bottom = 0.0
+	name_label.offset_left = 8.0
+	name_label.offset_right = -8.0
+	name_label.offset_top = 2.0
+	name_label.offset_bottom = 24.0
+	name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	name_label.add_theme_font_size_override("font_size", 14)
-	name_label.add_theme_color_override("font_color", Color(0.95, 0.95, 0.95))
-	vbox.add_child(name_label)
+	name_label.add_theme_color_override("font_color", Color(0.96, 0.96, 0.96))
+	name_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.85))
+	name_label.add_theme_constant_override("shadow_offset_x", 1)
+	name_label.add_theme_constant_override("shadow_offset_y", 1)
+	name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	content.add_child(name_label)
+
+	# 하단 가독성 딤 + 큰 현재 HP 수치(chp) + 최하단 HP Bar (AC·EXP 표기 제외)
+	var bottom_scrim: ColorRect = ColorRect.new()
+	bottom_scrim.anchor_left = 0.0
+	bottom_scrim.anchor_right = 1.0
+	bottom_scrim.anchor_top = 1.0
+	bottom_scrim.anchor_bottom = 1.0
+	bottom_scrim.offset_top = -46.0
+	bottom_scrim.color = Color(0.03, 0.04, 0.07, 0.72)
+	bottom_scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	content.add_child(bottom_scrim)
+
+	var hp_value_label: Label = Label.new()
+	hp_value_label.anchor_left = 0.0
+	hp_value_label.anchor_right = 1.0
+	hp_value_label.anchor_top = 1.0
+	hp_value_label.anchor_bottom = 1.0
+	hp_value_label.offset_left = 8.0
+	hp_value_label.offset_right = -8.0
+	hp_value_label.offset_top = -46.0
+	hp_value_label.offset_bottom = -13.0
+	hp_value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	hp_value_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	hp_value_label.add_theme_font_size_override("font_size", 24)
+	hp_value_label.add_theme_color_override("font_color", Color(0.95, 0.98, 0.95))
+	hp_value_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.95))
+	hp_value_label.add_theme_constant_override("shadow_offset_x", 2)
+	hp_value_label.add_theme_constant_override("shadow_offset_y", 2)
+	hp_value_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	content.add_child(hp_value_label)
 
 	var hp_bar: ProgressBar = ProgressBar.new()
-	hp_bar.custom_minimum_size = Vector2(0.0, 12.0)
+	hp_bar.anchor_left = 0.0
+	hp_bar.anchor_right = 1.0
+	hp_bar.anchor_top = 1.0
+	hp_bar.anchor_bottom = 1.0
+	hp_bar.offset_left = 4.0
+	hp_bar.offset_right = -4.0
+	hp_bar.offset_top = -11.0
+	hp_bar.offset_bottom = -3.0
 	hp_bar.show_percentage = false
-	vbox.add_child(hp_bar)
-
-	var hp_label: Label = Label.new()
-	hp_label.add_theme_font_size_override("font_size", 12)
-	hp_label.add_theme_color_override("font_color", Color(0.84, 0.92, 0.84))
-	vbox.add_child(hp_label)
-
-	var exp_label: Label = Label.new()
-	exp_label.add_theme_font_size_override("font_size", 11)
-	exp_label.add_theme_color_override("font_color", Color(0.75, 0.82, 0.95))
-	vbox.add_child(exp_label)
+	hp_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var hp_bg_style: StyleBoxFlat = StyleBoxFlat.new()
+	hp_bg_style.bg_color = HP_BG_COLOR
+	hp_bg_style.corner_radius_top_left = 2
+	hp_bg_style.corner_radius_top_right = 2
+	hp_bg_style.corner_radius_bottom_left = 2
+	hp_bg_style.corner_radius_bottom_right = 2
+	var hp_fill_style: StyleBoxFlat = StyleBoxFlat.new()
+	hp_fill_style.bg_color = HP_FILL_HIGH
+	hp_fill_style.corner_radius_top_left = 2
+	hp_fill_style.corner_radius_top_right = 2
+	hp_fill_style.corner_radius_bottom_left = 2
+	hp_fill_style.corner_radius_bottom_right = 2
+	hp_bar.add_theme_stylebox_override("background", hp_bg_style)
+	hp_bar.add_theme_stylebox_override("fill", hp_fill_style)
+	content.add_child(hp_bar)
 
 	return {
 		"panel": panel,
 		"style": style,
+		"face_fallback": face_fallback,
+		"face_initial": face_initial,
+		"face_tex": face_tex,
 		"name_label": name_label,
+		"hp_value_label": hp_value_label,
 		"hp_bar": hp_bar,
-		"hp_label": hp_label,
-		"exp_label": exp_label,
+		"hp_fill_style": hp_fill_style,
 	}
 
 
 func _rebuild_enemy_slots(enemies: Array) -> void:
+	_stop_cursor_bounce()
 	for child: Node in _enemy_container.get_children():
 		_enemy_container.remove_child(child)
 		child.queue_free()
 	_enemy_slots.clear()
 
+	var slot_width: float = 380.0
+	if enemies.size() == 2:
+		slot_width = 330.0
+	elif enemies.size() >= 3:
+		slot_width = 296.0
+
 	for i: int in range(enemies.size()):
 		var enemy: CombatManager.EnemyInstance = enemies[i]
-		var slot: Dictionary = _create_enemy_slot(i, enemy)
+		var slot: Dictionary = _create_enemy_slot(i, enemy, slot_width)
 		_enemy_slots.append(slot)
-		_enemy_container.add_child(slot["panel"])
+		_enemy_container.add_child(slot["slot_root"])
 
 
-func _create_enemy_slot(slot_idx: int, enemy: CombatManager.EnemyInstance) -> Dictionary:
-	var panel: PanelContainer = PanelContainer.new()
-	panel.custom_minimum_size = Vector2(188.0, 224.0)
-	panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	var style: StyleBoxFlat = _make_panel_style(PANEL_BORDER_NORMAL, Color(0.04, 0.05, 0.08, 0.56))
-	panel.add_theme_stylebox_override("panel", style)
-	panel.gui_input.connect(_on_enemy_slot_gui_input.bind(slot_idx))
-	panel.mouse_entered.connect(_on_enemy_slot_hovered.bind(slot_idx))
-
-	var margin: MarginContainer = MarginContainer.new()
-	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	margin.add_theme_constant_override("margin_left", 10)
-	margin.add_theme_constant_override("margin_right", 10)
-	margin.add_theme_constant_override("margin_top", 8)
-	margin.add_theme_constant_override("margin_bottom", 8)
-	panel.add_child(margin)
+func _create_enemy_slot(slot_idx: int, enemy: CombatManager.EnemyInstance, slot_width: float) -> Dictionary:
+	var slot_root: Control = Control.new()
+	slot_root.name = "EnemySlot_%d" % slot_idx
+	slot_root.custom_minimum_size = Vector2(slot_width, 320.0)
+	slot_root.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	slot_root.mouse_filter = Control.MOUSE_FILTER_STOP
+	slot_root.gui_input.connect(_on_enemy_slot_gui_input.bind(slot_idx))
+	slot_root.mouse_entered.connect(_on_enemy_slot_hovered.bind(slot_idx))
 
 	var vbox: VBoxContainer = VBoxContainer.new()
+	vbox.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vbox.add_theme_constant_override("separation", 4)
 	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vbox.add_theme_constant_override("separation", 6)
-	margin.add_child(vbox)
+	slot_root.add_child(vbox)
 
-	var key_hint: Label = Label.new()
-	key_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	key_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	key_hint.add_theme_font_size_override("font_size", 12)
-	key_hint.add_theme_color_override("font_color", Color(1.0, 0.88, 0.42))
-	key_hint.text = "[%d]" % (slot_idx + 1)
-	key_hint.visible = false
-	vbox.add_child(key_hint)
+	# 적 상단 중앙 타겟 커서 영역 (▼ 바운스 마커)
+	var cursor_holder: Control = Control.new()
+	cursor_holder.name = "CursorHolder"
+	cursor_holder.custom_minimum_size = Vector2(0.0, 38.0)
+	cursor_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_child(cursor_holder)
 
-	# 비주얼 영역 (투명 PNG TextureRect 또는 ColorRect + 몬스터 이름 폴백)
+	var cursor_label: Label = Label.new()
+	cursor_label.name = "TargetCursor"
+	cursor_label.set_anchors_preset(Control.PRESET_FULL_RECT)
+	cursor_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cursor_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	cursor_label.add_theme_font_size_override("font_size", 28)
+	cursor_label.add_theme_color_override("font_color", PANEL_BORDER_ACTIVE)
+	cursor_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.95))
+	cursor_label.add_theme_constant_override("shadow_offset_x", 2)
+	cursor_label.add_theme_constant_override("shadow_offset_y", 2)
+	cursor_label.text = "▼"
+	cursor_label.visible = false
+	cursor_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cursor_holder.add_child(cursor_label)
+
+	# 대형 몬스터 스프라이트 홀더 (배경 없이 깔끔하게 중앙 배치)
 	var visual_holder: Control = Control.new()
-	visual_holder.custom_minimum_size = Vector2(148.0, 122.0)
+	visual_holder.name = "VisualHolder"
+	visual_holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	visual_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	visual_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vbox.add_child(visual_holder)
 
 	var visual_root: Control = Control.new()
+	visual_root.name = "VisualRoot"
 	visual_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	visual_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	visual_holder.add_child(visual_root)
@@ -350,12 +723,10 @@ func _create_enemy_slot(slot_idx: int, enemy: CombatManager.EnemyInstance) -> Di
 	var tex: Texture2D = enemy.data.resolve_texture() if enemy.data != null else null
 	if tex != null:
 		var tex_rect: TextureRect = TextureRect.new()
+		tex_rect.name = "SpriteTexture"
 		tex_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 		tex_rect.texture = tex
-		tex_rect.texture_filter = (
-			CanvasItem.TEXTURE_FILTER_NEAREST if use_pixel_filter
-			else CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-		)
+		tex_rect.texture_filter = _get_2d_filter()
 		tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		tex_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -363,6 +734,10 @@ func _create_enemy_slot(slot_idx: int, enemy: CombatManager.EnemyInstance) -> Di
 	else:
 		var fallback_rect: ColorRect = ColorRect.new()
 		fallback_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		fallback_rect.offset_left = 24.0
+		fallback_rect.offset_right = -24.0
+		fallback_rect.offset_top = 24.0
+		fallback_rect.offset_bottom = -24.0
 		fallback_rect.color = enemy.data.fallback_color if enemy.data != null else Color(0.4, 0.45, 0.5)
 		fallback_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		visual_root.add_child(fallback_rect)
@@ -371,49 +746,77 @@ func _create_enemy_slot(slot_idx: int, enemy: CombatManager.EnemyInstance) -> Di
 		fallback_label.set_anchors_preset(Control.PRESET_FULL_RECT)
 		fallback_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		fallback_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		fallback_label.add_theme_font_size_override("font_size", 18)
+		fallback_label.add_theme_font_size_override("font_size", 22)
 		fallback_label.add_theme_color_override("font_color", Color.WHITE)
-		fallback_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.85))
-		fallback_label.add_theme_constant_override("shadow_offset_x", 1)
-		fallback_label.add_theme_constant_override("shadow_offset_y", 1)
+		fallback_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.90))
+		fallback_label.add_theme_constant_override("shadow_offset_x", 2)
+		fallback_label.add_theme_constant_override("shadow_offset_y", 2)
 		fallback_label.text = enemy.display_name
 		fallback_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		fallback_rect.add_child(fallback_label)
 
-	var name_label: Label = Label.new()
-	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	name_label.add_theme_font_size_override("font_size", 14)
-	name_label.add_theme_color_override("font_color", Color(0.96, 0.96, 0.96))
-	name_label.text = enemy.display_name
-	name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vbox.add_child(name_label)
-
-	var hp_bar: ProgressBar = ProgressBar.new()
-	hp_bar.custom_minimum_size = Vector2(0.0, 12.0)
-	hp_bar.max_value = float(enemy.mhp)
-	hp_bar.value = float(enemy.chp)
-	hp_bar.show_percentage = false
-	hp_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vbox.add_child(hp_bar)
-
-	var hp_label: Label = Label.new()
-	hp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hp_label.add_theme_font_size_override("font_size", 12)
-	hp_label.add_theme_color_override("font_color", Color(0.92, 0.84, 0.84))
-	hp_label.text = "HP %d / %d" % [enemy.chp, enemy.mhp]
-	hp_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vbox.add_child(hp_label)
-
 	return {
-		"panel": panel,
-		"style": style,
-		"key_hint": key_hint,
+		"slot_root": slot_root,
+		"cursor_label": cursor_label,
 		"visual_root": visual_root,
-		"name_label": name_label,
-		"hp_bar": hp_bar,
-		"hp_label": hp_label,
 		"has_texture": tex != null,
 	}
+
+
+func _get_2d_filter() -> CanvasItem.TextureFilter:
+	return (
+		CanvasItem.TEXTURE_FILTER_NEAREST if use_pixel_filter
+		else CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	)
+
+
+func _apply_battle_background() -> void:
+	var resolved: Texture2D = _resolve_battle_background_texture()
+	if _battle_bg_tex != null:
+		_battle_bg_tex.texture = resolved
+		_battle_bg_tex.texture_filter = _get_2d_filter()
+		_battle_bg_tex.visible = (resolved != null)
+	if _battle_bg_scrim != null:
+		_battle_bg_scrim.visible = (resolved != null)
+
+
+func _resolve_battle_background_texture() -> Texture2D:
+	var floor_id: int = game_state.current_floor if game_state != null else MapData.START_FLOOR
+	var biome_id: String = MapData.get_floor_biome(floor_id)
+	var biome_bg_path: String = "%s/battle_%s.png" % [BATTLE_BG_DIR, biome_id]
+
+	var tex: Texture2D = _load_texture_from_path(biome_bg_path)
+	if tex != null:
+		return tex
+
+	if default_battle_bg != null:
+		return default_battle_bg
+
+	return null
+
+
+func _load_texture_from_path(path: String) -> Texture2D:
+	if path.is_empty():
+		return null
+	if ResourceLoader.exists(path):
+		var res: Resource = load(path)
+		if res is Texture2D:
+			return res as Texture2D
+	elif FileAccess.file_exists(path):
+		var img: Image = Image.load_from_file(ProjectSettings.globalize_path(path))
+		if img != null and not img.is_empty():
+			if not use_pixel_filter and not img.has_mipmaps():
+				img.generate_mipmaps()
+			return ImageTexture.create_from_image(img)
+	return null
+
+
+func has_battle_background_texture() -> bool:
+	return _battle_bg_tex != null and _battle_bg_tex.texture != null and _battle_bg_tex.visible
+
+
+func get_battle_log_lines() -> Array[String]:
+	return _battle_log_lines.duplicate()
 
 
 func _make_panel_style(border_color: Color, bg_color: Color = PANEL_BG) -> StyleBoxFlat:
@@ -428,6 +831,17 @@ func _make_panel_style(border_color: Color, bg_color: Color = PANEL_BG) -> Style
 	style.corner_radius_top_right = 4
 	style.corner_radius_bottom_left = 4
 	style.corner_radius_bottom_right = 4
+	return style
+
+
+func _make_banner_style() -> StyleBoxFlat:
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = Color(0.04, 0.05, 0.09, 0.86)
+	style.border_color = PANEL_BORDER_ACTIVE
+	style.border_width_top = 3
+	style.border_width_bottom = 3
+	style.border_width_left = 0
+	style.border_width_right = 0
 	return style
 
 
@@ -497,6 +911,30 @@ func _move_target_cursor(step: int) -> void:
 		_selected_target_index = alive_indices[posmod(pos + step, alive_indices.size())]
 
 	_refresh_enemy_slots()
+	_refresh_target_header()
+
+
+func _stop_cursor_bounce() -> void:
+	if _cursor_bounce_tween != null and _cursor_bounce_tween.is_running():
+		_cursor_bounce_tween.kill()
+	_cursor_bounce_tween = null
+	for slot: Dictionary in _enemy_slots:
+		var lbl: Label = slot["cursor_label"]
+		if is_instance_valid(lbl):
+			lbl.position.y = 0.0
+
+
+func _start_cursor_bounce(cursor_label: Label) -> void:
+	_stop_cursor_bounce()
+	if cursor_label == null or not is_instance_valid(cursor_label):
+		return
+	cursor_label.position.y = 0.0
+	_cursor_bounce_tween = create_tween()
+	_cursor_bounce_tween.set_loops()
+	_cursor_bounce_tween.set_trans(Tween.TRANS_SINE)
+	_cursor_bounce_tween.set_ease(Tween.EASE_IN_OUT)
+	_cursor_bounce_tween.tween_property(cursor_label, "position:y", 7.0, 0.32)
+	_cursor_bounce_tween.tween_property(cursor_label, "position:y", 0.0, 0.32)
 
 
 func _on_mode_changed(new_mode: GameState.Mode) -> void:
@@ -504,14 +942,31 @@ func _on_mode_changed(new_mode: GameState.Mode) -> void:
 	if not visible:
 		_selecting_target = false
 		_selected_target_index = -1
+		_stop_cursor_bounce()
 		_release_command_focus()
+		_battle_stage.visible = false
+		_encounter_overlay.visible = false
+
+
+func _on_encounter_intro_started(enemies: Array) -> void:
+	_selecting_target = false
+	_selected_target_index = -1
+	_selected_cmd_index = 0
+	_clear_battle_log_ui()
+	_apply_battle_background()
+	_rebuild_enemy_slots(enemies)
+	_encounter_label.text = "적과 조우했습니다!"
+	visible = true
+	_refresh_all()
 
 
 func _on_combat_started(enemies: Array) -> void:
 	_selecting_target = false
 	_selected_target_index = -1
 	_selected_cmd_index = 0
-	_rebuild_enemy_slots(enemies)
+	_apply_battle_background()
+	if _enemy_slots.size() != enemies.size():
+		_rebuild_enemy_slots(enemies)
 	visible = true
 	_refresh_all()
 	call_deferred("_focus_attack_command")
@@ -532,10 +987,42 @@ func _on_combat_state_changed() -> void:
 	_refresh_all()
 
 
+func _on_battle_log_cleared() -> void:
+	_clear_battle_log_ui()
+
+
+func _on_battle_log_line(text: String, color: Color) -> void:
+	_battle_log_lines.append(text)
+	if _battle_log_vbox == null:
+		return
+	var line_label: Label = Label.new()
+	line_label.text = text
+	line_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	line_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	line_label.add_theme_font_size_override("font_size", 18)
+	line_label.add_theme_color_override("font_color", color)
+	line_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.90))
+	line_label.add_theme_constant_override("shadow_offset_x", 1)
+	line_label.add_theme_constant_override("shadow_offset_y", 1)
+	_battle_log_vbox.add_child(line_label)
+
+
+func _clear_battle_log_ui() -> void:
+	_battle_log_lines.clear()
+	if _battle_log_vbox == null:
+		return
+	for child: Node in _battle_log_vbox.get_children():
+		_battle_log_vbox.remove_child(child)
+		child.queue_free()
+
+
 func _on_combat_ended(_result: String) -> void:
 	_selecting_target = false
 	_selected_target_index = -1
+	_stop_cursor_bounce()
 	_release_command_focus()
+	_battle_stage.visible = false
+	_encounter_overlay.visible = false
 	visible = false
 
 
@@ -586,6 +1073,7 @@ func _on_enemy_slot_hovered(slot_idx: int) -> void:
 	if slot_idx >= 0 and slot_idx < combat_manager.enemies.size() and combat_manager.enemies[slot_idx].is_alive():
 		_selected_target_index = slot_idx
 		_refresh_enemy_slots()
+		_refresh_target_header()
 
 
 func _try_select_enemy_target(slot_idx: int) -> void:
@@ -598,6 +1086,7 @@ func _try_select_enemy_target(slot_idx: int) -> void:
 
 	_selecting_target = false
 	_selected_target_index = -1
+	_stop_cursor_bounce()
 	combat_manager.submit_command(CombatManager.ActionType.ATTACK, slot_idx)
 
 
@@ -608,50 +1097,172 @@ func _set_target_selection_mode(enabled: bool) -> void:
 	else:
 		_selected_target_index = -1
 		_selected_cmd_index = 0
+		_stop_cursor_bounce()
 	_refresh_all()
 	if not enabled:
 		call_deferred("_focus_attack_command")
 
 
 func _refresh_all() -> void:
+	_sync_phase_panels()
+	_refresh_actor_and_standing()
+	_refresh_command_buttons()
 	_refresh_enemy_slots()
+	_refresh_target_header()
 	_refresh_party_cards()
-	_refresh_command_panel()
+
+
+func _sync_phase_panels() -> void:
+	if combat_manager == null:
+		return
+
+	var current_phase: CombatManager.Phase = combat_manager.phase
+	match current_phase:
+		CombatManager.Phase.ENCOUNTER_INTRO:
+			_battle_stage.visible = false
+			_encounter_overlay.visible = true
+			_top_left_actor_panel.visible = false
+			_command_panel.visible = false
+			_standing_panel.visible = false
+			_top_right_target_panel.visible = false
+			_battle_log_panel.visible = false
+			_party_bar.visible = true
+		CombatManager.Phase.INPUT_PHASE:
+			_battle_stage.visible = true
+			_encounter_overlay.visible = false
+			_top_left_actor_panel.visible = true
+			_command_panel.visible = not _selecting_target
+			_standing_panel.visible = not _selecting_target
+			_top_right_target_panel.visible = _selecting_target
+			_battle_log_panel.visible = false
+			_party_bar.visible = true
+		CombatManager.Phase.EXECUTE_PHASE, CombatManager.Phase.ENDING:
+			_battle_stage.visible = true
+			_encounter_overlay.visible = false
+			_top_left_actor_panel.visible = false
+			_command_panel.visible = false
+			_standing_panel.visible = false
+			_top_right_target_panel.visible = false
+			_battle_log_panel.visible = true
+			_party_bar.visible = true
+		_:
+			_battle_stage.visible = false
+			_encounter_overlay.visible = false
+
+
+func _refresh_actor_and_standing() -> void:
+	if combat_manager == null or party_manager == null:
+		return
+
+	var active_idx: int = combat_manager.get_current_input_member_index()
+	var members: Array[CharacterData] = party_manager.get_members()
+	if active_idx < 0 or active_idx >= members.size():
+		_actor_name_label.text = ""
+		return
+
+	var ch: CharacterData = members[active_idx]
+	_actor_name_label.text = ch.display_name
+
+	var standing_tex: Texture2D = ch.resolve_standing_texture()
+	if standing_tex != null:
+		_standing_tex_rect.texture = standing_tex
+		_standing_tex_rect.texture_filter = _get_2d_filter()
+		_standing_tex_rect.visible = true
+		_standing_fallback_panel.visible = false
+	else:
+		_standing_tex_rect.texture = null
+		_standing_tex_rect.visible = false
+		_standing_fallback_panel.visible = true
+		_standing_fallback_initial.text = ch.display_name.left(1) if not ch.display_name.is_empty() else "?"
+		_standing_fallback_name.text = ch.display_name
+
+	_update_standing_layout()
+
+
+func _update_standing_layout() -> void:
+	if _standing_tex_rect == null or _standing_fallback_panel == null:
+		return
+
+	var vp_size: Vector2 = size
+	if vp_size.x <= 1.0 or vp_size.y <= 1.0:
+		vp_size = get_viewport_rect().size
+	if vp_size.x <= 1.0 or vp_size.y <= 1.0:
+		vp_size = Vector2(1152.0, 648.0)
+
+	var target_h: float = vp_size.y * standing_height_ratio
+	var max_w: float = maxf(220.0, vp_size.x * 0.56 - standing_right_margin)
+
+	if _standing_tex_rect.texture != null:
+		var tex_size: Vector2 = _standing_tex_rect.texture.get_size()
+		var aspect: float = tex_size.x / maxf(1.0, tex_size.y)
+		var draw_h: float = target_h
+		var draw_w: float = draw_h * aspect
+		if draw_w > max_w:
+			draw_w = max_w
+			draw_h = draw_w / maxf(0.01, aspect)
+
+		_standing_tex_rect.offset_right = -standing_right_margin
+		_standing_tex_rect.offset_left = -standing_right_margin - draw_w
+		_standing_tex_rect.offset_bottom = standing_bottom_offset
+		_standing_tex_rect.offset_top = standing_bottom_offset - draw_h
+
+	var fb_w: float = minf(target_h * 0.62, max_w)
+	_standing_fallback_panel.offset_right = -standing_right_margin
+	_standing_fallback_panel.offset_left = -standing_right_margin - fb_w
+	_standing_fallback_panel.offset_bottom = standing_bottom_offset
+	_standing_fallback_panel.offset_top = standing_bottom_offset - target_h
+
+
+func _refresh_command_buttons() -> void:
+	if combat_manager == null:
+		return
+
+	var is_command_input: bool = (
+		combat_manager.phase == CombatManager.Phase.INPUT_PHASE
+		and not _selecting_target
+	)
+	_attack_btn.disabled = not is_command_input
+	_defend_btn.disabled = not is_command_input
+	_flee_btn.disabled = not is_command_input
+	_cancel_btn.disabled = (not is_command_input) or (not combat_manager.can_cancel_command())
+
+
+func _refresh_target_header() -> void:
+	if not _selecting_target or combat_manager == null:
+		_target_name_label.text = ""
+		return
+	if _selected_target_index >= 0 and _selected_target_index < combat_manager.enemies.size():
+		_target_name_label.text = combat_manager.enemies[_selected_target_index].display_name
+	else:
+		_target_name_label.text = ""
 
 
 func _refresh_enemy_slots() -> void:
 	if combat_manager == null:
 		return
+
+	var active_cursor_label: Label = null
 	for i: int in range(mini(_enemy_slots.size(), combat_manager.enemies.size())):
 		var slot: Dictionary = _enemy_slots[i]
 		var enemy: CombatManager.EnemyInstance = combat_manager.enemies[i]
-		var panel: PanelContainer = slot["panel"]
-		var style: StyleBoxFlat = slot["style"]
-		var key_hint: Label = slot["key_hint"]
-		var hp_bar: ProgressBar = slot["hp_bar"]
-		var hp_label: Label = slot["hp_label"]
-
-		hp_bar.max_value = float(enemy.mhp)
-		hp_bar.value = float(enemy.chp)
-		hp_label.text = "HP %d / %d" % [enemy.chp, enemy.mhp]
+		var slot_root: Control = slot["slot_root"]
+		var cursor_label: Label = slot["cursor_label"]
 
 		var alive: bool = enemy.is_alive()
-		key_hint.visible = _selecting_target and alive
-		if _selecting_target and i == _selected_target_index and alive:
-			key_hint.text = "▶ [%d] ◀" % (i + 1)
-		else:
-			key_hint.text = "[%d]" % (i + 1)
+		var is_targeted: bool = _selecting_target and alive and i == _selected_target_index
+		cursor_label.visible = is_targeted
+		if is_targeted:
+			active_cursor_label = cursor_label
 
-		panel.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if (_selecting_target and alive) else Control.CURSOR_ARROW
+		slot_root.mouse_default_cursor_shape = (
+			Control.CURSOR_POINTING_HAND if (_selecting_target and alive)
+			else Control.CURSOR_ARROW
+		)
 
-		if not alive:
-			style.border_color = PANEL_BORDER_DEAD
-		elif _selecting_target and i == _selected_target_index:
-			style.border_color = PANEL_BORDER_TARGET
-		elif _selecting_target:
-			style.border_color = PANEL_BORDER_ACTIVE
-		else:
-			style.border_color = PANEL_BORDER_NORMAL
+	if active_cursor_label != null:
+		_start_cursor_bounce(active_cursor_label)
+	else:
+		_stop_cursor_bounce()
 
 
 func _refresh_party_cards() -> void:
@@ -663,59 +1274,56 @@ func _refresh_party_cards() -> void:
 	for i: int in range(mini(_party_cards.size(), members.size())):
 		var card: Dictionary = _party_cards[i]
 		var ch: CharacterData = members[i]
+		var panel: PanelContainer = card["panel"]
 		var style: StyleBoxFlat = card["style"]
+		var face_fallback: ColorRect = card["face_fallback"]
+		var face_initial: Label = card["face_initial"]
+		var face_tex_rect: TextureRect = card["face_tex"]
 		var name_label: Label = card["name_label"]
+		var hp_value_label: Label = card["hp_value_label"]
 		var hp_bar: ProgressBar = card["hp_bar"]
-		var hp_label: Label = card["hp_label"]
-		var exp_label: Label = card["exp_label"]
+		var hp_fill_style: StyleBoxFlat = card["hp_fill_style"]
 
 		var alive: bool = ch.is_alive()
-		name_label.text = ch.display_name if alive else "%s [DEAD]" % ch.display_name
-		name_label.add_theme_color_override("font_color", Color(0.96, 0.96, 0.96) if alive else Color(1.0, 0.42, 0.42))
+		var hp_ratio: float = clampf(float(ch.chp) / float(maxi(1, ch.mhp)), 0.0, 1.0)
 
+		var face_tex: Texture2D = ch.resolve_face_texture()
+		if face_tex != null:
+			face_tex_rect.texture = face_tex
+			face_tex_rect.texture_filter = _get_2d_filter()
+			face_tex_rect.visible = true
+			face_fallback.visible = false
+		else:
+			face_tex_rect.texture = null
+			face_tex_rect.visible = false
+			face_fallback.visible = true
+			face_initial.text = ch.display_name.left(1) if not ch.display_name.is_empty() else "?"
+
+		name_label.text = ch.display_name
+		hp_value_label.text = str(ch.chp)
 		hp_bar.max_value = float(ch.mhp)
 		hp_bar.value = float(ch.chp)
-		hp_label.text = "HP %d / %d" % [ch.chp, ch.mhp]
-		exp_label.text = "EXP: %d" % ch.exp
 
 		if not alive:
+			hp_fill_style.bg_color = HP_FILL_LOW
+			hp_value_label.add_theme_color_override("font_color", Color(1.0, 0.36, 0.36))
+			name_label.add_theme_color_override("font_color", Color(0.85, 0.45, 0.45))
 			style.border_color = PANEL_BORDER_DEAD
-		elif i == active_idx:
-			style.border_color = PANEL_BORDER_ACTIVE
+			panel.modulate = Color(0.45, 0.45, 0.50, 0.90)
 		else:
-			style.border_color = PANEL_BORDER_NORMAL
+			if hp_ratio > 0.5:
+				hp_fill_style.bg_color = HP_FILL_HIGH
+				hp_value_label.add_theme_color_override("font_color", Color(0.96, 0.98, 0.96))
+			elif hp_ratio > 0.25:
+				hp_fill_style.bg_color = HP_FILL_MID
+				hp_value_label.add_theme_color_override("font_color", Color(1.0, 0.88, 0.40))
+			else:
+				hp_fill_style.bg_color = HP_FILL_LOW
+				hp_value_label.add_theme_color_override("font_color", Color(1.0, 0.44, 0.38))
 
-
-func _refresh_command_panel() -> void:
-	if combat_manager == null:
-		return
-
-	var is_input: bool = combat_manager.phase == CombatManager.Phase.INPUT_PHASE
-	var active_idx: int = combat_manager.get_current_input_member_index()
-	var active_name: String = ""
-	if party_manager != null and active_idx >= 0 and active_idx < party_manager.members.size():
-		active_name = party_manager.members[active_idx].display_name
-
-	if not is_input:
-		_prompt_label.text = "라운드 %d 진행 중..." % combat_manager.round_number
-		_attack_btn.disabled = true
-		_defend_btn.disabled = true
-		_flee_btn.disabled = true
-		_cancel_btn.disabled = true
-		return
-
-	if _selecting_target:
-		_prompt_label.text = "%s: 대상 선택 (←/→ + Enter, Space 취소)" % active_name
-		_attack_btn.disabled = true
-		_defend_btn.disabled = true
-		_flee_btn.disabled = true
-		_cancel_btn.disabled = false
-	else:
-		_prompt_label.text = "[라운드 %d] %s 행동 선택 (Enter 확인, Space 취소)" % [combat_manager.round_number, active_name]
-		_attack_btn.disabled = false
-		_defend_btn.disabled = false
-		_flee_btn.disabled = false
-		_cancel_btn.disabled = not combat_manager.can_cancel_command()
+			name_label.add_theme_color_override("font_color", Color(0.96, 0.96, 0.96))
+			style.border_color = PANEL_BORDER_ACTIVE if i == active_idx else PANEL_BORDER_NORMAL
+			panel.modulate = Color.WHITE
 
 
 func _on_enemy_damaged(enemy_index: int, _damage: int, defeated: bool) -> void:
@@ -723,7 +1331,7 @@ func _on_enemy_damaged(enemy_index: int, _damage: int, defeated: bool) -> void:
 		return
 
 	var slot: Dictionary = _enemy_slots[enemy_index]
-	var panel: PanelContainer = slot["panel"]
+	var slot_root: Control = slot["slot_root"]
 	var visual_root: Control = slot["visual_root"]
 
 	var tween: Tween = create_tween()
@@ -732,18 +1340,18 @@ func _on_enemy_damaged(enemy_index: int, _damage: int, defeated: bool) -> void:
 	tween.chain().tween_property(visual_root, "modulate", Color.WHITE, 0.14)
 
 	var shake_tween: Tween = create_tween()
-	shake_tween.tween_property(visual_root, "position:x", -10.0, 0.045)
-	shake_tween.tween_property(visual_root, "position:x", 10.0, 0.045)
-	shake_tween.tween_property(visual_root, "position:x", -5.0, 0.045)
+	shake_tween.tween_property(visual_root, "position:x", -12.0, 0.045)
+	shake_tween.tween_property(visual_root, "position:x", 12.0, 0.045)
+	shake_tween.tween_property(visual_root, "position:x", -6.0, 0.045)
 	shake_tween.tween_property(visual_root, "position:x", 0.0, 0.045)
 
 	if defeated:
 		var fade_tween: Tween = create_tween()
 		fade_tween.tween_interval(0.14)
-		fade_tween.tween_property(panel, "modulate:a", 0.0, 0.22)
+		fade_tween.tween_property(slot_root, "modulate:a", 0.0, 0.22)
 
 
-func _on_ally_damaged(member_index: int, _damage: int, _defeated: bool) -> void:
+func _on_ally_damaged(member_index: int, _damage: int, defeated: bool) -> void:
 	if player_controller != null:
 		player_controller.play_screen_shake(0.09, 0.22)
 
@@ -752,9 +1360,10 @@ func _on_ally_damaged(member_index: int, _damage: int, _defeated: bool) -> void:
 	if member_index >= 0 and member_index < _party_cards.size():
 		var card: Dictionary = _party_cards[member_index]
 		var panel: PanelContainer = card["panel"]
+		var end_modulate: Color = Color(0.45, 0.45, 0.50, 0.90) if defeated else Color.WHITE
 		var flash_tween: Tween = create_tween()
 		flash_tween.tween_property(panel, "modulate", Color(1.8, 0.45, 0.45, 1.0), 0.05)
-		flash_tween.tween_property(panel, "modulate", Color.WHITE, 0.18)
+		flash_tween.tween_property(panel, "modulate", end_modulate, 0.18)
 
 
 func _play_ui_shake() -> void:
