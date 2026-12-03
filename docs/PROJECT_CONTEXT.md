@@ -1,0 +1,61 @@
+# PROJECT_CONTEXT — Godot 4 1인칭 그리드 던전 크롤러
+
+- **저장소**: `https://github.com/septimuss/dungeon-crawler`
+- **엔진 / 언어**: Godot 4.7.2 / GDScript (정적 타이핑, `StandardMaterial3D`, `HDR 2D` 활성화)
+- **장르**: 위저드리 / 세계수의 미궁 스타일 1인칭 그리드 기반 3D 던전 탐험 + 턴제 RPG
+- **개발 워크플로우**: 스펙 문서(`docs/SPEC_XX_*.md`) 기반 구현 → 완료 시 `docs/SPEC_XX_LOG.md` 및 본 문서 최신화
+
+## 1. 확정된 아트 및 렌더링 방향
+- **고해상도 2D 텍스처 기반** (`use_pixel_filter = false`, `LINEAR_WITH_MIPMAPS`)
+  - **실내 던전 (`dungeon`)**: 고딕 판타지 석조 텍스처, 어두운 환경광 + 플레이어 `TorchLight`(`OmniLight3D`) + 천장 있음
+  - **야외 바이옴 (`forest` 등)**: 세계수의 미궁 스타일 손그림 고해상도 텍스처, 천장 제거 + `ProceduralSkyMaterial` + `DirectionalLight3D` + 거리 안개 + 나무줄기/수관 알파 카드 + 외부 3D 프롭(`.glb`/`.tscn`) 교체 슬롯
+- **전투 화면**: 3D 던전과 분리된 별도 풀스크린 전투 배경(`battle_<biome>.png`) 위에 대형 투명 PNG 몬스터(최대 3체), 우측 하단 밀착 대형 캐릭터 스탠딩, 하단 6인 Face 초상화 바 배치
+- **VFX 표준**: 4×4 스프라이트 시트 + `VFXPreset`(`.tres`) + 공용 셰이더(`vfx_master.gdshader` / `vfx_master_add.gdshader`, HDR Glow + 검은 배경 제거) + `base_vfx.tscn`(스케일 펀치 + `GPUParticles2D` 스파크) + `VFXPreview.tscn` 실시간 튜닝
+
+## 2. 핵심 폴더 및 아키텍처 구조
+
+| 경로 | 역할 |
+| :--- | :--- |
+| `res://scenes/main.tscn` | 메인 씬 (`WorldEnvironment`, `EnvironmentController`, `DungeonBuilder`, `PlayerController`, `GameState`, `EventManager`, `PartyManager`, `CombatManager`, `SaveManager`, `ScreenTransition`, UI 일체) |
+| `res://scenes/ui/screen_transition.tscn` | 최상위 다이아몬드 화면 전환 씬 (`CanvasLayer layer = 120`, `PROCESS_MODE_ALWAYS`, 풀스크린 `Overlay`) |
+| `res://scenes/vfx/` | `base_vfx.tscn` (공용 스프라이트 시트 VFX 씬), `vfx_slash.tscn`, `vfx_fireball.tscn`, `vfx_heal.tscn` (개별 스킬 VFX 씬) |
+| `res://scripts/game_state.gd` | `Mode` enum (`EXPLORE`, `EVENT`, `COMBAT`, `TOWN`), `current_floor`, `is_transitioning` 전환 가드, 층별 `explored_tiles`, 1회성 `triggered_events` |
+| `res://scripts/map_data.gd` | 다층 20×20 맵 (`1, 2: dungeon`, `3: forest`), 타일 코드(`0: 통로`, `1: 벽`, `2: 문`), 층별 `events` 딕셔너리 분리 |
+| `res://scripts/dungeon_builder.gd` | `SurfaceTool`/`ArrayMesh` 기반 3D 던전 빌드, 바이옴별 텍스처/노멀맵 자동 로드, 야외 프롭 레이어 |
+| `res://scripts/environment_controller.gd` | 바이옴별 실내/야외 하늘·안개·조명 전환 및 `WorldEnvironment` Glow 관리 |
+| `res://scripts/event_manager.gd` | 범용 이벤트 디스패처 (`message`, `stairs`, `town_exit`, `encounter` 구현 + `npc`/`trap` 확장 분기) |
+| `res://scripts/player_controller.gd` | 1인칭 카메라, 그리드 논리 WASD 이동·트윈 스냅, 인스펙터 관리형 랜덤 인카운터, 화면 흔들림 |
+| `res://scripts/party_manager.gd` | 초기 6인 파티(`fighter_1`, `fighter_2`, `paladin`, `rogue`, `mage`, `priest`), 공용 `gold`, 회복/부활 분리 메서드, 여관 일괄 레벨업 |
+| `res://scripts/save_manager.gd` | `user://save.json` 직렬화 (골드, 파티 스탯/HP/MP/EXP, 층별 오토맵, 1회성 이벤트) |
+| `res://scripts/automap_ui.gd` | `Control._draw()` 기반 20×20 오토맵 렌더러 및 `M` 키 토글 |
+| `res://scripts/message_log_ui.gd` | 탐험 화면 하단 스크롤형 메시지 로그창 (최대 50줄) |
+| `res://scripts/data/` | `character_data.gd`, `enemy_data.gd`, `skill_data.gd`, `biome_config.gd`, `vfx_preset.gd`, `transition_preset.gd` (`Resource` 클래스) |
+| `res://scripts/combat/` | `combat_manager.gd`, `combat_ui.gd`, `skill_vfx_base.gd`, `base_vfx.gd`, `vfx/` (`vfx_slash.gd`, `vfx_fireball.gd`, `vfx_heal.gd`) |
+| `res://scripts/town/town_ui.gd` | 마을 허브 (`background_texture` 지원, 던전/숲 출발, 여관 숙박, 저장/불러오기/초기화) |
+| `res://scripts/ui/screen_transition_manager.gd` | `ScreenTransitionManager`: `StringName` ID 기반 `TransitionPreset` 레지스트리, Close→Midpoint→Hold→Open 전환 실행기, 입력 차단 및 무중단 폴백 |
+| `res://resources/` | `enemies/` (`slime.tres`, `goblin.tres`), `skills/` (`power_strike.tres`, `fireball.tres`, `heal.tres`, `party_heal.tres`), `vfx/` (`fireball.tres`, `impact_gold.tres`, `lightning_orb.tres`), `transitions/` (`default.tres`, `town_to_dungeon.tres`, `dungeon_to_town.tres`, `dungeon_to_combat.tres`, `combat_to_dungeon.tres`, `dungeon_floor_change.tres`) |
+| `res://assets/` | `textures/`, `textures/forest/`, `backgrounds/` (`town_bg`, `battle_dungeon`, `battle_forest`), `characters/` (`<id>_standing.png`, `<id>_face.png`), `monsters/`, `vfx/` |
+| `res://vfx/` | `shaders/vfx_master.gdshader`, `shaders/vfx_master_add.gdshader`, `shaders/diamond_transition.gdshader`, `VFXPreview.tscn`, `vfx_preview.gd` |
+
+## 3. 확정된 조작 및 UI 규칙 (변경 금지 원칙)
+- **던전 탐험 (`Mode.EXPLORE`)**: `W/S`(전·후진), `A/D`(좌·우 90° 회전), `E`/`Space`(상호작용·문 열기), `M`(오토맵 토글) — `physical_keycode` 기준
+- **모든 UI 통일 조작 (`Mode.TOWN`, `Mode.COMBAT`)**: 방향키/`WASD`(커서 이동), **`Enter`(확인)**, **`Space`(취소/뒤로가기)** — `Space`가 확인으로 오작동하지 않도록 분리 유지
+- **전투 4단계 화면 구성**:
+  1. `ENCOUNTER`: 3D 던전 위 가로 조우 배너 → 입력 없이 일정 시간 후 자동 진입
+  2. `COMMAND`: 좌상단 캐릭터 이름, 좌측 세로 커맨드(`[공격]`, `[스킬]`, `[방어]`, `[도주]`, `[취소]`), 우측 하단 밀착 대형 스탠딩(몬스터 앞·파티 바 뒤), 하단 6인 Face + 현재 HP/Bar(AC·EXP 미표시). 미니맵·기존 탐험 로그창 OFF
+  3. `TARGETING`: 커맨드·스탠딩 OFF, 적 상단 커서(`▼`) + 우상단 적 이름(아군 스킬 시 하단 파티 바 선택)
+  4. `BATTLE LOG`: 좌상단 소형 패널에 `행동자 → 행동/스킬명 → 데미지/회복 → (사망 시) 대상 사망` 한 줄씩 간략 출력
+
+## 4. 완료된 마일스톤 요약
+- **SPEC-01 ~ 02**: 20×20 3D 폴리곤 던전, 그리드 이동, 문·다층 계단·오토맵·메시지 로그·범용 이벤트·`GameState`
+- **SPEC-03**: 6인 파티, `EnemyData`(`.tres`), 일괄 커맨드 입력 → `DEX` 순 실행 턴제 전투, 자동 타겟 전환, 고정/랜덤 조우
+- **SPEC-04 ~ 04.5**: 마을 허브(배경 리소스 포함), 골드, 여관(회복·부활·고정 수치 레벨업), JSON 세이브/로드, 전체 UI 키보드 조작 통일
+- **SPEC-05**: 고해상도 2D 텍스처 전환, `BiomeConfig`, 야외 숲(Floor 3) 표현 및 외부 `.glb` 프롭 슬롯
+- **SPEC-06 ~ 06.1**: 별도 전투 화면 분리, 조우 배너, 스탠딩(우측 하단 밀착 대형)·Face 연결, 타겟 커서, 좌상단 간략 배틀 로그
+- **SPEC-07 ~ 07.6**: `SkillData`(`DAMAGE`/`HEAL`), MP 도입, `VFXPreset` + `BaseVFX` + HDR Glow 공용 셰이더 + `VFXPreview.tscn`
+- **SPEC-07.7**: 데이터 드리븐 다이아몬드 화면 전환 시스템 (`diamond_transition.gdshader`, `TransitionPreset`, `ScreenTransitionManager`, 초기 5개 전환 지점 연동 및 전환 중 입력 차단)
+
+## 5. 예정 로드맵 (다음 작업 후보)
+- **SPEC-08 (예정)**: 상점 · 장비 · 인벤토리 (`ItemData` `.tres`, 무기/방어구 장착, 전투/탐험 소모품, 세이브 연동)
+- **SPEC-09**: 전투 규칙 확장 (명중/회피/DEF, 전열 1~3 / 후열 4~6 규칙, 버프·상태이상 스킬 타입)
+- **SPEC-10**: 주점(파티 편성·캐릭터 생성), 사원(여관에서 부활 분리), 보물상자·함정, 사운드(BGM/SFX)

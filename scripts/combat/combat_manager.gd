@@ -56,6 +56,7 @@ const COLOR_DEFEAT: Color = Color(1.0, 0.36, 0.36)
 @export var message_log: MessageLogUI
 @export var dungeon_builder: DungeonBuilder
 @export var player_controller: PlayerController
+@export var screen_transition: ScreenTransitionManager
 @export var enemy_resources: Array[EnemyData] = []
 @export_range(0.0, 1.0, 0.05) var flee_chance: float = 0.60
 @export_range(0.0, 3.0, 0.05) var encounter_banner_duration: float = 1.0
@@ -188,6 +189,8 @@ func start_random_combat() -> bool:
 func start_combat(enemy_ids: Array = []) -> bool:
 	if phase != Phase.IDLE:
 		return false
+	if game_state != null and game_state.is_transitioning:
+		return false
 	if party_manager == null or party_manager.is_wiped_out():
 		return false
 
@@ -240,8 +243,16 @@ func _run_encounter_intro(session_id: int) -> void:
 		if not is_inside_tree() or _combat_session_id != session_id or phase != Phase.ENCOUNTER_INTRO:
 			return
 
-	combat_started.emit(enemies)
-	_start_input_phase()
+	var enter_battle_stage: Callable = func() -> void:
+		if not is_inside_tree() or _combat_session_id != session_id or phase != Phase.ENCOUNTER_INTRO:
+			return
+		combat_started.emit(enemies)
+		_start_input_phase()
+
+	if screen_transition != null:
+		await screen_transition.play(&"dungeon_to_combat", enter_battle_stage)
+	else:
+		enter_battle_stage.call()
 
 
 func get_current_input_member_index() -> int:
@@ -823,7 +834,7 @@ func _finish_victory(session_id: int) -> void:
 		if not is_inside_tree() or _combat_session_id != session_id:
 			return
 
-	_complete_combat_exit("victory", GameState.Mode.EXPLORE)
+	await _complete_combat_exit("victory", GameState.Mode.EXPLORE)
 
 
 func _finish_flee(session_id: int) -> void:
@@ -839,7 +850,7 @@ func _finish_flee(session_id: int) -> void:
 		if not is_inside_tree() or _combat_session_id != session_id:
 			return
 
-	_complete_combat_exit("flee", GameState.Mode.EXPLORE)
+	await _complete_combat_exit("flee", GameState.Mode.EXPLORE)
 
 
 func _finish_defeat(session_id: int) -> void:
@@ -858,21 +869,32 @@ func _finish_defeat(session_id: int) -> void:
 			return
 
 	# 전멸 시 마을로 이송 (여관에서 무료 긴급 회복·부활 가능)
-	_complete_combat_exit("defeat", GameState.Mode.TOWN)
+	await _complete_combat_exit("defeat", GameState.Mode.TOWN)
 
 
 func _complete_combat_exit(result: String, next_mode: GameState.Mode = GameState.Mode.EXPLORE) -> void:
-	_combat_session_id += 1
-	enemies.clear()
-	_queued_commands.clear()
-	_input_queue.clear()
-	_input_cursor = 0
-	phase = Phase.IDLE
+	var transition_id: StringName = (
+		&"dungeon_to_town" if next_mode == GameState.Mode.TOWN
+		else &"combat_to_dungeon"
+	)
 
-	if game_state != null:
-		game_state.set_mode(next_mode)
+	var do_exit: Callable = func() -> void:
+		_combat_session_id += 1
+		enemies.clear()
+		_queued_commands.clear()
+		_input_queue.clear()
+		_input_cursor = 0
+		phase = Phase.IDLE
 
-	combat_ended.emit(result)
+		if game_state != null:
+			game_state.set_mode(next_mode)
+
+		combat_ended.emit(result)
+
+	if screen_transition != null:
+		await screen_transition.play(transition_id, do_exit)
+	else:
+		do_exit.call()
 
 
 func _log(text: String, color: Color = Color.WHITE) -> void:

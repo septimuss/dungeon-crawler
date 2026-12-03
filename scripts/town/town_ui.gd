@@ -13,6 +13,7 @@ extends Control
 @export var dungeon_builder: DungeonBuilder
 @export var player_controller: PlayerController
 @export var message_log: MessageLogUI
+@export var screen_transition: ScreenTransitionManager
 @export var inn_cost: int = 30
 @export var background_texture: Texture2D
 
@@ -69,6 +70,8 @@ func _ready() -> void:
 func _input(event: InputEvent) -> void:
 	if not visible:
 		return
+	if game_state != null and game_state.is_transitioning:
+		return
 	if game_state != null and not game_state.is_in_town():
 		return
 	if not (event is InputEventKey):
@@ -98,8 +101,11 @@ func _input(event: InputEvent) -> void:
 
 
 func _connect_signals() -> void:
-	if game_state != null and not game_state.mode_changed.is_connected(_on_mode_changed):
-		game_state.mode_changed.connect(_on_mode_changed)
+	if game_state != null:
+		if not game_state.mode_changed.is_connected(_on_mode_changed):
+			game_state.mode_changed.connect(_on_mode_changed)
+		if not game_state.transition_state_changed.is_connected(_on_transition_state_changed):
+			game_state.transition_state_changed.connect(_on_transition_state_changed)
 
 	if party_manager != null:
 		if not party_manager.party_updated.is_connected(_refresh_all):
@@ -452,6 +458,8 @@ func _activate_selected_button() -> void:
 
 
 func _on_reset_dialog_window_input(event: InputEvent) -> void:
+	if game_state != null and game_state.is_transitioning:
+		return
 	if not (event is InputEventKey):
 		return
 	var key_ev: InputEventKey = event as InputEventKey
@@ -483,6 +491,11 @@ func _on_mode_changed(new_mode: GameState.Mode) -> void:
 		else:
 			_set_feedback("트레보르의 마을로 귀환했습니다.")
 		call_deferred("_focus_first_enabled_button")
+
+
+func _on_transition_state_changed(active: bool) -> void:
+	if not active and visible and (game_state == null or game_state.is_in_town()):
+		call_deferred("_ensure_valid_button_focus")
 
 
 func _on_gold_changed(_new_gold: int) -> void:
@@ -559,20 +572,30 @@ func on_depart_forest_pressed() -> void:
 
 
 func _depart_to_floor(floor_id: int) -> void:
+	if game_state != null and game_state.is_transitioning:
+		return
 	if party_manager != null and party_manager.is_wiped_out():
 		_set_feedback("생존한 파티원이 없습니다! 먼저 여관에서 회복·부활한 뒤 출발하세요.")
 		return
 
-	if player_controller != null:
-		player_controller.enter_dungeon(floor_id)
-	elif game_state != null:
-		game_state.set_floor(floor_id)
-		if dungeon_builder != null:
-			dungeon_builder.build_floor(floor_id)
-		game_state.set_mode(GameState.Mode.EXPLORE)
+	var do_depart: Callable = func() -> void:
+		if player_controller != null:
+			player_controller.enter_dungeon(floor_id)
+		elif game_state != null:
+			game_state.set_floor(floor_id)
+			if dungeon_builder != null:
+				dungeon_builder.build_floor(floor_id)
+			game_state.set_mode(GameState.Mode.EXPLORE)
+
+	if screen_transition != null:
+		await screen_transition.play(&"town_to_dungeon", do_depart)
+	else:
+		do_depart.call()
 
 
 func on_inn_pressed() -> void:
+	if game_state != null and game_state.is_transitioning:
+		return
 	if party_manager == null:
 		return
 
@@ -616,6 +639,8 @@ func on_inn_pressed() -> void:
 
 
 func on_save_pressed() -> void:
+	if game_state != null and game_state.is_transitioning:
+		return
 	if save_manager == null:
 		return
 	if save_manager.save_game():
@@ -626,6 +651,8 @@ func on_save_pressed() -> void:
 
 
 func on_load_pressed() -> void:
+	if game_state != null and game_state.is_transitioning:
+		return
 	if save_manager == null:
 		return
 	if save_manager.load_game():
@@ -636,6 +663,8 @@ func on_load_pressed() -> void:
 
 
 func _on_reset_requested() -> void:
+	if game_state != null and game_state.is_transitioning:
+		return
 	if _delete_save_checkbox != null:
 		_delete_save_checkbox.button_pressed = false
 	if _reset_dialog != null:

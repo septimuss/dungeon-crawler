@@ -13,9 +13,13 @@ const COLOR_STUB: Color = Color(1.0, 0.84, 0.45)
 @export var dungeon_builder: DungeonBuilder
 @export var player_controller: PlayerController
 @export var combat_manager: CombatManager
+@export var screen_transition: ScreenTransitionManager
 
 
 func try_trigger(floor_id: int, pos: Vector2i, trigger_type: String) -> bool:
+	if game_state != null and game_state.is_transitioning:
+		return false
+
 	var event: Dictionary = MapData.get_event(floor_id, pos)
 	if event.is_empty():
 		return false
@@ -67,26 +71,38 @@ func _handle_stairs(current_floor_id: int, data: Dictionary) -> void:
 	var target_pos: Vector2i = data.get("target_pos", MapData.get_floor_start_pos(target_floor))
 	var target_facing: int = int(data.get("target_facing", MapData.get_floor_start_facing(target_floor)))
 
-	if game_state != null:
-		game_state.set_floor(target_floor)
+	var do_floor_change: Callable = func() -> void:
+		if game_state != null:
+			game_state.set_floor(target_floor)
 
-	if dungeon_builder != null:
-		dungeon_builder.build_floor(target_floor)
+		if dungeon_builder != null:
+			dungeon_builder.build_floor(target_floor)
 
-	if player_controller != null:
-		player_controller.teleport_to(target_pos, target_facing)
+		if player_controller != null:
+			player_controller.teleport_to(target_pos, target_facing)
 
-	if message_log != null:
-		var floor_name: String = MapData.get_floor_name(target_floor)
-		message_log.add_message("계단을 이용해 %s(으)로 이동했습니다." % floor_name, COLOR_STAIRS)
+		if message_log != null:
+			var floor_name: String = MapData.get_floor_name(target_floor)
+			message_log.add_message("계단을 이용해 %s(으)로 이동했습니다." % floor_name, COLOR_STAIRS)
+
+	if screen_transition != null:
+		screen_transition.play(&"dungeon_floor_change", do_floor_change)
+	else:
+		do_floor_change.call()
 
 
 func _handle_town_exit(data: Dictionary) -> void:
-	if message_log != null:
-		var text: String = String(data.get("text", "지상의 트레보르의 마을로 귀환했습니다."))
-		message_log.add_message(text, COLOR_STAIRS)
-	if game_state != null:
-		game_state.set_mode(GameState.Mode.TOWN)
+	var text: String = String(data.get("text", "지상의 트레보르의 마을로 귀환했습니다."))
+	var do_exit: Callable = func() -> void:
+		if message_log != null:
+			message_log.add_message(text, COLOR_STAIRS)
+		if game_state != null:
+			game_state.set_mode(GameState.Mode.TOWN)
+
+	if screen_transition != null:
+		screen_transition.play(&"dungeon_to_town", do_exit)
+	else:
+		do_exit.call()
 
 
 func _handle_encounter(data: Dictionary) -> void:

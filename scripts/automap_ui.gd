@@ -48,6 +48,8 @@ func _ready() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if game_state != null and game_state.is_transitioning:
+		return
 	if game_state != null and (game_state.is_in_town() or game_state.current_mode == GameState.Mode.COMBAT):
 		return
 	if event.is_action_pressed(&"toggle_map") and not event.is_echo():

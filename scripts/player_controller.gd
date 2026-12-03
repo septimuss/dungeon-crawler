@@ -96,7 +96,7 @@ func _process(_delta: float) -> void:
 	if _blocked_action != &"" and not Input.is_action_pressed(_blocked_action):
 		_blocked_action = &""
 
-	if game_state != null and not game_state.is_exploring():
+	if game_state != null and (game_state.is_transitioning or not game_state.is_exploring()):
 		return
 
 	if is_moving:
@@ -160,6 +160,9 @@ func _setup_camera_and_light() -> void:
 
 
 func _try_interact() -> void:
+	if game_state != null and game_state.is_transitioning:
+		return
+
 	var floor_id: int = _get_current_floor()
 	var front_pos: Vector2i = grid_pos + MapData.get_direction_vector(facing)
 
@@ -257,7 +260,7 @@ func _on_move_finished() -> void:
 		event_triggered = event_manager.try_trigger(floor_id, grid_pos, "on_enter")
 
 	if not event_triggered and enable_random_encounter and combat_manager != null:
-		if game_state == null or game_state.is_exploring():
+		if game_state == null or (game_state.is_exploring() and not game_state.is_transitioning):
 			if randf() < encounter_rate:
 				combat_manager.start_random_combat()
 

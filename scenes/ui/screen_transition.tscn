@@ -1,0 +1,29 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/screen_transition_manager.gd" id="1_manager"]
+[ext_resource type="Resource" path="res://resources/transitions/default.tres" id="2_default"]
+[ext_resource type="Resource" path="res://resources/transitions/town_to_dungeon.tres" id="3_town_to_dungeon"]
+[ext_resource type="Resource" path="res://resources/transitions/dungeon_to_town.tres" id="4_dungeon_to_town"]
+[ext_resource type="Resource" path="res://resources/transitions/dungeon_to_combat.tres" id="5_dungeon_to_combat"]
+[ext_resource type="Resource" path="res://resources/transitions/combat_to_dungeon.tres" id="6_combat_to_dungeon"]
+[ext_resource type="Resource" path="res://resources/transitions/dungeon_floor_change.tres" id="7_floor_change"]
+[ext_resource type="Shader" path="res://vfx/shaders/diamond_transition.gdshader" id="8_shader"]
+[ext_resource type="Script" path="res://scripts/data/transition_preset.gd" id="9_preset_script"]
+
+[node name="ScreenTransition" type="CanvasLayer"]
+process_mode = 3
+layer = 120
+script = ExtResource("1_manager")
+default_preset = ExtResource("2_default")
+presets = Array[ExtResource("9_preset_script")]([ExtResource("3_town_to_dungeon"), ExtResource("4_dungeon_to_town"), ExtResource("5_dungeon_to_combat"), ExtResource("6_combat_to_dungeon"), ExtResource("7_floor_change")])
+default_shader = ExtResource("8_shader")
+
+[node name="Overlay" type="ColorRect" parent="."]
+visible = false
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(1, 1, 1, 1)

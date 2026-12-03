@@ -170,6 +170,8 @@ func get_combat_hud_layer() -> CanvasLayer:
 func _input(event: InputEvent) -> void:
 	if not visible or combat_manager == null:
 		return
+	if _is_transition_locked():
+		return
 	if game_state != null and game_state.current_mode != GameState.Mode.COMBAT:
 		return
 	if not (event is InputEventKey):
@@ -286,9 +288,16 @@ func _is_ui_control_key(keycode: int) -> bool:
 	]
 
 
+func _is_transition_locked() -> bool:
+	return game_state != null and game_state.is_transitioning
+
+
 func _connect_signals() -> void:
-	if game_state != null and not game_state.mode_changed.is_connected(_on_mode_changed):
-		game_state.mode_changed.connect(_on_mode_changed)
+	if game_state != null:
+		if not game_state.mode_changed.is_connected(_on_mode_changed):
+			game_state.mode_changed.connect(_on_mode_changed)
+		if not game_state.transition_state_changed.is_connected(_on_transition_state_changed):
+			game_state.transition_state_changed.connect(_on_transition_state_changed)
 
 	if party_manager != null and not party_manager.party_updated.is_connected(_refresh_party_cards):
 		party_manager.party_updated.connect(_refresh_party_cards)
@@ -1236,6 +1245,17 @@ func _on_mode_changed(new_mode: GameState.Mode) -> void:
 		_encounter_overlay.visible = false
 
 
+func _on_transition_state_changed(active: bool) -> void:
+	if active or not visible or combat_manager == null:
+		return
+	if combat_manager.phase != CombatManager.Phase.INPUT_PHASE:
+		return
+	if _input_sub_mode == InputSubMode.COMMAND:
+		call_deferred("_focus_attack_command")
+	elif _input_sub_mode == InputSubMode.SKILL_SELECT:
+		call_deferred("_focus_first_enabled_skill")
+
+
 func _on_encounter_intro_started(enemies: Array) -> void:
 	_reset_input_state()
 	_clear_battle_log_ui()
@@ -1319,6 +1339,8 @@ func _get_active_character() -> CharacterData:
 
 
 func _on_attack_pressed() -> void:
+	if _is_transition_locked():
+		return
 	if combat_manager == null or combat_manager.phase != CombatManager.Phase.INPUT_PHASE:
 		return
 	var alive_enemies: Array[int] = combat_manager.get_alive_enemy_indices()
@@ -1330,6 +1352,8 @@ func _on_attack_pressed() -> void:
 
 
 func _on_skill_pressed() -> void:
+	if _is_transition_locked():
+		return
 	if combat_manager == null or combat_manager.phase != CombatManager.Phase.INPUT_PHASE:
 		return
 	var ch: CharacterData = _get_active_character()
@@ -1341,6 +1365,8 @@ func _on_skill_pressed() -> void:
 
 
 func _on_skill_item_pressed(skill_idx: int) -> void:
+	if _is_transition_locked():
+		return
 	if combat_manager == null or combat_manager.phase != CombatManager.Phase.INPUT_PHASE:
 		return
 	if skill_idx < 0 or skill_idx >= _skill_list_items.size():
@@ -1379,7 +1405,7 @@ func _on_skill_item_pressed(skill_idx: int) -> void:
 
 
 func _on_defend_pressed() -> void:
-	if combat_manager == null:
+	if _is_transition_locked() or combat_manager == null:
 		return
 	_pending_skill = null
 	_set_input_sub_mode(InputSubMode.COMMAND)
@@ -1387,7 +1413,7 @@ func _on_defend_pressed() -> void:
 
 
 func _on_flee_pressed() -> void:
-	if combat_manager == null:
+	if _is_transition_locked() or combat_manager == null:
 		return
 	_pending_skill = null
 	_set_input_sub_mode(InputSubMode.COMMAND)
@@ -1395,6 +1421,8 @@ func _on_flee_pressed() -> void:
 
 
 func _on_cancel_pressed() -> void:
+	if _is_transition_locked():
+		return
 	if _input_sub_mode == InputSubMode.ALLY_TARGETING:
 		_set_input_sub_mode(InputSubMode.SKILL_SELECT)
 		return
@@ -1413,7 +1441,7 @@ func _on_cancel_pressed() -> void:
 
 
 func _on_enemy_slot_gui_input(event: InputEvent, slot_idx: int) -> void:
-	if _input_sub_mode != InputSubMode.ENEMY_TARGETING:
+	if _is_transition_locked() or _input_sub_mode != InputSubMode.ENEMY_TARGETING:
 		return
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event as InputEventMouseButton
@@ -1422,7 +1450,7 @@ func _on_enemy_slot_gui_input(event: InputEvent, slot_idx: int) -> void:
 
 
 func _on_enemy_slot_hovered(slot_idx: int) -> void:
-	if _input_sub_mode != InputSubMode.ENEMY_TARGETING or combat_manager == null:
+	if _is_transition_locked() or _input_sub_mode != InputSubMode.ENEMY_TARGETING or combat_manager == null:
 		return
 	if slot_idx >= 0 and slot_idx < combat_manager.enemies.size() and combat_manager.enemies[slot_idx].is_alive():
 		_selected_target_index = slot_idx
@@ -1431,7 +1459,7 @@ func _on_enemy_slot_hovered(slot_idx: int) -> void:
 
 
 func _on_party_card_gui_input(event: InputEvent, slot_idx: int) -> void:
-	if _input_sub_mode != InputSubMode.ALLY_TARGETING:
+	if _is_transition_locked() or _input_sub_mode != InputSubMode.ALLY_TARGETING:
 		return
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event as InputEventMouseButton
@@ -1440,7 +1468,7 @@ func _on_party_card_gui_input(event: InputEvent, slot_idx: int) -> void:
 
 
 func _on_party_card_hovered(slot_idx: int) -> void:
-	if _input_sub_mode != InputSubMode.ALLY_TARGETING or party_manager == null:
+	if _is_transition_locked() or _input_sub_mode != InputSubMode.ALLY_TARGETING or party_manager == null:
 		return
 	var members: Array[CharacterData] = party_manager.get_members()
 	if slot_idx >= 0 and slot_idx < members.size() and members[slot_idx].is_alive():

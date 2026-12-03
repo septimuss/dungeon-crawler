@@ -14,9 +14,11 @@ enum Mode {
 signal mode_changed(new_mode: Mode)
 signal floor_changed(new_floor: int)
 signal map_updated()
+signal transition_state_changed(active: bool)
 
 var current_mode: Mode = Mode.TOWN
 var current_floor: int = MapData.START_FLOOR
+var is_transitioning: bool = false
 
 ## { floor_id: { Vector2i: true } }
 var explored_tiles: Dictionary = {}
@@ -35,6 +37,13 @@ func is_exploring() -> bool:
 
 func is_in_town() -> bool:
 	return current_mode == Mode.TOWN
+
+
+func set_transitioning(active: bool) -> void:
+	if is_transitioning == active:
+		return
+	is_transitioning = active
+	transition_state_changed.emit(is_transitioning)
 
 
 func set_mode(new_mode: Mode) -> void:

@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="TransitionPreset" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/transition_preset.gd" id="1_preset"]
+
+[resource]
+script = ExtResource("1_preset")
+id = &"default"
+enabled = true
+fill_color = Color(0.039215688, 0.039215688, 0.07058824, 1)
+diamond_pixel_size = 48.0
+close_duration = 0.35
+hold_duration = 0.05
+open_duration = 0.35
+sweep_direction = Vector2(1, 1)
+reverse_reveal = true
+edge_feather = 0.02
+trans_type = 7
+ease_type = 2
