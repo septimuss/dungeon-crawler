@@ -1,0 +1,21 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/combat/base_vfx.gd" id="1_base_vfx"]
+
+[node name="BaseVFX" type="Control"]
+layout_mode = 3
+anchors_preset = 0
+mouse_filter = 2
+script = ExtResource("1_base_vfx")
+
+[node name="Sprite2D" type="Sprite2D" parent="."]
+texture_filter = 4
+hframes = 4
+vframes = 4
+
+[node name="GPUParticles2D" type="GPUParticles2D" parent="."]
+emitting = false
+amount = 24
+lifetime = 0.52
+one_shot = true
+explosiveness = 0.85

@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="VFXPreset" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/vfx_preset.gd" id="1_vfx_preset"]
+[ext_resource type="Texture2D" path="res://assets/vfx/fireball_4x4.png" id="2_fireball_sheet"]
+
+[resource]
+script = ExtResource("1_vfx_preset")
+texture = ExtResource("2_fireball_sheet")
+fallback_texture_path = "res://assets/vfx/fireball_4x4.png"
+hframes = 4
+vframes = 4
+total_frames = 15
+fps = 24.0
+base_scale = 1.0
+use_additive = true
+remove_black_bg = false
+black_cutoff = 0.05
+hdr_boost = 1.8
+glow_threshold = 0.5
+tint_color = Color(1, 1, 1, 1)
+scale_punch = true
+spawn_sparks = true
+spark_color = Color(1, 0.52, 0.15, 1)

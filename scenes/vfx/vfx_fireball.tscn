@@ -1,0 +1,20 @@
+[gd_scene format=3 uid="uid://bqclsy2vxtyb6"]
+
+[ext_resource type="Script" uid="uid://cclnmvaud5c0" path="res://scripts/combat/vfx/vfx_fireball.gd" id="1_fireball"]
+[ext_resource type="Texture2D" uid="uid://ddr6k8atfhnpr" path="res://assets/vfx/fireball_4x4.png" id="2_sheet"]
+
+[sub_resource type="CanvasItemMaterial" id="CanvasItemMaterial_u8wnh"]
+blend_mode = 1
+
+[node name="VfxFireball" type="Control" unique_id=1189416131]
+layout_mode = 3
+anchors_preset = 0
+mouse_filter = 2
+script = ExtResource("1_fireball")
+
+[node name="FireballSprite" type="Sprite2D" parent="." unique_id=159964823]
+texture_filter = 4
+material = SubResource("CanvasItemMaterial_u8wnh")
+texture = ExtResource("2_sheet")
+hframes = 4
+vframes = 4

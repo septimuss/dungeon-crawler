@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="VFXPreset" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/vfx_preset.gd" id="1_vfx_preset"]
+[ext_resource type="Texture2D" path="res://assets/vfx/impact_gold_4x4.png" id="2_impact_sheet"]
+
+[resource]
+script = ExtResource("1_vfx_preset")
+texture = ExtResource("2_impact_sheet")
+fallback_texture_path = "res://assets/vfx/impact_gold_4x4.png"
+hframes = 4
+vframes = 4
+total_frames = 15
+fps = 28.0
+base_scale = 0.95
+use_additive = true
+remove_black_bg = true
+black_cutoff = 0.06
+hdr_boost = 2.2
+glow_threshold = 0.45
+tint_color = Color(1, 1, 1, 1)
+scale_punch = true
+spawn_sparks = true
+spark_color = Color(1, 0.84, 0.25, 1)

@@ -16,9 +16,15 @@
 [sub_resource type="Environment" id="Environment_dungeon"]
 background_mode = 1
 background_color = Color(0.02, 0.02, 0.03, 1)
+background_canvas_max_layer = 2
 ambient_light_source = 2
 ambient_light_color = Color(0.28, 0.3, 0.36, 1)
 ambient_light_energy = 0.25
+glow_enabled = true
+glow_intensity = 0.8
+glow_bloom = 0.2
+glow_blend_mode = 0
+glow_hdr_threshold = 1.05
 fog_enabled = true
 fog_mode = 1
 fog_light_color = Color(0.03, 0.03, 0.045, 1)
@@ -50,13 +56,15 @@ light_color = Color(1, 0.94, 0.8, 1)
 light_energy = 1.35
 shadow_enabled = true
 
-[node name="EnvironmentController" type="Node" parent="." unique_id=111674709 node_paths=PackedStringArray("game_state", "dungeon_builder", "world_environment", "directional_light", "torch_light")]
+[node name="EnvironmentController" type="Node" parent="." unique_id=111674709 node_paths=PackedStringArray("game_state", "dungeon_builder", "combat_manager", "world_environment", "directional_light", "torch_light", "main_camera")]
 script = ExtResource("12_env_ctrl")
 game_state = NodePath("../GameState")
 dungeon_builder = NodePath("../DungeonBuilder")
+combat_manager = NodePath("../CombatManager")
 world_environment = NodePath("../WorldEnvironment")
 directional_light = NodePath("../DirectionalLight3D")
 torch_light = NodePath("../PlayerController/TorchLight")
+main_camera = NodePath("../PlayerController/Camera3D")
 
 [node name="GameState" type="Node" parent="." unique_id=590033810]
 script = ExtResource("1_state")

@@ -1,28 +1,99 @@
 class_name EnvironmentController
 extends Node
 
-## 층의 바이옴(실내 던전 / 야외 숲 등)에 따라 WorldEnvironment(하늘·환경광·안개),
+## 층의 바이옴(실내 던전 / 야외 숲 등)에 따라 WorldEnvironment(하늘·환경광·안개·HDR Glow),
 ## DirectionalLight3D(태양광), PlayerController/TorchLight(횃불)를 자동 전환한다.
+## 전투 2D 무대 진입 시에는 단일 WorldEnvironment를 BG_CANVAS 모드로 전환해 VFX 레이어만 HDR Glow가 적용되도록 관리하며,
+## 전투 종료/탐험 복귀 시 3D 바이옴(BG_SKY / BG_COLOR)을 원복한다.
+
+const COMBAT_VFX_GLOW_MAX_LAYER: int = 2
+const DEFAULT_GLOW_HDR_THRESHOLD: float = 1.05
+const DEFAULT_GLOW_INTENSITY: float = 0.8
+const DEFAULT_GLOW_BLOOM: float = 0.20
 
 @export var game_state: GameState
 @export var dungeon_builder: DungeonBuilder
+@export var combat_manager: CombatManager
 @export var world_environment: WorldEnvironment
 @export var directional_light: DirectionalLight3D
 @export var torch_light: OmniLight3D
+@export var main_camera: Camera3D
 
 var current_biome_id: String = ""
 var current_floor_id: int = -1
+var _combat_canvas_glow_active: bool = false
+var _saved_camera_cull_mask: int = -1
 
 
 func _ready() -> void:
-	if game_state != null and not game_state.floor_changed.is_connected(_on_floor_changed):
-		game_state.floor_changed.connect(_on_floor_changed)
+	if combat_manager == null:
+		combat_manager = get_node_or_null("../CombatManager") as CombatManager
+	if main_camera == null:
+		main_camera = get_node_or_null("../PlayerController/Camera3D") as Camera3D
+
+	if game_state != null:
+		if not game_state.floor_changed.is_connected(_on_floor_changed):
+			game_state.floor_changed.connect(_on_floor_changed)
+		if not game_state.mode_changed.is_connected(_on_mode_changed):
+			game_state.mode_changed.connect(_on_mode_changed)
 
 	if dungeon_builder != null and not dungeon_builder.floor_built.is_connected(_on_floor_built):
 		dungeon_builder.floor_built.connect(_on_floor_built)
 
+	if combat_manager != null:
+		if not combat_manager.combat_started.is_connected(_on_combat_started):
+			combat_manager.combat_started.connect(_on_combat_started)
+		if not combat_manager.combat_ended.is_connected(_on_combat_ended):
+			combat_manager.combat_ended.connect(_on_combat_ended)
+
 	var initial_floor: int = game_state.current_floor if game_state != null else MapData.START_FLOOR
 	apply_floor(initial_floor)
+
+
+func is_combat_canvas_glow_active() -> bool:
+	return _combat_canvas_glow_active
+
+
+func set_combat_canvas_glow_active(active: bool) -> void:
+	if _combat_canvas_glow_active == active:
+		return
+	_combat_canvas_glow_active = active
+	_sync_combat_camera_cull_mask()
+	if not current_biome_id.is_empty():
+		apply_biome(current_biome_id)
+	else:
+		var floor_id: int = current_floor_id if current_floor_id >= 0 else MapData.START_FLOOR
+		apply_floor(floor_id)
+
+
+func _sync_combat_camera_cull_mask() -> void:
+	var cam: Camera3D = main_camera
+	if cam == null and is_inside_tree():
+		cam = get_viewport().get_camera_3d()
+	if cam == null:
+		return
+
+	if _combat_canvas_glow_active:
+		if _saved_camera_cull_mask < 0:
+			_saved_camera_cull_mask = cam.cull_mask
+		# 2D 전투 무대가 BG_CANVAS 배경으로 그려지는 동안 3D 메시가 위를 덮지 않도록 컬링 마스크를 임시 비활성화
+		cam.cull_mask = 0
+	elif _saved_camera_cull_mask >= 0:
+		cam.cull_mask = _saved_camera_cull_mask
+		_saved_camera_cull_mask = -1
+
+
+func _on_mode_changed(new_mode: GameState.Mode) -> void:
+	if new_mode != GameState.Mode.COMBAT and _combat_canvas_glow_active:
+		set_combat_canvas_glow_active(false)
+
+
+func _on_combat_started(_enemies: Array) -> void:
+	set_combat_canvas_glow_active(true)
+
+
+func _on_combat_ended(_result: String) -> void:
+	set_combat_canvas_glow_active(false)
 
 
 func _on_floor_changed(new_floor: int) -> void:
@@ -92,6 +163,18 @@ func _apply_world_environment(biome: Dictionary, is_outdoor: bool) -> void:
 	env.fog_depth_begin = float(biome.get("fog_depth_begin", 3.0))
 	env.fog_depth_end = float(biome.get("fog_depth_end", 13.0))
 	env.fog_sky_affect = float(biome.get("fog_sky_affect", 0.25 if is_outdoor else 1.0))
+
+	# 단일 WorldEnvironment HDR Glow 설정 (UI 텍스트 번짐 방지 임계값 1.05)
+	env.glow_enabled = true
+	env.glow_hdr_threshold = DEFAULT_GLOW_HDR_THRESHOLD
+	env.glow_intensity = DEFAULT_GLOW_INTENSITY
+	env.glow_bloom = DEFAULT_GLOW_BLOOM
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+	env.background_canvas_max_layer = COMBAT_VFX_GLOW_MAX_LAYER
+
+	# 2D 전투 무대가 전체 화면을 덮는 동안에만 BG_CANVAS로 전환해 VfxCanvasLayer(layer=2)에 HDR Glow 적용
+	if _combat_canvas_glow_active:
+		env.background_mode = Environment.BG_CANVAS
 
 
 func _apply_sun_light(biome: Dictionary) -> void:

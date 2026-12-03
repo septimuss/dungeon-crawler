@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="SkillData" load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/skill_data.gd" id="1_skill_data"]
+[ext_resource type="PackedScene" path="res://scenes/vfx/vfx_slash.tscn" id="2_vfx"]
+[ext_resource type="Resource" path="res://resources/vfx/impact_gold.tres" id="3_vfx_preset"]
+
+[resource]
+script = ExtResource("1_skill_data")
+id = "power_strike"
+display_name = "강타"
+mp_cost = 3
+effect_type = 0
+target_type = 0
+power = 18
+description = "적 1체에게 강력한 일격을 가해 18의 피해를 입힌다."
+vfx_preset = ExtResource("3_vfx_preset")
+vfx_scene = ExtResource("2_vfx")
+vfx_color = Color(1, 0.95, 0.75, 1)
+vfx_duration = 0.35
+vfx_spawn_mode = 0

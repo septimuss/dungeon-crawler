@@ -20,12 +20,12 @@ func _ready() -> void:
 func init_default_party() -> void:
 	gold = STARTING_GOLD
 	members.clear()
-	members.append(_create_member("fighter_1", "전사1", 42, 10, 9))
-	members.append(_create_member("fighter_2", "전사2", 38, 9, 11))
-	members.append(_create_member("paladin", "성기사", 48, 8, 7))
-	members.append(_create_member("rogue", "도적", 30, 9, 15))
-	members.append(_create_member("mage", "마법사", 24, 11, 10))
-	members.append(_create_member("priest", "승려", 32, 6, 8))
+	members.append(_create_member("fighter_1", "전사1", 42, 6, 10, 9, ["power_strike"]))
+	members.append(_create_member("fighter_2", "전사2", 38, 6, 9, 11, ["power_strike"]))
+	members.append(_create_member("paladin", "성기사", 48, 10, 8, 7, ["power_strike", "heal"]))
+	members.append(_create_member("rogue", "도적", 30, 6, 9, 15, ["power_strike"]))
+	members.append(_create_member("mage", "마법사", 24, 16, 11, 10, ["fireball"]))
+	members.append(_create_member("priest", "승려", 32, 16, 6, 8, ["heal", "party_heal"]))
 	gold_changed.emit(gold)
 	party_updated.emit()
 
@@ -91,11 +91,11 @@ func grant_exp_to_alive(total_exp: int) -> int:
 	return per_member
 
 
-## 생존 파티원 HP 전액 회복 (추후 여관/사원 분리 대비)
+## 생존 파티원 HP·MP 전액 회복 (추후 여관/사원 분리 대비)
 func heal_alive_members() -> int:
 	var count: int = 0
 	for member: CharacterData in members:
-		if member.is_alive() and member.chp < member.mhp:
+		if member.is_alive() and (member.chp < member.mhp or member.cmp < member.mmp):
 			member.heal_full()
 			count += 1
 	if count > 0:
@@ -129,12 +129,14 @@ func try_level_up_all() -> Array[Dictionary]:
 			continue
 		var levels_gained: int = 0
 		var total_mhp: int = 0
+		var total_mmp: int = 0
 		var total_atk: int = 0
 		var total_dex: int = 0
 		while member.can_level_up():
 			var gain: Dictionary = member.apply_level_up()
 			levels_gained += 1
 			total_mhp += int(gain.get("mhp_gain", 0))
+			total_mmp += int(gain.get("mmp_gain", 0))
 			total_atk += int(gain.get("atk_gain", 0))
 			total_dex += int(gain.get("dex_gain", 0))
 		if levels_gained > 0:
@@ -144,6 +146,7 @@ func try_level_up_all() -> Array[Dictionary]:
 				"levels_gained": levels_gained,
 				"new_level": member.level,
 				"mhp_gain": total_mhp,
+				"mmp_gain": total_mmp,
 				"atk_gain": total_atk,
 				"dex_gain": total_dex,
 			})
@@ -188,8 +191,10 @@ func _create_member(
 	id_val: String,
 	name_val: String,
 	mhp_val: int,
+	mmp_val: int,
 	atk_val: int,
-	dex_val: int
+	dex_val: int,
+	skill_ids: Array[String] = []
 ) -> CharacterData:
 	var ch: CharacterData = CharacterData.new()
 	ch.id = id_val
@@ -198,8 +203,11 @@ func _create_member(
 	ch.exp = 0
 	ch.mhp = mhp_val
 	ch.chp = mhp_val
+	ch.mmp = mmp_val
+	ch.cmp = mmp_val
 	ch.atk = atk_val
 	ch.dex = dex_val
+	ch.skills = CharacterData.load_skills_by_ids(skill_ids)
 	ch.standing_texture_path = ch.get_default_standing_path()
 	ch.face_texture_path = ch.get_default_face_path()
 	return ch

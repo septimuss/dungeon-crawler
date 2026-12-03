@@ -17,6 +17,7 @@ enum Phase {
 
 enum ActionType {
 	ATTACK,
+	SKILL,
 	DEFEND,
 	FLEE,
 }
@@ -29,6 +30,8 @@ signal battle_log_cleared()
 signal battle_log_line(text: String, color: Color)
 signal enemy_damaged(enemy_index: int, damage: int, defeated: bool)
 signal ally_damaged(member_index: int, damage: int, defeated: bool)
+signal ally_healed(member_index: int, heal_amount: int)
+signal skill_vfx_requested(skill: SkillData, target_is_ally: bool, target_indices: Array[int])
 signal combat_ended(result: String)
 
 const MAX_ENEMIES: int = 3
@@ -43,6 +46,7 @@ const COLOR_LOG_ACTOR: Color = Color(1.0, 0.92, 0.62)
 const COLOR_ALLY_ACTION: Color = Color(0.92, 0.96, 1.0)
 const COLOR_ENEMY_ACTION: Color = Color(1.0, 0.62, 0.56)
 const COLOR_LOG_DAMAGE: Color = Color(1.0, 0.80, 0.48)
+const COLOR_LOG_HEAL: Color = Color(0.50, 0.96, 0.66)
 const COLOR_VICTORY: Color = Color(0.55, 0.95, 0.62)
 const COLOR_FLEE: Color = Color(0.75, 0.88, 1.0)
 const COLOR_DEFEAT: Color = Color(1.0, 0.36, 0.36)
@@ -156,6 +160,8 @@ static func get_default_action_name(action_type: ActionType) -> String:
 	match action_type:
 		ActionType.ATTACK:
 			return "공격"
+		ActionType.SKILL:
+			return "스킬"
 		ActionType.DEFEND:
 			return "방어"
 		ActionType.FLEE:
@@ -260,8 +266,9 @@ func get_alive_enemy_indices() -> Array[int]:
 
 func submit_command(
 	action_type: ActionType,
-	target_enemy_index: int = -1,
-	action_name: String = ""
+	target_index: int = -1,
+	action_name: String = "",
+	skill_data: SkillData = null
 ) -> bool:
 	if phase != Phase.INPUT_PHASE:
 		return false
@@ -270,23 +277,45 @@ func submit_command(
 	if member_idx < 0:
 		return false
 
-	var resolved_target: int = target_enemy_index
+	var resolved_target: int = target_index
 	if action_type == ActionType.ATTACK:
 		if resolved_target < 0 or resolved_target >= enemies.size() or not enemies[resolved_target].is_alive():
 			var alive_enemies: Array[int] = get_alive_enemy_indices()
 			if alive_enemies.is_empty():
 				return false
 			resolved_target = alive_enemies[0]
+	elif action_type == ActionType.SKILL:
+		if skill_data == null:
+			return false
+		match skill_data.target_type:
+			SkillData.TargetType.ENEMY_SINGLE:
+				if resolved_target < 0 or resolved_target >= enemies.size() or not enemies[resolved_target].is_alive():
+					var alive_enemies: Array[int] = get_alive_enemy_indices()
+					if alive_enemies.is_empty():
+						return false
+					resolved_target = alive_enemies[0]
+			SkillData.TargetType.ALLY_SINGLE:
+				var members: Array[CharacterData] = party_manager.get_members()
+				if resolved_target < 0 or resolved_target >= members.size() or not members[resolved_target].is_alive():
+					var alive_allies: Array[int] = party_manager.get_alive_indices()
+					if alive_allies.is_empty():
+						return false
+					resolved_target = alive_allies[0]
+			_:
+				resolved_target = -1
 
-	var resolved_action_name: String = (
-		action_name if not action_name.is_empty()
-		else get_default_action_name(action_type)
-	)
+	var resolved_action_name: String = action_name
+	if resolved_action_name.is_empty():
+		if action_type == ActionType.SKILL and skill_data != null and not skill_data.display_name.is_empty():
+			resolved_action_name = skill_data.display_name
+		else:
+			resolved_action_name = get_default_action_name(action_type)
 
 	_queued_commands[member_idx] = {
 		"type": action_type,
 		"target_index": resolved_target,
 		"action_name": resolved_action_name,
+		"skill": skill_data,
 	}
 	_input_cursor += 1
 
@@ -441,6 +470,27 @@ func _wait_log_step(session_id: int) -> bool:
 	return _is_active_execute_session(session_id)
 
 
+func _wait_vfx_impact(vfx_duration: float, session_id: int) -> bool:
+	if log_line_delay <= 0.0:
+		return _is_active_execute_session(session_id)
+	var impact_delay: float = minf(maxf(0.05, vfx_duration) * 0.40, log_line_delay * 1.1)
+	if impact_delay > 0.0:
+		await get_tree().create_timer(impact_delay).timeout
+	return _is_active_execute_session(session_id)
+
+
+func _wait_vfx_tail(vfx_duration: float, session_id: int) -> bool:
+	if log_line_delay <= 0.0:
+		return _is_active_execute_session(session_id)
+	var tail_delay: float = (
+		maxf(log_line_delay, vfx_duration * 0.60) if log_line_delay >= 0.05
+		else log_line_delay
+	)
+	if tail_delay > 0.0:
+		await get_tree().create_timer(tail_delay).timeout
+	return _is_active_execute_session(session_id)
+
+
 func _execute_ally_turn(member_idx: int, session_id: int) -> bool:
 	var members: Array[CharacterData] = party_manager.get_members()
 	if member_idx < 0 or member_idx >= members.size():
@@ -502,6 +552,9 @@ func _execute_ally_turn(member_idx: int, session_id: int) -> bool:
 				_finish_victory(session_id)
 				return true
 
+		ActionType.SKILL:
+			return await _execute_ally_skill(ally, cmd, session_id)
+
 		ActionType.DEFEND:
 			battle_log_cleared.emit()
 			battle_log_line.emit(ally.display_name, COLOR_LOG_ACTOR)
@@ -532,6 +585,154 @@ func _execute_ally_turn(member_idx: int, session_id: int) -> bool:
 			else:
 				battle_log_line.emit("도주 실패", COLOR_ALLY_ACTION)
 				_log("%s의 도주 시도... 실패했습니다!" % ally.display_name, COLOR_ALLY_ACTION)
+
+	return false
+
+
+func _execute_ally_skill(ally: CharacterData, cmd: Dictionary, session_id: int) -> bool:
+	var skill: SkillData = cmd.get("skill", null) as SkillData
+	if skill == null:
+		return false
+
+	var skill_name: String = skill.display_name if not skill.display_name.is_empty() else String(cmd.get("action_name", "스킬"))
+
+	# 1. 행동자 이름
+	battle_log_cleared.emit()
+	battle_log_line.emit(ally.display_name, COLOR_LOG_ACTOR)
+	if not await _wait_log_step(session_id):
+		return true
+
+	# 2. 스킬명
+	battle_log_line.emit(skill_name, COLOR_ALLY_ACTION)
+	if not await _wait_log_step(session_id):
+		return true
+
+	# 실행 시점 MP 확인
+	if not ally.has_mp(skill.mp_cost):
+		battle_log_line.emit("MP 부족", COLOR_DEFEAT)
+		_log("%s의 %s... MP 부족으로 실패했습니다." % [ally.display_name, skill_name], COLOR_ALLY_ACTION)
+		return false
+
+	# MP 차감
+	ally.spend_mp(skill.mp_cost)
+	party_manager.party_updated.emit()
+
+	match skill.effect_type:
+		SkillData.EffectType.DAMAGE:
+			if skill.target_type == SkillData.TargetType.ENEMY_ALL:
+				var alive_enemies: Array[int] = get_alive_enemy_indices()
+				if alive_enemies.is_empty():
+					_finish_victory(session_id)
+					return true
+
+				skill_vfx_requested.emit(skill, false, alive_enemies)
+				if not await _wait_vfx_impact(skill.vfx_duration, session_id):
+					return true
+
+				var defeated_names: PackedStringArray = PackedStringArray()
+				for e_idx: int in alive_enemies:
+					var enemy_inst: EnemyInstance = enemies[e_idx]
+					var dmg: int = enemy_inst.take_damage(skill.power)
+					var defeated: bool = not enemy_inst.is_alive()
+					enemy_damaged.emit(e_idx, dmg, defeated)
+					if defeated:
+						defeated_names.append(enemy_inst.display_name)
+
+				combat_state_changed.emit()
+				battle_log_line.emit("전원 %d 데미지" % skill.power, COLOR_LOG_DAMAGE)
+				_log("%s의 %s! 적 전원에게 %d의 피해!" % [ally.display_name, skill_name, skill.power], COLOR_ALLY_ACTION)
+
+				if not defeated_names.is_empty():
+					if not await _wait_log_step(session_id):
+						return true
+					var defeated_str: String = ", ".join(defeated_names)
+					_log("%s을(를) 쓰러뜨렸습니다!" % defeated_str, COLOR_VICTORY)
+					battle_log_line.emit("%s 사망" % defeated_str, COLOR_VICTORY)
+
+				if not await _wait_vfx_tail(skill.vfx_duration, session_id):
+					return true
+
+				if get_alive_enemy_indices().is_empty():
+					_finish_victory(session_id)
+					return true
+			else:
+				var target_idx: int = int(cmd.get("target_index", -1))
+				if target_idx < 0 or target_idx >= enemies.size() or not enemies[target_idx].is_alive():
+					var remaining: Array[int] = get_alive_enemy_indices()
+					if remaining.is_empty():
+						_finish_victory(session_id)
+						return true
+					target_idx = remaining[0]
+
+				var single_targets: Array[int] = [target_idx]
+				skill_vfx_requested.emit(skill, false, single_targets)
+				if not await _wait_vfx_impact(skill.vfx_duration, session_id):
+					return true
+
+				var target_enemy: EnemyInstance = enemies[target_idx]
+				var dmg: int = target_enemy.take_damage(skill.power)
+				var defeated: bool = not target_enemy.is_alive()
+
+				_log("%s의 %s! %s에게 %d의 피해!" % [ally.display_name, skill_name, target_enemy.display_name, dmg], COLOR_ALLY_ACTION)
+				enemy_damaged.emit(target_idx, dmg, defeated)
+				combat_state_changed.emit()
+				battle_log_line.emit("%d 데미지" % dmg, COLOR_LOG_DAMAGE)
+
+				if defeated:
+					if not await _wait_log_step(session_id):
+						return true
+					_log("%s을(를) 쓰러뜨렸습니다!" % target_enemy.display_name, COLOR_VICTORY)
+					battle_log_line.emit("%s 사망" % target_enemy.display_name, COLOR_VICTORY)
+
+				if not await _wait_vfx_tail(skill.vfx_duration, session_id):
+					return true
+
+				if get_alive_enemy_indices().is_empty():
+					_finish_victory(session_id)
+					return true
+
+		SkillData.EffectType.HEAL:
+			var members: Array[CharacterData] = party_manager.get_members()
+			if skill.target_type == SkillData.TargetType.ALLY_ALL:
+				var alive_allies: Array[int] = party_manager.get_alive_indices()
+				skill_vfx_requested.emit(skill, true, alive_allies)
+				if not await _wait_vfx_impact(skill.vfx_duration, session_id):
+					return true
+
+				for a_idx: int in alive_allies:
+					members[a_idx].heal_hp(skill.power)
+					ally_healed.emit(a_idx, skill.power)
+
+				party_manager.party_updated.emit()
+				combat_state_changed.emit()
+				battle_log_line.emit("전원 %d 회복" % skill.power, COLOR_LOG_HEAL)
+				_log("%s의 %s! 생존 아군 전원의 HP를 %d 회복!" % [ally.display_name, skill_name, skill.power], COLOR_VICTORY)
+
+				if not await _wait_vfx_tail(skill.vfx_duration, session_id):
+					return true
+			else:
+				var target_idx: int = int(cmd.get("target_index", -1))
+				if target_idx < 0 or target_idx >= members.size() or not members[target_idx].is_alive():
+					var alive_allies: Array[int] = party_manager.get_alive_indices()
+					if alive_allies.is_empty():
+						return false
+					target_idx = alive_allies[0]
+
+				var single_ally: Array[int] = [target_idx]
+				skill_vfx_requested.emit(skill, true, single_ally)
+				if not await _wait_vfx_impact(skill.vfx_duration, session_id):
+					return true
+
+				var target_ally: CharacterData = members[target_idx]
+				target_ally.heal_hp(skill.power)
+				party_manager.party_updated.emit()
+				ally_healed.emit(target_idx, skill.power)
+				combat_state_changed.emit()
+				battle_log_line.emit("%s %d 회복" % [target_ally.display_name, skill.power], COLOR_LOG_HEAL)
+				_log("%s의 %s! %s의 HP를 %d 회복!" % [ally.display_name, skill_name, target_ally.display_name, skill.power], COLOR_VICTORY)
+
+				if not await _wait_vfx_tail(skill.vfx_duration, session_id):
+					return true
 
 	return false
 

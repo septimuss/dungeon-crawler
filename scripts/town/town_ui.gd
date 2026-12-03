@@ -341,6 +341,11 @@ func _create_party_card() -> Dictionary:
 	hp_label.add_theme_color_override("font_color", Color(0.84, 0.94, 0.84))
 	vbox.add_child(hp_label)
 
+	var mp_label: Label = Label.new()
+	mp_label.add_theme_font_size_override("font_size", 14)
+	mp_label.add_theme_color_override("font_color", Color(0.56, 0.84, 1.0))
+	vbox.add_child(mp_label)
+
 	var stat_label: Label = Label.new()
 	stat_label.add_theme_font_size_override("font_size", 13)
 	stat_label.add_theme_color_override("font_color", Color(0.84, 0.86, 0.92))
@@ -358,6 +363,7 @@ func _create_party_card() -> Dictionary:
 		"status_label": status_label,
 		"hp_bar": hp_bar,
 		"hp_label": hp_label,
+		"mp_label": mp_label,
 		"stat_label": stat_label,
 		"exp_label": exp_label,
 	}
@@ -518,6 +524,7 @@ func _refresh_party_cards() -> void:
 		var status_label: Label = card["status_label"]
 		var hp_bar: ProgressBar = card["hp_bar"]
 		var hp_label: Label = card["hp_label"]
+		var mp_label: Label = card["mp_label"]
 		var stat_label: Label = card["stat_label"]
 		var exp_label: Label = card["exp_label"]
 
@@ -525,6 +532,7 @@ func _refresh_party_cards() -> void:
 		hp_bar.max_value = float(ch.mhp)
 		hp_bar.value = float(ch.chp)
 		hp_label.text = "HP: %d / %d" % [ch.chp, ch.mhp]
+		mp_label.text = "MP: %d / %d" % [ch.cmp, ch.mmp]
 		stat_label.text = "ATK: %d   |   DEX: %d" % [ch.atk, ch.dex]
 		exp_label.text = "EXP: %d / %d" % [ch.exp, ch.get_required_exp_for_next_level()]
 
@@ -587,10 +595,13 @@ func on_inn_pressed() -> void:
 	if not level_ups.is_empty():
 		var lu_parts: PackedStringArray = PackedStringArray()
 		for info: Dictionary in level_ups:
-			lu_parts.append("%s Lv.%d (MHP +%d, ATK +%d, DEX +%d)" % [
+			var mmp_gain: int = int(info.get("mmp_gain", 0))
+			var mmp_part: String = ", MMP +%d" % mmp_gain if mmp_gain > 0 else ""
+			lu_parts.append("%s Lv.%d (MHP +%d%s, ATK +%d, DEX +%d)" % [
 				String(info["display_name"]),
 				int(info["new_level"]),
 				int(info["mhp_gain"]),
+				mmp_part,
 				int(info["atk_gain"]),
 				int(info["dex_gain"]),
 			])
