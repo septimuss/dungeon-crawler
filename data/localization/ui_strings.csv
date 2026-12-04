@@ -1,0 +1,78 @@
+keys,ko,en
+UI_TOWN_WELCOME,"{town}에 오신 것을 환영합니다. 방향키/WASD + Enter(확인) 또는 마우스로 메뉴를 선택하세요.","Welcome to {town}. Use Arrows/WASD + Enter (Confirm) or Mouse to select a menu."
+UI_TOWN_RETURNED,{town}(으)로 귀환했습니다.,Returned to {town}.
+UI_TOWN_WIPED_RETURN,파티가 전멸하여 마을로 이송되었습니다. 여관에서 회복 및 부활 후 다시 출발하세요.,Your party was wiped out and evacuated to town. Rest at the inn to recover and revive before departing.
+UI_TOWN_GOLD,보유 골드: {gold} GOLD,Gold: {gold} GOLD
+UI_TOWN_SAVE_EXISTS,세이브: 있음,Save: Found
+UI_TOWN_SAVE_NONE,세이브: 없음,Save: None
+UI_TOWN_DEPART_TO,{dungeon} 출발,Enter {dungeon}
+UI_TOWN_INN,여관 숙박 ({cost} GOLD),Stay at Inn ({cost} GOLD)
+UI_TOWN_INN_FREE,여관 숙박 (무료 긴급 치료),Stay at Inn (Free Rescue)
+UI_TOWN_SAVE,저장하기,Save Game
+UI_TOWN_LOAD,불러오기,Load Game
+UI_TOWN_RESET,새 게임 (초기화),New Game (Reset)
+UI_LANG_LABEL,언어: {lang},Language: {lang}
+UI_LANG_CHANGED,언어가 {lang}(으)로 변경되었습니다.,Language changed to {lang}.
+UI_STATUS_ALIVE,[생존],[ALIVE]
+UI_STATUS_DEAD,[사망],[DEAD]
+UI_STATUS_LEVELUP,[레벨업 가능],[LEVEL UP]
+UI_TOWN_NO_ALIVE,생존한 파티원이 없습니다! 먼저 여관에서 회복·부활한 뒤 출발하세요.,No living party members! Heal and revive at the inn first.
+UI_TOWN_NOT_ENOUGH_GOLD,골드가 부족합니다. 여관 숙박에는 {cost} GOLD가 필요합니다.,Not enough gold. Staying at the inn costs {cost} GOLD.
+UI_TOWN_INN_FREE_DONE,여관에서 무료 긴급 치료로 파티를 회복·부활시켰습니다! (0 GOLD),Received free emergency care at the inn! Party healed and revived. (0 GOLD)
+UI_TOWN_INN_DONE,"여관에서 숙박했습니다. (-{cost} GOLD | 회복 {healed}명, 부활 {revived}명)","Rested at the inn. (-{cost} GOLD | Healed {healed}, Revived {revived})"
+UI_TOWN_LEVELUP_PREFIX,레벨업! {details},Level Up! {details}
+UI_TOWN_SAVE_OK,저장되었습니다. ({path}),Game saved. ({path})
+UI_TOWN_SAVE_FAIL,저장에 실패했습니다.,Failed to save game.
+UI_TOWN_LOAD_OK,저장 데이터를 불러왔습니다.,Save data loaded.
+UI_TOWN_LOAD_FAIL,저장 파일을 불러올 수 없습니다. 파일이 없거나 손상되었습니다.,Could not load save file. It may be missing or corrupted.
+UI_RESET_TITLE,새 게임 (초기화),New Game (Reset)
+UI_RESET_OK,초기화,Reset
+UI_RESET_CANCEL,취소,Cancel
+UI_RESET_PROMPT,"파티, 골드, 탐험 및 이벤트 기록을 초기 상태로 되돌리시겠습니까?\n(Enter: 초기화 / Space: 취소)","Reset party, gold, map, and event progress to initial state?\n(Enter: Reset / Space: Cancel)"
+UI_RESET_DELETE_SAVE,저장된 세이브 파일(user://save.json)도 함께 삭제,Also delete saved file (user://save.json)
+UI_RESET_CANCELED,초기화를 취소했습니다.,Reset canceled.
+UI_RESET_DONE,새 게임 상태로 초기화했습니다.,Reset to new game state.
+UI_RESET_DONE_DELETED,새 게임 상태로 초기화했습니다. (세이브 파일 삭제됨),Reset to new game state. (Save file deleted)
+UI_CMD_ATTACK,공격,Attack
+UI_CMD_SKILL,스킬,Skill
+UI_CMD_DEFEND,방어,Defend
+UI_CMD_FLEE,도주,Flee
+UI_CMD_CANCEL,취소,Cancel
+UI_CMD_ACTION_FALLBACK,행동,Action
+UI_SKILL_MP_LACK,MP가 부족합니다. (Space: 돌아가기),Not enough MP. (Space: Back)
+COMBAT_ENCOUNTER_BANNER,적과 조우했습니다!,Enemies encountered!
+COMBAT_ENCOUNTER_LOG,적과 조우했습니다! [{enemies}],Enemies encountered! [{enemies}]
+COMBAT_LOG_DAMAGE,{damage} 데미지,{damage} damage
+COMBAT_LOG_DAMAGE_TARGET,{target} {damage} 데미지,{target} {damage} damage
+COMBAT_LOG_DAMAGE_TARGET_DEFEND,{target} {damage} 데미지 (방어),{target} {damage} damage (Guard)
+COMBAT_LOG_ALL_DAMAGE,전원 {damage} 데미지,All {damage} damage
+COMBAT_LOG_HEAL_TARGET,{target} {heal} 회복,{target} +{heal} HP
+COMBAT_LOG_HEAL_ALL,전원 {heal} 회복,All +{heal} HP
+COMBAT_LOG_DEFEAT,{target} 사망,{target} defeated
+COMBAT_LOG_DEFEND_STANCE,방어 태세,Defending
+COMBAT_LOG_FLEE_SUCCESS,도주 성공!,Escaped!
+COMBAT_LOG_FLEE_FAIL,도주 실패,Escape failed
+COMBAT_LOG_MP_LACK,MP 부족,Not enough MP
+COMBAT_LOG_VICTORY_SHORT,"전투 승리! EXP +{exp}, {gold} GOLD","Victory! EXP +{exp}, {gold} GOLD"
+COMBAT_LOG_FLEE_DONE,전투에서 도주했습니다.,Fled from battle.
+COMBAT_LOG_WIPEOUT_SHORT,파티 전멸... 마을로 이송됩니다.,Party wiped out... Returning to town.
+COMBAT_DETAIL_ATTACK,{actor}의 {skill}! {target}에게 {damage}의 피해!,{actor} uses {skill}! {target} takes {damage} damage!
+COMBAT_DETAIL_ALL_DAMAGE,{actor}의 {skill}! 적 전원에게 {damage}의 피해!,{actor} uses {skill}! All enemies take {damage} damage!
+COMBAT_DETAIL_HEAL,{actor}의 {skill}! {target}의 HP를 {heal} 회복!,{actor} uses {skill}! {target} recovers {heal} HP!
+COMBAT_DETAIL_HEAL_ALL,{actor}의 {skill}! 생존 아군 전원의 HP를 {heal} 회복!,{actor} uses {skill}! All living allies recover {heal} HP!
+COMBAT_DETAIL_ENEMY_ATTACK,{actor}의 공격! {target}에게 {damage}의 피해!,{actor} attacks! {target} takes {damage} damage!
+COMBAT_DETAIL_ENEMY_ATTACK_DEFEND,{actor}의 공격! {target}에게 {damage}의 피해! (방어),{actor} attacks! {target} takes {damage} damage! (Guard)
+COMBAT_DETAIL_ENEMY_DEFEATED,{target}을(를) 쓰러뜨렸습니다!,Defeated {target}!
+COMBAT_DETAIL_ALLY_DEFEATED,{target}은(는) 쓰러졌습니다!,{target} fell!
+COMBAT_DETAIL_DEFEND,{actor}은(는) 방어 태세를 취했습니다.,{actor} took a defensive stance.
+COMBAT_DETAIL_FLEE_SUCCESS,{actor}의 도주 성공! 전투에서 이탈했습니다.,{actor} escaped! Left the battle.
+COMBAT_DETAIL_FLEE_FAIL,{actor}의 도주 시도... 실패했습니다!,{actor} tried to flee... failed!
+COMBAT_DETAIL_MP_LACK,{actor}의 {skill}... MP 부족으로 실패했습니다.,{actor}'s {skill} failed due to insufficient MP.
+COMBAT_DETAIL_VICTORY,"전투에서 승리했습니다! 생존 파티원 각자 경험치 +{per_member}, 골드 +{gold} GOLD 획득 (총 {exp} EXP).","Victory! Each survivor gains +{per_member} EXP and +{gold} GOLD (Total {exp} EXP)."
+COMBAT_DETAIL_WIPEOUT,파티가 전멸했습니다! 구조대에 의해 마을로 이송됩니다.,The party was wiped out! Evacuated back to town.
+EVENT_ENTER_FLOOR,{floor}에 입장했습니다.,Entered {floor}.
+EVENT_DOOR_OPEN,문을 열고 지나갑니다.,Opened the door and passed through.
+EVENT_STAIRS_MOVE,계단을 이용해 {floor}(으)로 이동했습니다.,Used the stairs to reach {floor}.
+EVENT_DUNGEON_RETURN,{dungeon}을(를) 벗어나 {town}(으)로 귀환했습니다.,Left {dungeon} and returned to {town}.
+EVENT_GOLD_GAINED,{gold} GOLD를 획득했습니다!,Gained {gold} GOLD!
+EVENT_UNIMPLEMENTED,"[미구현 이벤트] id={id}, type={type}","[Unimplemented Event] id={id}, type={type}"

@@ -55,7 +55,10 @@ func _ready() -> void:
 	_update_hud()
 
 	if message_log != null and (game_state == null or not game_state.is_in_town()):
-		message_log.add_message("%s에 입장했습니다." % MapData.get_floor_name(floor_id), COLOR_SYSTEM)
+		message_log.add_message(
+			LocalizationManager.t("EVENT_ENTER_FLOOR", {"floor": MapData.get_floor_name(floor_id)}),
+			COLOR_SYSTEM
+		)
 
 
 func enter_dungeon(floor_id: int = MapData.START_FLOOR) -> void:
@@ -74,7 +77,10 @@ func enter_dungeon(floor_id: int = MapData.START_FLOOR) -> void:
 		game_state.set_mode(GameState.Mode.EXPLORE)
 
 	if message_log != null:
-		message_log.add_message("%s에 입장했습니다." % MapData.get_floor_name(floor_id), COLOR_SYSTEM)
+		message_log.add_message(
+			LocalizationManager.t("EVENT_ENTER_FLOOR", {"floor": MapData.get_floor_name(floor_id)}),
+			COLOR_SYSTEM
+		)
 
 
 func _on_mode_changed(_new_mode: GameState.Mode) -> void:
@@ -253,7 +259,7 @@ func _on_move_finished() -> void:
 		game_state.mark_explored(floor_id, grid_pos)
 
 	if MapData.is_door(grid_pos, floor_id) and message_log != null:
-		message_log.add_message("문을 열고 지나갑니다.", COLOR_DOOR)
+		message_log.add_message(LocalizationManager.t("EVENT_DOOR_OPEN"), COLOR_DOOR)
 
 	var event_triggered: bool = false
 	if event_manager != null:

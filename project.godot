@@ -15,6 +15,10 @@ run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
 config/icon="res://icon.svg"
 
+[autoload]
+
+LocalizationManager="*res://scripts/localization_manager.gd"
+
 [display]
 
 window/stretch/mode="canvas_items"
@@ -73,6 +77,10 @@ ui_cancel_action={
 , Object(InputEventKey,"resource_local_to_scene":false,"resource_name":"","device":-1,"window_id":0,"alt_pressed":false,"shift_pressed":false,"ctrl_pressed":false,"meta_pressed":false,"pressed":false,"keycode":0,"physical_keycode":4194305,"key_label":0,"unicode":0,"location":0,"echo":false,"script":null)
 ]
 }
+
+[internationalization]
+
+locale/translations=PackedStringArray("res://data/localization/ui_strings.ko.translation", "res://data/localization/ui_strings.en.translation", "res://data/localization/monster_strings.ko.translation", "res://data/localization/monster_strings.en.translation", "res://data/localization/character_strings.ko.translation", "res://data/localization/character_strings.en.translation", "res://data/localization/world_strings.ko.translation", "res://data/localization/world_strings.en.translation", "res://data/localization/skill_strings.ko.translation", "res://data/localization/skill_strings.en.translation", "res://data/localization/dialog_strings.ko.translation", "res://data/localization/dialog_strings.en.translation")
 
 [physics]
 

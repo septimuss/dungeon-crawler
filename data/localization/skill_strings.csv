@@ -1,0 +1,9 @@
+keys,ko,en
+SKILL_POWER_STRIKE_NAME,강타,Power Strike
+SKILL_POWER_STRIKE_DESC,적 1체에게 강력한 일격을 가해 18의 피해를 입힌다.,Deals a powerful blow to 1 enemy for 18 damage.
+SKILL_FIREBALL_NAME,파이어볼,Fireball
+SKILL_FIREBALL_DESC,화염구로 적 전체에게 14의 피해를 입힌다.,Hurls a fireball dealing 14 damage to all enemies.
+SKILL_HEAL_NAME,치유,Heal
+SKILL_HEAL_DESC,생존한 아군 1명의 HP를 20 회복한다.,Restores 20 HP to 1 living ally.
+SKILL_PARTY_HEAL_NAME,전체 치유,Party Heal
+SKILL_PARTY_HEAL_DESC,생존한 아군 전체의 HP를 14 회복한다.,Restores 14 HP to all living allies.

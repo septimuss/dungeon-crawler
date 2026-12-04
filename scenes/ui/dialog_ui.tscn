@@ -1,0 +1,8 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/dialog_ui.gd" id="1_dialog_ui"]
+
+[node name="DialogUI" type="CanvasLayer"]
+layer = 50
+visible = false
+script = ExtResource("1_dialog_ui")

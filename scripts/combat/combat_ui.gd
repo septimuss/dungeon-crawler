@@ -302,6 +302,9 @@ func _connect_signals() -> void:
 	if party_manager != null and not party_manager.party_updated.is_connected(_refresh_party_cards):
 		party_manager.party_updated.connect(_refresh_party_cards)
 
+	if LocalizationManager != null and not LocalizationManager.locale_changed.is_connected(_on_locale_changed):
+		LocalizationManager.locale_changed.connect(_on_locale_changed)
+
 	if combat_manager != null:
 		if not combat_manager.encounter_intro_started.is_connected(_on_encounter_intro_started):
 			combat_manager.encounter_intro_started.connect(_on_encounter_intro_started)
@@ -503,23 +506,23 @@ func _build_layout() -> void:
 	cmd_vbox.add_theme_constant_override("separation", 8)
 	cmd_margin.add_child(cmd_vbox)
 
-	_attack_btn = _create_cmd_button("공격", 0)
+	_attack_btn = _create_cmd_button(LocalizationManager.t("UI_CMD_ATTACK"), 0)
 	_attack_btn.pressed.connect(_on_attack_pressed)
 	cmd_vbox.add_child(_attack_btn)
 
-	_skill_btn = _create_cmd_button("스킬", 1)
+	_skill_btn = _create_cmd_button(LocalizationManager.t("UI_CMD_SKILL"), 1)
 	_skill_btn.pressed.connect(_on_skill_pressed)
 	cmd_vbox.add_child(_skill_btn)
 
-	_defend_btn = _create_cmd_button("방어", 2)
+	_defend_btn = _create_cmd_button(LocalizationManager.t("UI_CMD_DEFEND"), 2)
 	_defend_btn.pressed.connect(_on_defend_pressed)
 	cmd_vbox.add_child(_defend_btn)
 
-	_flee_btn = _create_cmd_button("도주", 3)
+	_flee_btn = _create_cmd_button(LocalizationManager.t("UI_CMD_FLEE"), 3)
 	_flee_btn.pressed.connect(_on_flee_pressed)
 	cmd_vbox.add_child(_flee_btn)
 
-	_cancel_btn = _create_cmd_button("취소", 4)
+	_cancel_btn = _create_cmd_button(LocalizationManager.t("UI_CMD_CANCEL"), 4)
 	_cancel_btn.pressed.connect(_on_cancel_pressed)
 	cmd_vbox.add_child(_cancel_btn)
 
@@ -655,7 +658,7 @@ func _build_layout() -> void:
 	_encounter_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.90))
 	_encounter_label.add_theme_constant_override("shadow_offset_x", 2)
 	_encounter_label.add_theme_constant_override("shadow_offset_y", 2)
-	_encounter_label.text = "적과 조우했습니다!"
+	_encounter_label.text = LocalizationManager.t("COMBAT_ENCOUNTER_BANNER")
 	_encounter_banner_panel.add_child(_encounter_label)
 
 	# =========================================================
@@ -1261,9 +1264,31 @@ func _on_encounter_intro_started(enemies: Array) -> void:
 	_clear_battle_log_ui()
 	_apply_battle_background()
 	_rebuild_enemy_slots(enemies)
-	_encounter_label.text = "적과 조우했습니다!"
+	_refresh_localized_texts()
 	visible = true
 	_refresh_all()
+
+
+func _on_locale_changed(_new_locale: String) -> void:
+	_refresh_localized_texts()
+	if _input_sub_mode == InputSubMode.SKILL_SELECT:
+		_rebuild_skill_menu(_get_active_character())
+	_refresh_target_header()
+
+
+func _refresh_localized_texts() -> void:
+	if _attack_btn != null:
+		_attack_btn.text = LocalizationManager.t("UI_CMD_ATTACK")
+	if _skill_btn != null:
+		_skill_btn.text = LocalizationManager.t("UI_CMD_SKILL")
+	if _defend_btn != null:
+		_defend_btn.text = LocalizationManager.t("UI_CMD_DEFEND")
+	if _flee_btn != null:
+		_flee_btn.text = LocalizationManager.t("UI_CMD_FLEE")
+	if _cancel_btn != null:
+		_cancel_btn.text = LocalizationManager.t("UI_CMD_CANCEL")
+	if _encounter_label != null:
+		_encounter_label.text = LocalizationManager.t("COMBAT_ENCOUNTER_BANNER")
 
 
 func _on_combat_started(enemies: Array) -> void:
@@ -1567,7 +1592,7 @@ func _rebuild_skill_menu(ch: CharacterData) -> void:
 	for i: int in range(valid_skills.size()):
 		var sk: SkillData = valid_skills[i]
 		var btn: Button = Button.new()
-		btn.text = "%s (MP %d)" % [sk.display_name, sk.mp_cost]
+		btn.text = "%s (MP %d)" % [LocalizationManager.t(sk.display_name), sk.mp_cost]
 		btn.custom_minimum_size = Vector2(0.0, 36.0)
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -1597,9 +1622,9 @@ func _update_skill_description() -> void:
 	if _skill_desc_label == null:
 		return
 	if _selected_skill_index >= 0 and _selected_skill_index < _skill_list_items.size():
-		_skill_desc_label.text = _skill_list_items[_selected_skill_index].description
+		_skill_desc_label.text = LocalizationManager.t(_skill_list_items[_selected_skill_index].description)
 	elif not _skill_list_items.is_empty():
-		_skill_desc_label.text = "MP가 부족합니다. (Space: 돌아가기)"
+		_skill_desc_label.text = LocalizationManager.t("UI_SKILL_MP_LACK")
 	else:
 		_skill_desc_label.text = ""
 

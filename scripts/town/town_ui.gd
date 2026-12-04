@@ -14,6 +14,7 @@ extends Control
 @export var player_controller: PlayerController
 @export var message_log: MessageLogUI
 @export var screen_transition: ScreenTransitionManager
+@export var current_town_name_key: String = "TOWN_TREBOR_NAME"
 @export var inn_cost: int = 30
 @export var background_texture: Texture2D
 
@@ -35,6 +36,7 @@ var _fallback_bg: ColorRect
 var _bg_texture_rect: TextureRect
 var _dim_overlay: ColorRect
 
+var _title_label: Label
 var _gold_label: Label
 var _save_status_label: Label
 var _party_cards: Array[Dictionary] = []
@@ -46,10 +48,12 @@ var _inn_btn: Button
 var _save_btn: Button
 var _load_btn: Button
 var _reset_btn: Button
+var _lang_btn: Button
 var _action_buttons: Array[Button] = []
 var _selected_button_index: int = 0
 
 var _reset_dialog: ConfirmationDialog
+var _reset_dialog_msg: Label
 var _delete_save_checkbox: CheckBox
 
 
@@ -61,8 +65,9 @@ func _ready() -> void:
 
 	var in_town: bool = game_state == null or game_state.is_in_town()
 	visible = in_town
+	_refresh_localized_texts()
 	_refresh_all()
-	_set_feedback("트레보르의 마을에 오신 것을 환영합니다. 방향키/WASD + Enter(확인) 또는 마우스로 메뉴를 선택하세요.")
+	_set_feedback(LocalizationManager.t("UI_TOWN_WELCOME", {"town": _get_current_town_name()}))
 	if visible:
 		call_deferred("_focus_first_enabled_button")
 
@@ -112,6 +117,9 @@ func _connect_signals() -> void:
 			party_manager.party_updated.connect(_refresh_all)
 		if not party_manager.gold_changed.is_connected(_on_gold_changed):
 			party_manager.gold_changed.connect(_on_gold_changed)
+
+	if LocalizationManager != null and not LocalizationManager.locale_changed.is_connected(_on_locale_changed):
+		LocalizationManager.locale_changed.connect(_on_locale_changed)
 
 
 func _build_layout() -> void:
@@ -168,12 +176,12 @@ func _build_layout() -> void:
 	header_hbox.add_theme_constant_override("separation", 20)
 	header_margin.add_child(header_hbox)
 
-	var title_label: Label = Label.new()
-	title_label.text = "트레보르의 마을"
-	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_label.add_theme_font_size_override("font_size", 26)
-	title_label.add_theme_color_override("font_color", Color(0.98, 0.94, 0.80))
-	header_hbox.add_child(title_label)
+	_title_label = Label.new()
+	_title_label.text = _get_current_town_name()
+	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_title_label.add_theme_font_size_override("font_size", 26)
+	_title_label.add_theme_color_override("font_color", Color(0.98, 0.94, 0.80))
+	header_hbox.add_child(_title_label)
 
 	_gold_label = Label.new()
 	_gold_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -221,43 +229,47 @@ func _build_layout() -> void:
 	_feedback_label.add_theme_color_override("default_color", Color(0.92, 0.94, 0.96))
 	fb_margin.add_child(_feedback_label)
 
-	# 4. 하단 액션 버튼 6종 (실내 던전 / 야외 숲 출발 포함)
+	# 4. 하단 액션 버튼 7종 (실내 던전 / 야외 숲 출발 / 여관 / 저장 / 불러오기 / 초기화 / 언어 전환)
 	var btn_hbox: HBoxContainer = HBoxContainer.new()
 	btn_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	btn_hbox.add_theme_constant_override("separation", 10)
+	btn_hbox.add_theme_constant_override("separation", 8)
 	main_vbox.add_child(btn_hbox)
 
-	_depart_btn = _create_action_button("던전으로 출발", 0)
+	_depart_btn = _create_action_button(_format_depart_button_text("DUNGEON_CRYPT_NAME"), 0)
 	_depart_btn.pressed.connect(on_depart_pressed)
 	btn_hbox.add_child(_depart_btn)
 
-	_forest_depart_btn = _create_action_button("숲의 미궁 출발 (야외)", 1)
+	_forest_depart_btn = _create_action_button(_format_depart_button_text("DUNGEON_EMERALD_FOREST_NAME"), 1)
 	_forest_depart_btn.pressed.connect(on_depart_forest_pressed)
 	btn_hbox.add_child(_forest_depart_btn)
 
-	_inn_btn = _create_action_button("여관 숙박 (%d GOLD)" % inn_cost, 2)
+	_inn_btn = _create_action_button(LocalizationManager.t("UI_TOWN_INN", {"cost": inn_cost}), 2)
 	_inn_btn.pressed.connect(on_inn_pressed)
 	btn_hbox.add_child(_inn_btn)
 
-	_save_btn = _create_action_button("저장하기", 3)
+	_save_btn = _create_action_button(LocalizationManager.t("UI_TOWN_SAVE"), 3)
 	_save_btn.pressed.connect(on_save_pressed)
 	btn_hbox.add_child(_save_btn)
 
-	_load_btn = _create_action_button("불러오기", 4)
+	_load_btn = _create_action_button(LocalizationManager.t("UI_TOWN_LOAD"), 4)
 	_load_btn.pressed.connect(on_load_pressed)
 	btn_hbox.add_child(_load_btn)
 
-	_reset_btn = _create_action_button("새 게임 (초기화)", 5)
+	_reset_btn = _create_action_button(LocalizationManager.t("UI_TOWN_RESET"), 5)
 	_reset_btn.pressed.connect(_on_reset_requested)
 	btn_hbox.add_child(_reset_btn)
 
-	_action_buttons = [_depart_btn, _forest_depart_btn, _inn_btn, _save_btn, _load_btn, _reset_btn]
+	_lang_btn = _create_action_button(_format_language_button_text(), 6)
+	_lang_btn.pressed.connect(on_language_pressed)
+	btn_hbox.add_child(_lang_btn)
+
+	_action_buttons = [_depart_btn, _forest_depart_btn, _inn_btn, _save_btn, _load_btn, _reset_btn, _lang_btn]
 
 	# 5. 새 게임 초기화 확인 대화상자
 	_reset_dialog = ConfirmationDialog.new()
-	_reset_dialog.title = "새 게임 (초기화)"
-	_reset_dialog.ok_button_text = "초기화"
-	_reset_dialog.cancel_button_text = "취소"
+	_reset_dialog.title = LocalizationManager.t("UI_RESET_TITLE")
+	_reset_dialog.ok_button_text = LocalizationManager.t("UI_RESET_OK")
+	_reset_dialog.cancel_button_text = LocalizationManager.t("UI_RESET_CANCEL")
 	_reset_dialog.confirmed.connect(_on_reset_confirmed)
 	_reset_dialog.canceled.connect(_on_reset_canceled)
 	_reset_dialog.window_input.connect(_on_reset_dialog_window_input)
@@ -267,12 +279,12 @@ func _build_layout() -> void:
 	dlg_vbox.add_theme_constant_override("separation", 8)
 	_reset_dialog.add_child(dlg_vbox)
 
-	var dlg_msg: Label = Label.new()
-	dlg_msg.text = "파티, 골드, 탐험 및 이벤트 기록을 초기 상태로 되돌리시겠습니까?\n(Enter: 초기화 / Space: 취소)"
-	dlg_vbox.add_child(dlg_msg)
+	_reset_dialog_msg = Label.new()
+	_reset_dialog_msg.text = LocalizationManager.t("UI_RESET_PROMPT")
+	dlg_vbox.add_child(_reset_dialog_msg)
 
 	_delete_save_checkbox = CheckBox.new()
-	_delete_save_checkbox.text = "저장된 세이브 파일(user://save.json)도 함께 삭제"
+	_delete_save_checkbox.text = LocalizationManager.t("UI_RESET_DELETE_SAVE")
 	_delete_save_checkbox.button_pressed = false
 	dlg_vbox.add_child(_delete_save_checkbox)
 
@@ -378,7 +390,7 @@ func _create_party_card() -> Dictionary:
 func _create_action_button(label_text: String, btn_index: int) -> Button:
 	var btn: Button = Button.new()
 	btn.text = label_text
-	btn.custom_minimum_size = Vector2(140.0, 44.0)
+	btn.custom_minimum_size = Vector2(120.0, 44.0)
 	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn.add_theme_font_size_override("font_size", 14)
 	btn.add_theme_stylebox_override("focus", _make_focus_style())
@@ -485,12 +497,60 @@ func _handle_reset_dialog_key(key_ev: InputEventKey) -> void:
 func _on_mode_changed(new_mode: GameState.Mode) -> void:
 	visible = (new_mode == GameState.Mode.TOWN)
 	if visible:
+		_refresh_localized_texts()
 		_refresh_all()
 		if party_manager != null and party_manager.is_wiped_out():
-			_set_feedback("파티가 전멸하여 마을로 이송되었습니다. 여관에서 회복 및 부활 후 다시 출발하세요.")
+			_set_feedback(LocalizationManager.t("UI_TOWN_WIPED_RETURN"))
 		else:
-			_set_feedback("트레보르의 마을로 귀환했습니다.")
+			_set_feedback(LocalizationManager.t("UI_TOWN_RETURNED", {"town": _get_current_town_name()}))
 		call_deferred("_focus_first_enabled_button")
+
+
+func _get_current_town_name() -> String:
+	return LocalizationManager.t(current_town_name_key)
+
+
+func _format_depart_button_text(dungeon_name_key: String) -> String:
+	return LocalizationManager.t("UI_TOWN_DEPART_TO", {
+		"dungeon": LocalizationManager.t(dungeon_name_key),
+	})
+
+
+func _on_locale_changed(_new_locale: String) -> void:
+	_refresh_localized_texts()
+	_refresh_all()
+	_set_feedback(
+		LocalizationManager.t("UI_LANG_CHANGED", {"lang": LocalizationManager.get_locale_display_name()})
+	)
+
+
+func _format_language_button_text() -> String:
+	return "[%s]" % LocalizationManager.t("UI_LANG_LABEL", {"lang": LocalizationManager.get_locale_display_name()})
+
+
+func _refresh_localized_texts() -> void:
+	if _title_label != null:
+		_title_label.text = _get_current_town_name()
+	if _depart_btn != null:
+		_depart_btn.text = _format_depart_button_text("DUNGEON_CRYPT_NAME")
+	if _forest_depart_btn != null:
+		_forest_depart_btn.text = _format_depart_button_text("DUNGEON_EMERALD_FOREST_NAME")
+	if _save_btn != null:
+		_save_btn.text = LocalizationManager.t("UI_TOWN_SAVE")
+	if _load_btn != null:
+		_load_btn.text = LocalizationManager.t("UI_TOWN_LOAD")
+	if _reset_btn != null:
+		_reset_btn.text = LocalizationManager.t("UI_TOWN_RESET")
+	if _lang_btn != null:
+		_lang_btn.text = _format_language_button_text()
+	if _reset_dialog != null:
+		_reset_dialog.title = LocalizationManager.t("UI_RESET_TITLE")
+		_reset_dialog.ok_button_text = LocalizationManager.t("UI_RESET_OK")
+		_reset_dialog.cancel_button_text = LocalizationManager.t("UI_RESET_CANCEL")
+	if _reset_dialog_msg != null:
+		_reset_dialog_msg.text = LocalizationManager.t("UI_RESET_PROMPT")
+	if _delete_save_checkbox != null:
+		_delete_save_checkbox.text = LocalizationManager.t("UI_RESET_DELETE_SAVE")
 
 
 func _on_transition_state_changed(active: bool) -> void:
@@ -507,18 +567,20 @@ func _refresh_all() -> void:
 		return
 
 	var current_gold: int = party_manager.gold if party_manager != null else 0
-	_gold_label.text = "보유 골드: %d GOLD" % current_gold
+	_gold_label.text = LocalizationManager.t("UI_TOWN_GOLD", {"gold": current_gold})
 
 	var has_save: bool = save_manager != null and save_manager.has_save_file()
-	_save_status_label.text = "세이브: 있음" if has_save else "세이브: 없음"
+	_save_status_label.text = LocalizationManager.t("UI_TOWN_SAVE_EXISTS" if has_save else "UI_TOWN_SAVE_NONE")
 	_load_btn.disabled = not has_save
 
 	var wiped: bool = party_manager != null and party_manager.is_wiped_out()
 	var is_emergency_free: bool = wiped and current_gold < inn_cost
 	if is_emergency_free:
-		_inn_btn.text = "여관 숙박 (무료 긴급 치료)"
+		_inn_btn.text = LocalizationManager.t("UI_TOWN_INN_FREE")
 	else:
-		_inn_btn.text = "여관 숙박 (%d GOLD)" % inn_cost
+		_inn_btn.text = LocalizationManager.t("UI_TOWN_INN", {"cost": inn_cost})
+	if _lang_btn != null:
+		_lang_btn.text = _format_language_button_text()
 
 	_refresh_party_cards()
 	_ensure_valid_button_focus()
@@ -550,15 +612,15 @@ func _refresh_party_cards() -> void:
 		exp_label.text = "EXP: %d / %d" % [ch.exp, ch.get_required_exp_for_next_level()]
 
 		if not ch.is_alive():
-			status_label.text = "[사망]"
+			status_label.text = LocalizationManager.t("UI_STATUS_DEAD")
 			status_label.add_theme_color_override("font_color", Color(1.0, 0.38, 0.38))
 			style.border_color = BORDER_DEAD
 		elif ch.can_level_up():
-			status_label.text = "[레벨업 가능]"
+			status_label.text = LocalizationManager.t("UI_STATUS_LEVELUP")
 			status_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.30))
 			style.border_color = BORDER_LEVELUP
 		else:
-			status_label.text = "[생존]"
+			status_label.text = LocalizationManager.t("UI_STATUS_ALIVE")
 			status_label.add_theme_color_override("font_color", Color(0.55, 0.94, 0.62))
 			style.border_color = BORDER_NORMAL
 
@@ -571,11 +633,17 @@ func on_depart_forest_pressed() -> void:
 	_depart_to_floor(MapData.FOREST_FLOOR)
 
 
+func on_language_pressed() -> void:
+	if game_state != null and game_state.is_transitioning:
+		return
+	LocalizationManager.cycle_locale()
+
+
 func _depart_to_floor(floor_id: int) -> void:
 	if game_state != null and game_state.is_transitioning:
 		return
 	if party_manager != null and party_manager.is_wiped_out():
-		_set_feedback("생존한 파티원이 없습니다! 먼저 여관에서 회복·부활한 뒤 출발하세요.")
+		_set_feedback(LocalizationManager.t("UI_TOWN_NO_ALIVE"))
 		return
 
 	var do_depart: Callable = func() -> void:
@@ -602,7 +670,7 @@ func on_inn_pressed() -> void:
 	var is_emergency_free: bool = party_manager.is_wiped_out() and party_manager.gold < inn_cost
 	if not is_emergency_free:
 		if not party_manager.spend_gold(inn_cost):
-			_set_feedback("골드가 부족합니다. 여관 숙박에는 %d GOLD가 필요합니다." % inn_cost)
+			_set_feedback(LocalizationManager.t("UI_TOWN_NOT_ENOUGH_GOLD", {"cost": inn_cost}))
 			return
 
 	var healed_count: int = party_manager.heal_alive_members()
@@ -611,9 +679,15 @@ func on_inn_pressed() -> void:
 
 	var lines: PackedStringArray = PackedStringArray()
 	if is_emergency_free:
-		lines.append("여관에서 무료 긴급 치료로 파티를 회복·부활시켰습니다! (0 GOLD)")
+		lines.append(LocalizationManager.t("UI_TOWN_INN_FREE_DONE"))
 	else:
-		lines.append("여관에서 숙박했습니다. (-%d GOLD | 회복 %d명, 부활 %d명)" % [inn_cost, healed_count, revived_count])
+		lines.append(
+			LocalizationManager.t("UI_TOWN_INN_DONE", {
+				"cost": inn_cost,
+				"healed": healed_count,
+				"revived": revived_count,
+			})
+		)
 
 	if not level_ups.is_empty():
 		var lu_parts: PackedStringArray = PackedStringArray()
@@ -628,7 +702,7 @@ func on_inn_pressed() -> void:
 				int(info["atk_gain"]),
 				int(info["dex_gain"]),
 			])
-		lines.append("레벨업! " + " / ".join(lu_parts))
+		lines.append(LocalizationManager.t("UI_TOWN_LEVELUP_PREFIX", {"details": " / ".join(lu_parts)}))
 
 	var summary: String = "\n".join(lines)
 	_set_feedback(summary)
@@ -644,9 +718,9 @@ func on_save_pressed() -> void:
 	if save_manager == null:
 		return
 	if save_manager.save_game():
-		_set_feedback("저장되었습니다. (%s)" % save_manager.save_path)
+		_set_feedback(LocalizationManager.t("UI_TOWN_SAVE_OK", {"path": save_manager.save_path}))
 	else:
-		_set_feedback("저장에 실패했습니다.")
+		_set_feedback(LocalizationManager.t("UI_TOWN_SAVE_FAIL"))
 	_refresh_all()
 
 
@@ -656,9 +730,9 @@ func on_load_pressed() -> void:
 	if save_manager == null:
 		return
 	if save_manager.load_game():
-		_set_feedback("저장 데이터를 불러왔습니다.")
+		_set_feedback(LocalizationManager.t("UI_TOWN_LOAD_OK"))
 	else:
-		_set_feedback("저장 파일을 불러올 수 없습니다. 파일이 없거나 손상되었습니다.")
+		_set_feedback(LocalizationManager.t("UI_TOWN_LOAD_FAIL"))
 	_refresh_all()
 
 
@@ -678,7 +752,7 @@ func _on_reset_confirmed() -> void:
 
 
 func _on_reset_canceled() -> void:
-	_set_feedback("초기화를 취소했습니다.")
+	_set_feedback(LocalizationManager.t("UI_RESET_CANCELED"))
 	call_deferred("_ensure_valid_button_focus")
 
 
@@ -691,7 +765,7 @@ func reset_new_game(delete_save_file: bool = false) -> void:
 		save_manager.delete_save()
 
 	_set_feedback(
-		"새 게임 상태로 초기화했습니다." + (" (세이브 파일 삭제됨)" if delete_save_file else "")
+		LocalizationManager.t("UI_RESET_DONE_DELETED" if delete_save_file else "UI_RESET_DONE")
 	)
 	_refresh_all()
 

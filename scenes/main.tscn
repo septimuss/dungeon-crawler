@@ -13,6 +13,8 @@
 [ext_resource type="Script" uid="uid://nwsyht5bvg2u" path="res://scripts/town/town_ui.gd" id="11_town_ui"]
 [ext_resource type="Script" uid="uid://4b67eafbi3ca" path="res://scripts/environment_controller.gd" id="12_env_ctrl"]
 [ext_resource type="PackedScene" path="res://scenes/ui/screen_transition.tscn" id="13_transition"]
+[ext_resource type="Script" path="res://scripts/dialog_manager.gd" id="14_dialog_mgr"]
+[ext_resource type="PackedScene" path="res://scenes/ui/dialog_ui.tscn" id="15_dialog_ui"]
 
 [sub_resource type="Environment" id="Environment_dungeon"]
 background_mode = 1
@@ -104,7 +106,7 @@ shadow_bias = 0.05
 omni_range = 7.0
 omni_attenuation = 1.4
 
-[node name="EventManager" type="Node" parent="." unique_id=1087770757 node_paths=PackedStringArray("game_state", "message_log", "dungeon_builder", "player_controller", "combat_manager", "screen_transition")]
+[node name="EventManager" type="Node" parent="." unique_id=1087770757 node_paths=PackedStringArray("game_state", "message_log", "dungeon_builder", "player_controller", "combat_manager", "screen_transition", "dialog_manager")]
 script = ExtResource("4_event")
 game_state = NodePath("../GameState")
 message_log = NodePath("../DebugHUD/MessageLogUI")
@@ -112,6 +114,14 @@ dungeon_builder = NodePath("../DungeonBuilder")
 player_controller = NodePath("../PlayerController")
 combat_manager = NodePath("../CombatManager")
 screen_transition = NodePath("../ScreenTransition")
+dialog_manager = NodePath("../DialogManager")
+
+[node name="DialogManager" type="Node" parent="." node_paths=PackedStringArray("game_state", "party_manager", "combat_manager", "message_log")]
+script = ExtResource("14_dialog_mgr")
+game_state = NodePath("../GameState")
+party_manager = NodePath("../PartyManager")
+combat_manager = NodePath("../CombatManager")
+message_log = NodePath("../DebugHUD/MessageLogUI")
 
 [node name="CombatManager" type="Node" parent="." unique_id=401540284 node_paths=PackedStringArray("game_state", "party_manager", "message_log", "dungeon_builder", "player_controller", "screen_transition")]
 script = ExtResource("8_combat")
@@ -215,6 +225,10 @@ dungeon_builder = NodePath("../../DungeonBuilder")
 player_controller = NodePath("../../PlayerController")
 message_log = NodePath("../MessageLogUI")
 screen_transition = NodePath("../../ScreenTransition")
+
+[node name="DialogUI" parent="." node_paths=PackedStringArray("game_state", "dialog_manager") instance=ExtResource("15_dialog_ui")]
+game_state = NodePath("../GameState")
+dialog_manager = NodePath("../DialogManager")
 
 [node name="ScreenTransition" parent="." node_paths=PackedStringArray("game_state") instance=ExtResource("13_transition")]
 game_state = NodePath("../GameState")

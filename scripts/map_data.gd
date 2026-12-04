@@ -27,10 +27,12 @@ const DIR_VECTORS: Array[Vector2i] = [
 const DIR_NAMES: Array[String] = ["N", "E", "S", "W"]
 
 ## 다층 맵 정의 (B1F, B2F, F1 야외 숲)
-## 각 층은 name, short_name, biome, start_pos, start_facing, grid(20x20), events(Vector2i -> Dictionary)를 가진다.
+## 각 층은 dungeon_id, dungeon_name_key, name_key, short_name, biome, start_pos, start_facing, grid(20x20), events를 가진다.
 const FLOORS: Dictionary = {
 	1: {
-		"name": "지하 1층 (B1F)",
+		"dungeon_id": "crypt",
+		"dungeon_name_key": "DUNGEON_CRYPT_NAME",
+		"name_key": "DUNGEON_CRYPT_B1F_NAME",
 		"short_name": "B1F",
 		"biome": "dungeon",
 		"start_pos": Vector2i(1, 1),
@@ -65,7 +67,7 @@ const FLOORS: Dictionary = {
 				"trigger": "on_interact",
 				"once": false,
 				"data": {
-					"text": "지상의 트레보르의 마을로 귀환했습니다.",
+					"target_town_key": "TOWN_TREBOR_NAME",
 				},
 			},
 			Vector2i(1, 2): {
@@ -78,12 +80,12 @@ const FLOORS: Dictionary = {
 				},
 			},
 			Vector2i(2, 1): {
-				"id": "b1f_enter_notice_01",
-				"type": "message",
+				"id": "b1f_guide_dialog_01",
+				"type": "dialog",
 				"trigger": "on_enter",
 				"once": true,
 				"data": {
-					"text": "[테스트 1회성 알림] B1F 입구 복도에 진입했습니다."
+					"dialog_id": "sample_floor1_guide",
 				},
 			},
 			Vector2i(3, 1): {
@@ -92,7 +94,16 @@ const FLOORS: Dictionary = {
 				"trigger": "on_interact",
 				"once": false,
 				"data": {
-					"text": "[테스트 석판] 앞의 문을 지나 남쪽으로 내려가면 B2F로 이어지는 계단이 있습니다."
+					"text": "EVENT_CRYPT_B1F_PLAQUE",
+				},
+			},
+			Vector2i(5, 1): {
+				"id": "b1f_enter_notice_01",
+				"type": "message",
+				"trigger": "on_enter",
+				"once": true,
+				"data": {
+					"text": "EVENT_CRYPT_B1F_NOTICE",
 				},
 			},
 			Vector2i(5, 3): {
@@ -110,7 +121,9 @@ const FLOORS: Dictionary = {
 		},
 	},
 	2: {
-		"name": "지하 2층 (B2F)",
+		"dungeon_id": "crypt",
+		"dungeon_name_key": "DUNGEON_CRYPT_NAME",
+		"name_key": "DUNGEON_CRYPT_B2F_NAME",
 		"short_name": "B2F",
 		"biome": "dungeon",
 		"start_pos": Vector2i(5, 3),
@@ -161,7 +174,9 @@ const FLOORS: Dictionary = {
 		},
 	},
 	3: {
-		"name": "에메랄드 숲 외곽 (F1)",
+		"dungeon_id": "emerald_forest",
+		"dungeon_name_key": "DUNGEON_EMERALD_FOREST_NAME",
+		"name_key": "DUNGEON_EMERALD_FOREST_F1_NAME",
 		"short_name": "F1",
 		"biome": "forest",
 		"start_pos": Vector2i(1, 1),
@@ -196,7 +211,7 @@ const FLOORS: Dictionary = {
 				"trigger": "on_interact",
 				"once": false,
 				"data": {
-					"text": "에메랄드 숲 외곽을 벗어나 트레보르의 마을로 귀환했습니다.",
+					"target_town_key": "TOWN_TREBOR_NAME",
 				},
 			},
 			Vector2i(1, 2): {
@@ -214,7 +229,7 @@ const FLOORS: Dictionary = {
 				"trigger": "on_interact",
 				"once": false,
 				"data": {
-					"text": "[숲의 이정표] 동쪽 나무문을 지나면 햇살이 내리쬐는 에메랄드 숲의 빈터로 이어집니다.",
+					"text": "EVENT_EMERALD_FOREST_F1_PLAQUE",
 				},
 			},
 		},
@@ -232,9 +247,30 @@ static func get_floor_data(floor_id: int) -> Dictionary:
 	return {}
 
 
-static func get_floor_name(floor_id: int) -> String:
+static func get_floor_name_key(floor_id: int) -> String:
 	var data: Dictionary = get_floor_data(floor_id)
-	return String(data.get("name", "B%dF" % floor_id))
+	return String(data.get("name_key", "B%dF" % floor_id))
+
+
+static func get_floor_name(floor_id: int) -> String:
+	return TranslationServer.translate(get_floor_name_key(floor_id))
+
+
+static func get_dungeon_id(floor_id: int) -> String:
+	var data: Dictionary = get_floor_data(floor_id)
+	return String(data.get("dungeon_id", ""))
+
+
+static func get_dungeon_name_key(floor_id: int) -> String:
+	var data: Dictionary = get_floor_data(floor_id)
+	return String(data.get("dungeon_name_key", ""))
+
+
+static func get_dungeon_name(floor_id: int) -> String:
+	var key: String = get_dungeon_name_key(floor_id)
+	if key.is_empty():
+		return get_floor_name(floor_id)
+	return TranslationServer.translate(key)
 
 
 static func get_floor_short_name(floor_id: int) -> String:

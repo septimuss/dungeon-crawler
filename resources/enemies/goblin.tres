@@ -5,7 +5,7 @@
 [resource]
 script = ExtResource("1_enemy_data")
 id = "goblin"
-display_name = "고블린"
+display_name = "MONSTER_GOBLIN_NAME"
 mhp = 26
 atk = 7
 dex = 12

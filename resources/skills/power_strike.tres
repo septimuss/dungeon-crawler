@@ -7,12 +7,12 @@
 [resource]
 script = ExtResource("1_skill_data")
 id = "power_strike"
-display_name = "강타"
+display_name = "SKILL_POWER_STRIKE_NAME"
 mp_cost = 3
 effect_type = 0
 target_type = 0
 power = 18
-description = "적 1체에게 강력한 일격을 가해 18의 피해를 입힌다."
+description = "SKILL_POWER_STRIKE_DESC"
 vfx_preset = ExtResource("3_vfx_preset")
 vfx_scene = ExtResource("2_vfx")
 vfx_color = Color(1, 0.95, 0.75, 1)

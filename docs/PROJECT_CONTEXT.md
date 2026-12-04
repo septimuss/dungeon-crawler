@@ -16,14 +16,17 @@
 
 | 경로 | 역할 |
 | :--- | :--- |
-| `res://scenes/main.tscn` | 메인 씬 (`WorldEnvironment`, `EnvironmentController`, `DungeonBuilder`, `PlayerController`, `GameState`, `EventManager`, `PartyManager`, `CombatManager`, `SaveManager`, `ScreenTransition`, UI 일체) |
+| `res://scenes/main.tscn` | 메인 씬 (`WorldEnvironment`, `EnvironmentController`, `DungeonBuilder`, `PlayerController`, `GameState`, `EventManager`, `DialogManager`, `PartyManager`, `CombatManager`, `SaveManager`, `DialogUI`, `ScreenTransition`, UI 일체) |
+| `res://scenes/ui/dialog_ui.tscn` | 하이브리드 대사창 씬 (`CanvasLayer layer = 50`, 초상화·화자명·BBCode 타이핑·선택지) |
 | `res://scenes/ui/screen_transition.tscn` | 최상위 다이아몬드 화면 전환 씬 (`CanvasLayer layer = 120`, `PROCESS_MODE_ALWAYS`, 풀스크린 `Overlay`) |
 | `res://scenes/vfx/` | `base_vfx.tscn` (공용 스프라이트 시트 VFX 씬), `vfx_slash.tscn`, `vfx_fireball.tscn`, `vfx_heal.tscn` (개별 스킬 VFX 씬) |
+| `res://scripts/localization_manager.gd` | `LocalizationManager` Autoload (`TranslationServer` 래핑, 네임드 플레이스홀더 `t()`, `locale_changed`, `user://settings.json` 저장) |
+| `res://scripts/dialog_manager.gd` | `DialogManager`: JSON 대사 로더, 노드·선택지 상태 머신, 액션 실행기(`set_flag`, `give_gold`, `start_encounter`) |
 | `res://scripts/game_state.gd` | `Mode` enum (`EXPLORE`, `EVENT`, `COMBAT`, `TOWN`), `current_floor`, `is_transitioning` 전환 가드, 층별 `explored_tiles`, 1회성 `triggered_events` |
-| `res://scripts/map_data.gd` | 다층 20×20 맵 (`1, 2: dungeon`, `3: forest`), 타일 코드(`0: 통로`, `1: 벽`, `2: 문`), 층별 `events` 딕셔너리 분리 |
+| `res://scripts/map_data.gd` | 다층 20×20 맵 (`1, 2: dungeon[crypt]`, `3: forest[emerald_forest]`), 층별 `dungeon_id`/`dungeon_name_key`/`name_key`, 타일 코드(`0: 통로`, `1: 벽`, `2: 문`), 층별 `events` 딕셔너리 분리 |
 | `res://scripts/dungeon_builder.gd` | `SurfaceTool`/`ArrayMesh` 기반 3D 던전 빌드, 바이옴별 텍스처/노멀맵 자동 로드, 야외 프롭 레이어 |
 | `res://scripts/environment_controller.gd` | 바이옴별 실내/야외 하늘·안개·조명 전환 및 `WorldEnvironment` Glow 관리 |
-| `res://scripts/event_manager.gd` | 범용 이벤트 디스패처 (`message`, `stairs`, `town_exit`, `encounter` 구현 + `npc`/`trap` 확장 분기) |
+| `res://scripts/event_manager.gd` | 범용 이벤트 디스패처 (`message`, `stairs`, `town_exit`, `encounter`, `dialog` 구현 + `npc`/`trap` 확장 분기) |
 | `res://scripts/player_controller.gd` | 1인칭 카메라, 그리드 논리 WASD 이동·트윈 스냅, 인스펙터 관리형 랜덤 인카운터, 화면 흔들림 |
 | `res://scripts/party_manager.gd` | 초기 6인 파티(`fighter_1`, `fighter_2`, `paladin`, `rogue`, `mage`, `priest`), 공용 `gold`, 회복/부활 분리 메서드, 여관 일괄 레벨업 |
 | `res://scripts/save_manager.gd` | `user://save.json` 직렬화 (골드, 파티 스탯/HP/MP/EXP, 층별 오토맵, 1회성 이벤트) |
@@ -31,11 +34,14 @@
 | `res://scripts/message_log_ui.gd` | 탐험 화면 하단 스크롤형 메시지 로그창 (최대 50줄) |
 | `res://scripts/data/` | `character_data.gd`, `enemy_data.gd`, `skill_data.gd`, `biome_config.gd`, `vfx_preset.gd`, `transition_preset.gd` (`Resource` 클래스) |
 | `res://scripts/combat/` | `combat_manager.gd`, `combat_ui.gd`, `skill_vfx_base.gd`, `base_vfx.gd`, `vfx/` (`vfx_slash.gd`, `vfx_fireball.gd`, `vfx_heal.gd`) |
-| `res://scripts/town/town_ui.gd` | 마을 허브 (`background_texture` 지원, 던전/숲 출발, 여관 숙박, 저장/불러오기/초기화) |
+| `res://scripts/town/town_ui.gd` | 마을 허브 (`background_texture` 지원, 던전/숲 출발, 여관 숙박, 저장/불러오기/초기화, 런타임 언어 전환) |
+| `res://scripts/ui/dialog_ui.gd` | `DialogUI`: 하단 대사 패널, 초상화 안전 폴백(`LINEAR_WITH_MIPMAPS`), BBCode 타이핑, 선택지 및 통일 키보드 조작 |
 | `res://scripts/ui/screen_transition_manager.gd` | `ScreenTransitionManager`: `StringName` ID 기반 `TransitionPreset` 레지스트리, Close→Midpoint→Hold→Open 전환 실행기, 입력 차단 및 무중단 폴백 |
+| `res://data/` | `localization/` (`ui_strings.csv`, `monster_strings.csv`, `character_strings.csv`, `world_strings.csv`, `skill_strings.csv`, `dialog_strings.csv` — `ko`/`en`, `<카테고리>_<고유ID>_<필드>` 규격), `dialogs/` (`sample_floor1_guide.json`) |
 | `res://resources/` | `enemies/` (`slime.tres`, `goblin.tres`), `skills/` (`power_strike.tres`, `fireball.tres`, `heal.tres`, `party_heal.tres`), `vfx/` (`fireball.tres`, `impact_gold.tres`, `lightning_orb.tres`), `transitions/` (`default.tres`, `town_to_dungeon.tres`, `dungeon_to_town.tres`, `dungeon_to_combat.tres`, `combat_to_dungeon.tres`, `dungeon_floor_change.tres`) |
 | `res://assets/` | `textures/`, `textures/forest/`, `backgrounds/` (`town_bg`, `battle_dungeon`, `battle_forest`), `characters/` (`<id>_standing.png`, `<id>_face.png`), `monsters/`, `vfx/` |
 | `res://vfx/` | `shaders/vfx_master.gdshader`, `shaders/vfx_master_add.gdshader`, `shaders/diamond_transition.gdshader`, `VFXPreview.tscn`, `vfx_preview.gd` |
+| `res://tools/validate_localization.py` | `data/localization/*.csv` 동적 스캔, 중복·누락·로케일 헤더 일치·접두사 소유권(`NAME_` 금지)·BBCode·플레이스홀더 및 JSON 대사 참조 무결성 자동 검증 스크립트 |
 
 ## 3. 확정된 조작 및 UI 규칙 (변경 금지 원칙)
 - **던전 탐험 (`Mode.EXPLORE`)**: `W/S`(전·후진), `A/D`(좌·우 90° 회전), `E`/`Space`(상호작용·문 열기), `M`(오토맵 토글) — `physical_keycode` 기준
@@ -54,6 +60,7 @@
 - **SPEC-06 ~ 06.1**: 별도 전투 화면 분리, 조우 배너, 스탠딩(우측 하단 밀착 대형)·Face 연결, 타겟 커서, 좌상단 간략 배틀 로그
 - **SPEC-07 ~ 07.6**: `SkillData`(`DAMAGE`/`HEAL`), MP 도입, `VFXPreset` + `BaseVFX` + HDR Glow 공용 셰이더 + `VFXPreview.tscn`
 - **SPEC-07.7**: 데이터 드리븐 다이아몬드 화면 전환 시스템 (`diamond_transition.gdshader`, `TransitionPreset`, `ScreenTransitionManager`, 초기 5개 전환 지점 연동 및 전환 중 입력 차단)
+- **SPEC-07.8 ~ 07.8.1**: 네이티브 CSV 로컬라이제이션(`ko`/`en`, 6개 도메인별 CSV 분리 및 `<카테고리>_<고유ID>_<필드>` 표준화, `{town}`/`{dungeon}` 플레이스홀더 일반화, `LocalizationManager` Autoload, `user://settings.json` 영구 저장, `TownUI` 런타임 전환) + 하이브리드 JSON 대사 시스템(`DialogManager`, `DialogUI` `layer=50`, 1층 샘플 대사 이벤트, `tools/validate_localization.py`)
 
 ## 5. 예정 로드맵 (다음 작업 후보)
 - **SPEC-08 (예정)**: 상점 · 장비 · 인벤토리 (`ItemData` `.tres`, 무기/방어구 장착, 전투/탐험 소모품, 세이브 연동)

@@ -1,0 +1,10 @@
+keys,ko,en
+TOWN_TREBOR_NAME,트레보르의 마을,Village of Trebor
+DUNGEON_CRYPT_NAME,트레보르 지하 미궁,Trebor Crypt
+DUNGEON_CRYPT_B1F_NAME,지하 1층 (B1F),Basement 1F (B1F)
+DUNGEON_CRYPT_B2F_NAME,지하 2층 (B2F),Basement 2F (B2F)
+DUNGEON_EMERALD_FOREST_NAME,에메랄드 숲,Emerald Forest
+DUNGEON_EMERALD_FOREST_F1_NAME,에메랄드 숲 외곽 (F1),Emerald Forest Outskirts (F1)
+EVENT_CRYPT_B1F_NOTICE,[알림] B1F 입구 복도에 진입했습니다.,[Notice] Entered the B1F entrance corridor.
+EVENT_CRYPT_B1F_PLAQUE,[석판] 앞의 문을 지나 남쪽으로 내려가면 B2F로 이어지는 계단이 있습니다.,[Plaque] Pass through the door ahead and head south to find the stairs to B2F.
+EVENT_EMERALD_FOREST_F1_PLAQUE,[숲의 이정표] 동쪽 나무문을 지나면 햇살이 내리쬐는 에메랄드 숲의 빈터로 이어집니다.,[Forest Signpost] Pass through the eastern wooden door to reach the sunlit clearing of the Emerald Forest.

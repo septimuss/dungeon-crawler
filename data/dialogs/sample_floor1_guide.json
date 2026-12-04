@@ -1,0 +1,43 @@
+{
+  "group_id": "sample_floor1_guide",
+  "nodes": {
+    "start": {
+      "speaker_id": "npc_guide",
+      "speaker_name_key": "NPC_GUIDE_NAME",
+      "emotion": "normal",
+      "portrait_side": "right",
+      "text_key": "DLG_GUIDE_001",
+      "next": "ask_help"
+    },
+    "ask_help": {
+      "speaker_id": "npc_guide",
+      "speaker_name_key": "NPC_GUIDE_NAME",
+      "emotion": "normal",
+      "portrait_side": "right",
+      "text_key": "DLG_GUIDE_002",
+      "choices": [
+        { "text_key": "DLG_GUIDE_CHOICE_CONTROLS", "next": "explain_controls" },
+        { "text_key": "DLG_GUIDE_CHOICE_OK", "next": "farewell" }
+      ]
+    },
+    "explain_controls": {
+      "speaker_id": "npc_guide",
+      "speaker_name_key": "NPC_GUIDE_NAME",
+      "emotion": "normal",
+      "portrait_side": "right",
+      "text_key": "DLG_GUIDE_003",
+      "next": "farewell"
+    },
+    "farewell": {
+      "speaker_id": "npc_guide",
+      "speaker_name_key": "NPC_GUIDE_NAME",
+      "emotion": "happy",
+      "portrait_side": "right",
+      "text_key": "DLG_GUIDE_004",
+      "actions": [
+        { "type": "set_flag", "flag": "met_floor1_guide" }
+      ],
+      "next": null
+    }
+  }
+}

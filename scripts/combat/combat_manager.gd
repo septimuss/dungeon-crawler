@@ -78,7 +78,8 @@ var _combat_session_id: int = 0
 class EnemyInstance extends RefCounted:
 	var data: EnemyData
 	var slot_index: int = 0
-	var display_name: String = ""
+	var base_name_key: String = ""
+	var suffix: String = ""
 	var mhp: int = 1
 	var chp: int = 1
 	var atk: int = 1
@@ -86,10 +87,18 @@ class EnemyInstance extends RefCounted:
 	var exp_reward: int = 0
 	var gold_reward: int = 0
 
-	func _init(source_data: EnemyData, slot: int, label_name: String) -> void:
+	var display_name: String:
+		get:
+			var translated: String = TranslationServer.translate(base_name_key) if not base_name_key.is_empty() else ""
+			if suffix.is_empty():
+				return translated
+			return "%s %s" % [translated, suffix]
+
+	func _init(source_data: EnemyData, slot: int, name_key: String, name_suffix: String = "") -> void:
 		data = source_data
 		slot_index = slot
-		display_name = label_name
+		base_name_key = name_key
+		suffix = name_suffix
 		mhp = source_data.mhp
 		chp = source_data.mhp
 		atk = source_data.atk
@@ -160,15 +169,15 @@ func is_in_combat() -> bool:
 static func get_default_action_name(action_type: ActionType) -> String:
 	match action_type:
 		ActionType.ATTACK:
-			return "공격"
+			return TranslationServer.translate("UI_CMD_ATTACK")
 		ActionType.SKILL:
-			return "스킬"
+			return TranslationServer.translate("UI_CMD_SKILL")
 		ActionType.DEFEND:
-			return "방어"
+			return TranslationServer.translate("UI_CMD_DEFEND")
 		ActionType.FLEE:
-			return "도주"
+			return TranslationServer.translate("UI_CMD_FLEE")
 		_:
-			return "행동"
+			return TranslationServer.translate("UI_CMD_ACTION_FALLBACK")
 
 
 func start_random_combat() -> bool:
@@ -228,7 +237,7 @@ func start_combat(enemy_ids: Array = []) -> bool:
 	var names: PackedStringArray = PackedStringArray()
 	for enemy: EnemyInstance in enemies:
 		names.append(enemy.display_name)
-	_log("적과 조우했습니다! [%s]" % ", ".join(names), COLOR_COMBAT_HEADER)
+	_log(LocalizationManager.t("COMBAT_ENCOUNTER_LOG", {"enemies": ", ".join(names)}), COLOR_COMBAT_HEADER)
 
 	encounter_intro_started.emit(enemies)
 	combat_state_changed.emit()
@@ -318,7 +327,7 @@ func submit_command(
 	var resolved_action_name: String = action_name
 	if resolved_action_name.is_empty():
 		if action_type == ActionType.SKILL and skill_data != null and not skill_data.display_name.is_empty():
-			resolved_action_name = skill_data.display_name
+			resolved_action_name = LocalizationManager.t(skill_data.display_name)
 		else:
 			resolved_action_name = get_default_action_name(action_type)
 
@@ -366,12 +375,11 @@ func _spawn_enemy_instances(enemy_ids: Array[String]) -> Array[EnemyInstance]:
 		var seen: int = int(seen_counts.get(id_str, 0))
 		seen_counts[id_str] = seen + 1
 
-		var label_name: String = res.display_name
+		var name_suffix: String = ""
 		if int(total_counts[id_str]) > 1:
-			var suffix: String = suffixes[seen] if seen < suffixes.size() else str(seen + 1)
-			label_name = "%s %s" % [res.display_name, suffix]
+			name_suffix = suffixes[seen] if seen < suffixes.size() else str(seen + 1)
 
-		result.append(EnemyInstance.new(res, i, label_name))
+		result.append(EnemyInstance.new(res, i, res.display_name, name_suffix))
 
 	return result
 
@@ -513,10 +521,12 @@ func _execute_ally_turn(member_idx: int, session_id: int) -> bool:
 
 	var cmd: Dictionary = _queued_commands.get(
 		member_idx,
-		{ "type": ActionType.ATTACK, "target_index": 0, "action_name": "공격" }
+		{ "type": ActionType.ATTACK, "target_index": 0, "action_name": get_default_action_name(ActionType.ATTACK) }
 	)
 	var action_type: int = int(cmd.get("type", ActionType.ATTACK))
-	var action_label: String = String(cmd.get("action_name", get_default_action_name(action_type as ActionType)))
+	var action_label: String = LocalizationManager.t(
+		String(cmd.get("action_name", get_default_action_name(action_type as ActionType)))
+	)
 
 	match action_type:
 		ActionType.ATTACK:
@@ -545,17 +555,31 @@ func _execute_ally_turn(member_idx: int, session_id: int) -> bool:
 			var dmg: int = target_enemy.take_damage(ally.atk)
 			var defeated: bool = not target_enemy.is_alive()
 
-			_log("%s의 %s! %s에게 %d의 피해!" % [ally.display_name, action_label, target_enemy.display_name, dmg], COLOR_ALLY_ACTION)
+			_log(
+				LocalizationManager.t("COMBAT_DETAIL_ATTACK", {
+					"actor": ally.display_name,
+					"skill": action_label,
+					"target": target_enemy.display_name,
+					"damage": dmg,
+				}),
+				COLOR_ALLY_ACTION
+			)
 			enemy_damaged.emit(target_idx, dmg, defeated)
 			combat_state_changed.emit()
-			battle_log_line.emit("%d 데미지" % dmg, COLOR_LOG_DAMAGE)
+			battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_DAMAGE", {"damage": dmg}), COLOR_LOG_DAMAGE)
 
 			# 4. 사망 알림 (대상 사망 시에만 표시)
 			if defeated:
 				if not await _wait_log_step(session_id):
 					return true
-				_log("%s을(를) 쓰러뜨렸습니다!" % target_enemy.display_name, COLOR_VICTORY)
-				battle_log_line.emit("%s 사망" % target_enemy.display_name, COLOR_VICTORY)
+				_log(
+					LocalizationManager.t("COMBAT_DETAIL_ENEMY_DEFEATED", {"target": target_enemy.display_name}),
+					COLOR_VICTORY
+				)
+				battle_log_line.emit(
+					LocalizationManager.t("COMBAT_LOG_DEFEAT", {"target": target_enemy.display_name}),
+					COLOR_VICTORY
+				)
 
 			if get_alive_enemy_indices().is_empty():
 				if not await _wait_log_step(session_id):
@@ -574,8 +598,8 @@ func _execute_ally_turn(member_idx: int, session_id: int) -> bool:
 			battle_log_line.emit(action_label, COLOR_ALLY_ACTION)
 			if not await _wait_log_step(session_id):
 				return true
-			battle_log_line.emit("방어 태세", COLOR_ALLY_ACTION)
-			_log("%s은(는) 방어 태세를 취했습니다." % ally.display_name, COLOR_ALLY_ACTION)
+			battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_DEFEND_STANCE"), COLOR_ALLY_ACTION)
+			_log(LocalizationManager.t("COMBAT_DETAIL_DEFEND", {"actor": ally.display_name}), COLOR_ALLY_ACTION)
 
 		ActionType.FLEE:
 			battle_log_cleared.emit()
@@ -587,15 +611,15 @@ func _execute_ally_turn(member_idx: int, session_id: int) -> bool:
 				return true
 
 			if randf() < flee_chance:
-				battle_log_line.emit("도주 성공!", COLOR_FLEE)
-				_log("%s의 도주 성공! 전투에서 이탈했습니다." % ally.display_name, COLOR_FLEE)
+				battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_FLEE_SUCCESS"), COLOR_FLEE)
+				_log(LocalizationManager.t("COMBAT_DETAIL_FLEE_SUCCESS", {"actor": ally.display_name}), COLOR_FLEE)
 				if not await _wait_log_step(session_id):
 					return true
 				_finish_flee(session_id)
 				return true
 			else:
-				battle_log_line.emit("도주 실패", COLOR_ALLY_ACTION)
-				_log("%s의 도주 시도... 실패했습니다!" % ally.display_name, COLOR_ALLY_ACTION)
+				battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_FLEE_FAIL"), COLOR_ALLY_ACTION)
+				_log(LocalizationManager.t("COMBAT_DETAIL_FLEE_FAIL", {"actor": ally.display_name}), COLOR_ALLY_ACTION)
 
 	return false
 
@@ -605,7 +629,11 @@ func _execute_ally_skill(ally: CharacterData, cmd: Dictionary, session_id: int) 
 	if skill == null:
 		return false
 
-	var skill_name: String = skill.display_name if not skill.display_name.is_empty() else String(cmd.get("action_name", "스킬"))
+	var raw_skill_name: String = (
+		skill.display_name if not skill.display_name.is_empty()
+		else String(cmd.get("action_name", "UI_CMD_SKILL"))
+	)
+	var skill_name: String = LocalizationManager.t(raw_skill_name)
 
 	# 1. 행동자 이름
 	battle_log_cleared.emit()
@@ -620,8 +648,11 @@ func _execute_ally_skill(ally: CharacterData, cmd: Dictionary, session_id: int) 
 
 	# 실행 시점 MP 확인
 	if not ally.has_mp(skill.mp_cost):
-		battle_log_line.emit("MP 부족", COLOR_DEFEAT)
-		_log("%s의 %s... MP 부족으로 실패했습니다." % [ally.display_name, skill_name], COLOR_ALLY_ACTION)
+		battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_MP_LACK"), COLOR_DEFEAT)
+		_log(
+			LocalizationManager.t("COMBAT_DETAIL_MP_LACK", {"actor": ally.display_name, "skill": skill_name}),
+			COLOR_ALLY_ACTION
+		)
 		return false
 
 	# MP 차감
@@ -650,15 +681,28 @@ func _execute_ally_skill(ally: CharacterData, cmd: Dictionary, session_id: int) 
 						defeated_names.append(enemy_inst.display_name)
 
 				combat_state_changed.emit()
-				battle_log_line.emit("전원 %d 데미지" % skill.power, COLOR_LOG_DAMAGE)
-				_log("%s의 %s! 적 전원에게 %d의 피해!" % [ally.display_name, skill_name, skill.power], COLOR_ALLY_ACTION)
+				battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_ALL_DAMAGE", {"damage": skill.power}), COLOR_LOG_DAMAGE)
+				_log(
+					LocalizationManager.t("COMBAT_DETAIL_ALL_DAMAGE", {
+						"actor": ally.display_name,
+						"skill": skill_name,
+						"damage": skill.power,
+					}),
+					COLOR_ALLY_ACTION
+				)
 
 				if not defeated_names.is_empty():
 					if not await _wait_log_step(session_id):
 						return true
 					var defeated_str: String = ", ".join(defeated_names)
-					_log("%s을(를) 쓰러뜨렸습니다!" % defeated_str, COLOR_VICTORY)
-					battle_log_line.emit("%s 사망" % defeated_str, COLOR_VICTORY)
+					_log(
+						LocalizationManager.t("COMBAT_DETAIL_ENEMY_DEFEATED", {"target": defeated_str}),
+						COLOR_VICTORY
+					)
+					battle_log_line.emit(
+						LocalizationManager.t("COMBAT_LOG_DEFEAT", {"target": defeated_str}),
+						COLOR_VICTORY
+					)
 
 				if not await _wait_vfx_tail(skill.vfx_duration, session_id):
 					return true
@@ -684,16 +728,30 @@ func _execute_ally_skill(ally: CharacterData, cmd: Dictionary, session_id: int) 
 				var dmg: int = target_enemy.take_damage(skill.power)
 				var defeated: bool = not target_enemy.is_alive()
 
-				_log("%s의 %s! %s에게 %d의 피해!" % [ally.display_name, skill_name, target_enemy.display_name, dmg], COLOR_ALLY_ACTION)
+				_log(
+					LocalizationManager.t("COMBAT_DETAIL_ATTACK", {
+						"actor": ally.display_name,
+						"skill": skill_name,
+						"target": target_enemy.display_name,
+						"damage": dmg,
+					}),
+					COLOR_ALLY_ACTION
+				)
 				enemy_damaged.emit(target_idx, dmg, defeated)
 				combat_state_changed.emit()
-				battle_log_line.emit("%d 데미지" % dmg, COLOR_LOG_DAMAGE)
+				battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_DAMAGE", {"damage": dmg}), COLOR_LOG_DAMAGE)
 
 				if defeated:
 					if not await _wait_log_step(session_id):
 						return true
-					_log("%s을(를) 쓰러뜨렸습니다!" % target_enemy.display_name, COLOR_VICTORY)
-					battle_log_line.emit("%s 사망" % target_enemy.display_name, COLOR_VICTORY)
+					_log(
+						LocalizationManager.t("COMBAT_DETAIL_ENEMY_DEFEATED", {"target": target_enemy.display_name}),
+						COLOR_VICTORY
+					)
+					battle_log_line.emit(
+						LocalizationManager.t("COMBAT_LOG_DEFEAT", {"target": target_enemy.display_name}),
+						COLOR_VICTORY
+					)
 
 				if not await _wait_vfx_tail(skill.vfx_duration, session_id):
 					return true
@@ -716,8 +774,15 @@ func _execute_ally_skill(ally: CharacterData, cmd: Dictionary, session_id: int) 
 
 				party_manager.party_updated.emit()
 				combat_state_changed.emit()
-				battle_log_line.emit("전원 %d 회복" % skill.power, COLOR_LOG_HEAL)
-				_log("%s의 %s! 생존 아군 전원의 HP를 %d 회복!" % [ally.display_name, skill_name, skill.power], COLOR_VICTORY)
+				battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_HEAL_ALL", {"heal": skill.power}), COLOR_LOG_HEAL)
+				_log(
+					LocalizationManager.t("COMBAT_DETAIL_HEAL_ALL", {
+						"actor": ally.display_name,
+						"skill": skill_name,
+						"heal": skill.power,
+					}),
+					COLOR_VICTORY
+				)
 
 				if not await _wait_vfx_tail(skill.vfx_duration, session_id):
 					return true
@@ -739,8 +804,22 @@ func _execute_ally_skill(ally: CharacterData, cmd: Dictionary, session_id: int) 
 				party_manager.party_updated.emit()
 				ally_healed.emit(target_idx, skill.power)
 				combat_state_changed.emit()
-				battle_log_line.emit("%s %d 회복" % [target_ally.display_name, skill.power], COLOR_LOG_HEAL)
-				_log("%s의 %s! %s의 HP를 %d 회복!" % [ally.display_name, skill_name, target_ally.display_name, skill.power], COLOR_VICTORY)
+				battle_log_line.emit(
+					LocalizationManager.t("COMBAT_LOG_HEAL_TARGET", {
+						"target": target_ally.display_name,
+						"heal": skill.power,
+					}),
+					COLOR_LOG_HEAL
+				)
+				_log(
+					LocalizationManager.t("COMBAT_DETAIL_HEAL", {
+						"actor": ally.display_name,
+						"skill": skill_name,
+						"target": target_ally.display_name,
+						"heal": skill.power,
+					}),
+					COLOR_VICTORY
+				)
 
 				if not await _wait_vfx_tail(skill.vfx_duration, session_id):
 					return true
@@ -774,7 +853,7 @@ func _execute_enemy_turn(enemy_idx: int, planned_ally_idx: int, session_id: int)
 		return true
 
 	# 2. 사용 행동명
-	battle_log_line.emit("공격", COLOR_ALLY_ACTION)
+	battle_log_line.emit(LocalizationManager.t("UI_CMD_ATTACK"), COLOR_ALLY_ACTION)
 	if not await _wait_log_step(session_id):
 		return true
 
@@ -786,18 +865,35 @@ func _execute_enemy_turn(enemy_idx: int, planned_ally_idx: int, session_id: int)
 
 	party_manager.party_updated.emit()
 
-	var suffix: String = " (방어)" if is_defending else ""
-	_log("%s의 공격! %s에게 %d의 피해!%s" % [enemy.display_name, target_ally.display_name, dmg, suffix], COLOR_ENEMY_ACTION)
+	var detail_key: String = "COMBAT_DETAIL_ENEMY_ATTACK_DEFEND" if is_defending else "COMBAT_DETAIL_ENEMY_ATTACK"
+	var short_key: String = "COMBAT_LOG_DAMAGE_TARGET_DEFEND" if is_defending else "COMBAT_LOG_DAMAGE_TARGET"
+	_log(
+		LocalizationManager.t(detail_key, {
+			"actor": enemy.display_name,
+			"target": target_ally.display_name,
+			"damage": dmg,
+		}),
+		COLOR_ENEMY_ACTION
+	)
 	ally_damaged.emit(target_idx, dmg, defeated)
 	combat_state_changed.emit()
-	battle_log_line.emit("%s %d 데미지%s" % [target_ally.display_name, dmg, suffix], COLOR_LOG_DAMAGE)
+	battle_log_line.emit(
+		LocalizationManager.t(short_key, {"target": target_ally.display_name, "damage": dmg}),
+		COLOR_LOG_DAMAGE
+	)
 
 	# 4. 사망 알림 (대상 사망 시에만 표시)
 	if defeated:
 		if not await _wait_log_step(session_id):
 			return true
-		_log("%s은(는) 쓰러졌습니다!" % target_ally.display_name, COLOR_DEFEAT)
-		battle_log_line.emit("%s 사망" % target_ally.display_name, COLOR_DEFEAT)
+		_log(
+			LocalizationManager.t("COMBAT_DETAIL_ALLY_DEFEATED", {"target": target_ally.display_name}),
+			COLOR_DEFEAT
+		)
+		battle_log_line.emit(
+			LocalizationManager.t("COMBAT_LOG_DEFEAT", {"target": target_ally.display_name}),
+			COLOR_DEFEAT
+		)
 
 	if party_manager.is_wiped_out():
 		if not await _wait_log_step(session_id):
@@ -822,12 +918,19 @@ func _finish_victory(session_id: int) -> void:
 	var per_member: int = party_manager.grant_exp_to_alive(total_exp)
 	party_manager.add_gold(total_gold)
 	_log(
-		"전투에서 승리했습니다! 생존 파티원 각자 경험치 +%d, 골드 +%d GOLD 획득 (총 %d EXP)." % [per_member, total_gold, total_exp],
+		LocalizationManager.t("COMBAT_DETAIL_VICTORY", {
+			"per_member": per_member,
+			"gold": total_gold,
+			"exp": total_exp,
+		}),
 		COLOR_VICTORY
 	)
 
 	battle_log_cleared.emit()
-	battle_log_line.emit("전투 승리! EXP +%d, %d GOLD" % [total_exp, total_gold], COLOR_VICTORY)
+	battle_log_line.emit(
+		LocalizationManager.t("COMBAT_LOG_VICTORY_SHORT", {"exp": total_exp, "gold": total_gold}),
+		COLOR_VICTORY
+	)
 
 	if action_delay > 0.0:
 		await get_tree().create_timer(maxf(action_delay * 1.6, 0.75)).timeout
@@ -843,7 +946,7 @@ func _finish_flee(session_id: int) -> void:
 	combat_state_changed.emit()
 
 	battle_log_cleared.emit()
-	battle_log_line.emit("전투에서 도주했습니다.", COLOR_FLEE)
+	battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_FLEE_DONE"), COLOR_FLEE)
 
 	if action_delay > 0.0:
 		await get_tree().create_timer(action_delay).timeout
@@ -858,10 +961,10 @@ func _finish_defeat(session_id: int) -> void:
 	_defending_members.clear()
 	combat_state_changed.emit()
 
-	_log("파티가 전멸했습니다! 구조대에 의해 마을로 이송됩니다.", COLOR_DEFEAT)
+	_log(LocalizationManager.t("COMBAT_DETAIL_WIPEOUT"), COLOR_DEFEAT)
 
 	battle_log_cleared.emit()
-	battle_log_line.emit("파티 전멸... 마을로 이송됩니다.", COLOR_DEFEAT)
+	battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_WIPEOUT_SHORT"), COLOR_DEFEAT)
 
 	if action_delay > 0.0:
 		await get_tree().create_timer(maxf(action_delay * 1.6, 0.75)).timeout

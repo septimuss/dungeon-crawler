@@ -7,11 +7,11 @@
 [resource]
 script = ExtResource("1_skill_data")
 id = "fireball"
-display_name = "파이어볼"
+display_name = "SKILL_FIREBALL_NAME"
 mp_cost = 5
 target_type = 1
 power = 14
-description = "화염구로 적 전체에게 14의 피해를 입힌다."
+description = "SKILL_FIREBALL_DESC"
 vfx_preset = ExtResource("3_vfx_preset")
 vfx_scene = ExtResource("2_vfx")
 vfx_color = Color(1, 0.45, 0.15, 1)

@@ -1,0 +1,7 @@
+keys,ko,en
+DLG_GUIDE_001,"어서 오게, 모험가여. 이곳은 [color=#f5d061]지하 1층(B1F)[/color] 입구라네.","Welcome, adventurer. This is the entrance to [color=#f5d061]Basement 1F (B1F)[/color]."
+DLG_GUIDE_002,미궁 탐색 방법을 잠깐 들어보겠나?,Would you like a quick briefing on exploring the labyrinth?
+DLG_GUIDE_CHOICE_CONTROLS,조작법을 듣는다,Hear the controls
+DLG_GUIDE_CHOICE_OK,"괜찮습니다, 바로 출발하겠습니다","I'm good, heading out now"
+DLG_GUIDE_003,"[color=#f5d061]WASD[/color]로 이동 및 회전, [color=#f5d061]E[/color]로 상호작용, [color=#f5d061]M[/color]으로 오토맵을 열 수 있다네.\n전투와 메뉴에서는 [color=#f5d061]Enter[/color]로 확인, [color=#f5d061]Space[/color]로 취소하게.","Use [color=#f5d061]WASD[/color] to move and turn, [color=#f5d061]E[/color] to interact, and [color=#f5d061]M[/color] to toggle the automap.\nIn menus and combat, press [color=#f5d061]Enter[/color] to confirm and [color=#f5d061]Space[/color] to cancel."
+DLG_GUIDE_004,행운을 비네! 입구 타일에서 상호작용하면 언제든 [color=#f5d061]트레보르의 마을[/color]로 돌아갈 수 있다네.,Good luck! Interact with the entrance tile anytime to return to the [color=#f5d061]Village of Trebor[/color].

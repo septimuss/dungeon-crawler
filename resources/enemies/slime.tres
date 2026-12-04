@@ -5,7 +5,7 @@
 [resource]
 script = ExtResource("1_enemy_data")
 id = "slime"
-display_name = "슬라임"
+display_name = "MONSTER_SLIME_NAME"
 mhp = 18
 atk = 4
 dex = 6

@@ -6,12 +6,12 @@
 [resource]
 script = ExtResource("1_skill_data")
 id = "party_heal"
-display_name = "전체 치유"
+display_name = "SKILL_PARTY_HEAL_NAME"
 mp_cost = 8
 effect_type = 1
 target_type = 3
 power = 14
-description = "생존한 아군 전체의 HP를 14 회복한다."
+description = "SKILL_PARTY_HEAL_DESC"
 vfx_scene = ExtResource("2_vfx")
 vfx_color = Color(0.35, 1, 0.55, 1)
 vfx_duration = 0.45
