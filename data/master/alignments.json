@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "lawful",
+      "name_key": "ALIGNMENT_LAWFUL_NAME",
+      "short_key": "ALIGNMENT_LAWFUL_SHORT"
+    },
+    {
+      "id": "neutral",
+      "name_key": "ALIGNMENT_NEUTRAL_NAME",
+      "short_key": "ALIGNMENT_NEUTRAL_SHORT"
+    },
+    {
+      "id": "evil",
+      "name_key": "ALIGNMENT_EVIL_NAME",
+      "short_key": "ALIGNMENT_EVIL_SHORT"
+    }
+  ]
+}

@@ -20,6 +20,10 @@ enum ActionType {
 	SKILL,
 	DEFEND,
 	FLEE,
+	HIDE,
+	AMBUSH,
+	DISARM,
+	STEAL,
 }
 
 signal encounter_intro_started(enemies: Array)
@@ -53,6 +57,7 @@ const COLOR_DEFEAT: Color = Color(1.0, 0.36, 0.36)
 
 @export var game_state: GameState
 @export var party_manager: PartyManager
+@export var save_manager: SaveManager
 @export var message_log: MessageLogUI
 @export var dungeon_builder: DungeonBuilder
 @export var player_controller: PlayerController
@@ -66,12 +71,14 @@ const COLOR_DEFEAT: Color = Color(1.0, 0.36, 0.36)
 var phase: Phase = Phase.IDLE
 var round_number: int = 0
 var enemies: Array[EnemyInstance] = []
+var combat_engine: CombatEngine = CombatEngine.new()
 
 var _enemy_registry: Dictionary = {}
 var _input_queue: Array[int] = []
 var _input_cursor: int = 0
 var _queued_commands: Dictionary = {}
 var _defending_members: Dictionary = {}
+var _hidden_members: Dictionary = {}
 var _combat_session_id: int = 0
 
 
@@ -176,6 +183,14 @@ static func get_default_action_name(action_type: ActionType) -> String:
 			return TranslationServer.translate("UI_CMD_DEFEND")
 		ActionType.FLEE:
 			return TranslationServer.translate("UI_CMD_FLEE")
+		ActionType.HIDE:
+			return TranslationServer.translate("UI_CMD_HIDE")
+		ActionType.AMBUSH:
+			return TranslationServer.translate("UI_CMD_AMBUSH")
+		ActionType.DISARM:
+			return TranslationServer.translate("UI_CMD_DISARM")
+		ActionType.STEAL:
+			return TranslationServer.translate("UI_CMD_STEAL")
 		_:
 			return TranslationServer.translate("UI_CMD_ACTION_FALLBACK")
 
@@ -228,8 +243,22 @@ func start_combat(enemy_ids: Array = []) -> bool:
 	enemies = _spawn_enemy_instances(resolved_ids)
 	round_number = 0
 	_defending_members.clear()
+	_hidden_members.clear()
 	_queued_commands.clear()
 	phase = Phase.ENCOUNTER_INTRO
+
+	# 추상 전투 코어 엔진(CombatEngine) 동기화 초기화 (SPEC-10)
+	var db_ref: DataDB = game_state.data_db if game_state != null else null
+	var inv_ref: PartyInventory = party_manager.party_inventory if party_manager != null else null
+	combat_engine.start_combat_from_slots(
+		party_manager.get_slots(),
+		[resolved_ids],
+		db_ref,
+		inv_ref,
+		false,
+		null,
+		0.5
+	)
 
 	if game_state != null:
 		game_state.set_mode(GameState.Mode.COMBAT)
@@ -298,7 +327,7 @@ func submit_command(
 		return false
 
 	var resolved_target: int = target_index
-	if action_type == ActionType.ATTACK:
+	if action_type in [ActionType.ATTACK, ActionType.AMBUSH, ActionType.DISARM, ActionType.STEAL]:
 		if resolved_target < 0 or resolved_target >= enemies.size() or not enemies[resolved_target].is_alive():
 			var alive_enemies: Array[int] = get_alive_enemy_indices()
 			if alive_enemies.is_empty():
@@ -315,8 +344,8 @@ func submit_command(
 						return false
 					resolved_target = alive_enemies[0]
 			SkillData.TargetType.ALLY_SINGLE:
-				var members: Array[CharacterData] = party_manager.get_members()
-				if resolved_target < 0 or resolved_target >= members.size() or not members[resolved_target].is_alive():
+				var target_ally_check: CharacterData = party_manager.get_member_at(resolved_target)
+				if target_ally_check == null or not target_ally_check.is_alive():
 					var alive_allies: Array[int] = party_manager.get_alive_indices()
 					if alive_allies.is_empty():
 						return false
@@ -337,6 +366,17 @@ func submit_command(
 		"action_name": resolved_action_name,
 		"skill": skill_data,
 	}
+	# C12: 플레이어 커맨드 히스토리 보존 (CombatEngine 연동)
+	var actor_ch: CharacterData = party_manager.get_member_at(member_idx)
+	if actor_ch != null:
+		var uid: String = actor_ch.id if not actor_ch.id.is_empty() else ("ally_%d" % member_idx)
+		combat_engine.queue_command(uid, {
+			"action": _action_type_to_engine_name(action_type),
+			"action_type": int(action_type),
+			"target_index": resolved_target,
+			"action_name": resolved_action_name,
+			"skill": skill_data,
+		}, true)
 	_input_cursor += 1
 
 	if _input_cursor < _input_queue.size():
@@ -358,6 +398,95 @@ func cancel_previous_command() -> bool:
 	input_member_changed.emit(prev_idx)
 	combat_state_changed.emit()
 	return true
+
+
+func is_member_hidden(slot_idx: int) -> bool:
+	return bool(_hidden_members.get(slot_idx, false))
+
+
+func has_repeat_commands() -> bool:
+	return combat_engine.has_last_player_commands()
+
+
+## C12: 직전 플레이어 커맨드 일괄 리피트 (사망 대상 자동 보정)
+func submit_repeat_commands() -> bool:
+	if phase != Phase.INPUT_PHASE or not has_repeat_commands():
+		return false
+	var history: Dictionary = combat_engine.get_last_player_commands()
+	while phase == Phase.INPUT_PHASE and _input_cursor < _input_queue.size():
+		var slot_idx: int = _input_queue[_input_cursor]
+		var ch: CharacterData = party_manager.get_member_at(slot_idx)
+		var uid: String = ch.id if (ch != null and not ch.id.is_empty()) else ("ally_%d" % slot_idx)
+		if history.has(uid):
+			var rec: Dictionary = history[uid] as Dictionary
+			var a_type: ActionType = int(rec.get("action_type", ActionType.ATTACK)) as ActionType
+			var t_idx: int = int(rec.get("target_index", -1))
+			var a_name: String = String(rec.get("action_name", ""))
+			var sk: SkillData = rec.get("skill", null) as SkillData
+			if not submit_command(a_type, t_idx, a_name, sk):
+				submit_command(ActionType.ATTACK)
+		else:
+			submit_command(ActionType.ATTACK)
+	return true
+
+
+## C12: 남은 행동 가능 아군 전원에게 일반 공격(숨기 상태면 기습) 일괄 배정
+func submit_auto_attack_commands() -> bool:
+	if phase != Phase.INPUT_PHASE:
+		return false
+	var alive_enemies: Array[int] = get_alive_enemy_indices()
+	if alive_enemies.is_empty():
+		return false
+	while phase == Phase.INPUT_PHASE and _input_cursor < _input_queue.size():
+		var slot_idx: int = _input_queue[_input_cursor]
+		var act: ActionType = ActionType.AMBUSH if is_member_hidden(slot_idx) else ActionType.ATTACK
+		if not submit_command(act, alive_enemies[0]):
+			break
+	return true
+
+
+## C11: 전멸 시 필드 진입 스냅샷 복원 훅
+func on_party_wiped() -> bool:
+	var sm: SaveManager = _resolve_save_manager()
+	if sm != null and sm.has_field_entry_snapshot():
+		var restored: bool = sm.restore_field_entry_snapshot()
+		if restored:
+			_log(LocalizationManager.t("COMBAT_LOG_WIPE_RESTORE"), COLOR_DEFEAT)
+			return true
+	return false
+
+
+func _resolve_save_manager() -> SaveManager:
+	if save_manager != null:
+		return save_manager
+	var parent_node: Node = get_parent()
+	if parent_node != null:
+		var found: Node = parent_node.get_node_or_null("SaveManager")
+		if found is SaveManager:
+			return found as SaveManager
+	return null
+
+
+func _action_type_to_engine_name(action_type: ActionType) -> String:
+	match action_type:
+		ActionType.ATTACK:
+			return "attack"
+		ActionType.SKILL:
+			return "skill"
+		ActionType.DEFEND:
+			return "defend"
+		ActionType.FLEE:
+			return "flee"
+		ActionType.HIDE:
+			return "hide"
+		ActionType.AMBUSH:
+			return "ambush"
+		ActionType.DISARM:
+			return "disarm"
+		ActionType.STEAL:
+			return "steal"
+		_:
+			return "attack"
 
 
 func _spawn_enemy_instances(enemy_ids: Array[String]) -> Array[EnemyInstance]:
@@ -425,13 +554,13 @@ func _execute_round(session_id: int) -> void:
 
 	# 아군 + 적 전체 DEX 내림차순 정렬 (동점 시 랜덤 타이브레이커)
 	var turn_order: Array[Dictionary] = []
-	var members: Array[CharacterData] = party_manager.get_members()
 	for idx: int in _input_queue:
-		if members[idx].is_alive():
+		var slot_member: CharacterData = party_manager.get_member_at(idx)
+		if slot_member != null and slot_member.is_alive():
 			turn_order.append({
 				"is_ally": true,
 				"index": idx,
-				"dex": members[idx].dex,
+				"dex": slot_member.dex,
 				"tie": randf(),
 			})
 	for enemy_idx: int in get_alive_enemy_indices():
@@ -511,12 +640,8 @@ func _wait_vfx_tail(vfx_duration: float, session_id: int) -> bool:
 
 
 func _execute_ally_turn(member_idx: int, session_id: int) -> bool:
-	var members: Array[CharacterData] = party_manager.get_members()
-	if member_idx < 0 or member_idx >= members.size():
-		return false
-
-	var ally: CharacterData = members[member_idx]
-	if not ally.is_alive():
+	var ally: CharacterData = party_manager.get_member_at(member_idx)
+	if ally == null or not ally.is_alive():
 		return false
 
 	var cmd: Dictionary = _queued_commands.get(
@@ -620,6 +745,91 @@ func _execute_ally_turn(member_idx: int, session_id: int) -> bool:
 			else:
 				battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_FLEE_FAIL"), COLOR_ALLY_ACTION)
 				_log(LocalizationManager.t("COMBAT_DETAIL_FLEE_FAIL", {"actor": ally.display_name}), COLOR_ALLY_ACTION)
+
+		ActionType.HIDE:
+			battle_log_cleared.emit()
+			battle_log_line.emit(ally.display_name, COLOR_LOG_ACTOR)
+			if not await _wait_log_step(session_id):
+				return true
+			var hide_ok: bool = randf() < 0.75
+			if hide_ok:
+				_hidden_members[member_idx] = true
+				var msg_ok: String = LocalizationManager.t("COMBAT_LOG_HIDE_OK", {"actor": ally.display_name})
+				battle_log_line.emit(msg_ok, COLOR_ALLY_ACTION)
+				_log(msg_ok, COLOR_ALLY_ACTION)
+			else:
+				var msg_fail: String = LocalizationManager.t("COMBAT_LOG_HIDE_FAIL", {"actor": ally.display_name})
+				battle_log_line.emit(msg_fail, COLOR_ALLY_ACTION)
+				_log(msg_fail, COLOR_ALLY_ACTION)
+
+		ActionType.AMBUSH:
+			var amb_target_idx: int = int(cmd.get("target_index", -1))
+			if amb_target_idx < 0 or amb_target_idx >= enemies.size() or not enemies[amb_target_idx].is_alive():
+				var rem_e: Array[int] = get_alive_enemy_indices()
+				if rem_e.is_empty():
+					_finish_victory(session_id)
+					return true
+				amb_target_idx = rem_e[0]
+			var amb_enemy: EnemyInstance = enemies[amb_target_idx]
+			var was_hid: bool = is_member_hidden(member_idx)
+			_hidden_members.erase(member_idx)
+			battle_log_cleared.emit()
+			battle_log_line.emit(ally.display_name, COLOR_LOG_ACTOR)
+			if not await _wait_log_step(session_id):
+				return true
+			var amb_label: String = LocalizationManager.t("COMBAT_LOG_AMBUSH", {"actor": ally.display_name})
+			battle_log_line.emit(amb_label, COLOR_ALLY_ACTION)
+			if not await _wait_log_step(session_id):
+				return true
+			var amb_raw: int = int(round(float(ally.atk) * (DamageCalculator.AMBUSH_DAMAGE_MULT if was_hid else 1.0)))
+			var amb_dmg: int = amb_enemy.take_damage(maxi(1, amb_raw))
+			var amb_def: bool = not amb_enemy.is_alive()
+			enemy_damaged.emit(amb_target_idx, amb_dmg, amb_def)
+			combat_state_changed.emit()
+			battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_DAMAGE", {"damage": amb_dmg}), COLOR_LOG_DAMAGE)
+			if amb_def:
+				if not await _wait_log_step(session_id):
+					return true
+				battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_DEFEAT", {"target": amb_enemy.display_name}), COLOR_VICTORY)
+			if get_alive_enemy_indices().is_empty():
+				if not await _wait_log_step(session_id):
+					return true
+				_finish_victory(session_id)
+				return true
+
+		ActionType.DISARM, ActionType.STEAL:
+			var st_target_idx: int = int(cmd.get("target_index", -1))
+			if st_target_idx < 0 or st_target_idx >= enemies.size() or not enemies[st_target_idx].is_alive():
+				var rem_s: Array[int] = get_alive_enemy_indices()
+				if rem_s.is_empty():
+					return false
+				st_target_idx = rem_s[0]
+			var st_enemy_inst: EnemyInstance = enemies[st_target_idx]
+			var thief_u: CombatUnit = combat_engine.get_unit_by_id(ally.id if not ally.id.is_empty() else ("ally_%d" % member_idx))
+			var tgt_u: CombatUnit = combat_engine.enemy_units[st_target_idx] if st_target_idx < combat_engine.enemy_units.size() else null
+			battle_log_cleared.emit()
+			battle_log_line.emit(ally.display_name, COLOR_LOG_ACTOR)
+			if not await _wait_log_step(session_id):
+				return true
+			if tgt_u != null and not tgt_u.equipment_unlocked:
+				var d_res: Dictionary = combat_engine.steal_sys.attempt_disarm(thief_u, tgt_u, combat_engine.rng)
+				var d_key: String = "COMBAT_LOG_DISARM_OK" if bool(d_res.get("success", false)) else "COMBAT_LOG_DISARM_FAIL"
+				var d_msg: String = LocalizationManager.t(d_key, {"target": st_enemy_inst.display_name})
+				battle_log_line.emit(d_msg, COLOR_ALLY_ACTION)
+				_log(d_msg, COLOR_ALLY_ACTION)
+			elif tgt_u != null:
+				var s_res: Dictionary = combat_engine.steal_sys.attempt_steal(thief_u, tgt_u, party_manager.party_inventory, combat_engine.rng)
+				if bool(s_res.get("success", false)):
+					var s_msg: String = LocalizationManager.t("COMBAT_LOG_STEAL_OK", {
+						"target": st_enemy_inst.display_name,
+						"item": String(s_res.get("item_id", "")),
+					})
+					battle_log_line.emit(s_msg, COLOR_VICTORY)
+					_log(s_msg, COLOR_VICTORY)
+				else:
+					var sf_msg: String = LocalizationManager.t("COMBAT_LOG_STEAL_FAIL", {"target": st_enemy_inst.display_name})
+					battle_log_line.emit(sf_msg, COLOR_ALLY_ACTION)
+					_log(sf_msg, COLOR_ALLY_ACTION)
 
 	return false
 
@@ -761,7 +971,6 @@ func _execute_ally_skill(ally: CharacterData, cmd: Dictionary, session_id: int) 
 					return true
 
 		SkillData.EffectType.HEAL:
-			var members: Array[CharacterData] = party_manager.get_members()
 			if skill.target_type == SkillData.TargetType.ALLY_ALL:
 				var alive_allies: Array[int] = party_manager.get_alive_indices()
 				skill_vfx_requested.emit(skill, true, alive_allies)
@@ -769,8 +978,10 @@ func _execute_ally_skill(ally: CharacterData, cmd: Dictionary, session_id: int) 
 					return true
 
 				for a_idx: int in alive_allies:
-					members[a_idx].heal_hp(skill.power)
-					ally_healed.emit(a_idx, skill.power)
+					var heal_member: CharacterData = party_manager.get_member_at(a_idx)
+					if heal_member != null:
+						heal_member.heal_hp(skill.power)
+						ally_healed.emit(a_idx, skill.power)
 
 				party_manager.party_updated.emit()
 				combat_state_changed.emit()
@@ -788,7 +999,8 @@ func _execute_ally_skill(ally: CharacterData, cmd: Dictionary, session_id: int) 
 					return true
 			else:
 				var target_idx: int = int(cmd.get("target_index", -1))
-				if target_idx < 0 or target_idx >= members.size() or not members[target_idx].is_alive():
+				var single_check: CharacterData = party_manager.get_member_at(target_idx)
+				if single_check == null or not single_check.is_alive():
 					var alive_allies: Array[int] = party_manager.get_alive_indices()
 					if alive_allies.is_empty():
 						return false
@@ -799,7 +1011,9 @@ func _execute_ally_skill(ally: CharacterData, cmd: Dictionary, session_id: int) 
 				if not await _wait_vfx_impact(skill.vfx_duration, session_id):
 					return true
 
-				var target_ally: CharacterData = members[target_idx]
+				var target_ally: CharacterData = party_manager.get_member_at(target_idx)
+				if target_ally == null:
+					return false
 				target_ally.heal_hp(skill.power)
 				party_manager.party_updated.emit()
 				ally_healed.emit(target_idx, skill.power)
@@ -835,16 +1049,18 @@ func _execute_enemy_turn(enemy_idx: int, planned_ally_idx: int, session_id: int)
 	if not enemy.is_alive():
 		return false
 
-	var members: Array[CharacterData] = party_manager.get_members()
 	var target_idx: int = planned_ally_idx
-	if target_idx < 0 or target_idx >= members.size() or not members[target_idx].is_alive():
+	var planned_ally: CharacterData = party_manager.get_member_at(target_idx)
+	if planned_ally == null or not planned_ally.is_alive():
 		var alive_allies: Array[int] = party_manager.get_alive_indices()
 		if alive_allies.is_empty():
 			_finish_defeat(session_id)
 			return true
 		target_idx = alive_allies[randi() % alive_allies.size()]
 
-	var target_ally: CharacterData = members[target_idx]
+	var target_ally: CharacterData = party_manager.get_member_at(target_idx)
+	if target_ally == null:
+		return false
 
 	# 1. 행동자 이름
 	battle_log_cleared.emit()
@@ -971,7 +1187,8 @@ func _finish_defeat(session_id: int) -> void:
 		if not is_inside_tree() or _combat_session_id != session_id:
 			return
 
-	# 전멸 시 마을로 이송 (여관에서 무료 긴급 회복·부활 가능)
+	# C11: 전멸 시 필드 진입 직전 스냅샷 복원 훅 호출 (스냅샷 미존재 시 기존 마을 이송 폴백 유지)
+	on_party_wiped()
 	await _complete_combat_exit("defeat", GameState.Mode.TOWN)
 
 

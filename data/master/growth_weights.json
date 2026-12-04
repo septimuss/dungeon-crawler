@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "race_class_hp_modifiers": {
+    "origin_01:class_01": 1.05,
+    "origin_02:class_01": 0.95,
+    "origin_01:class_02": 1.1,
+    "origin_02:class_02": 1.0
+  },
+  "exp_tables": {
+    "table_a": {
+      "base": 100,
+      "growth_factor": 1.5,
+      "curve": "quadratic"
+    },
+    "class_fighter": {
+      "base": 100,
+      "growth_factor": 1.45,
+      "curve": "quadratic"
+    },
+    "class_vanguard": {
+      "base": 140,
+      "growth_factor": 1.6,
+      "curve": "quadratic"
+    }
+  }
+}

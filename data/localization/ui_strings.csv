@@ -8,6 +8,109 @@ UI_TOWN_SAVE_NONE,세이브: 없음,Save: None
 UI_TOWN_DEPART_TO,{dungeon} 출발,Enter {dungeon}
 UI_TOWN_INN,여관 숙박 ({cost} GOLD),Stay at Inn ({cost} GOLD)
 UI_TOWN_INN_FREE,여관 숙박 (무료 긴급 치료),Stay at Inn (Free Rescue)
+UI_TOWN_MENU_TAVERN,주점,Tavern
+UI_TOWN_MENU_INN,여관,Inn
+UI_TOWN_MENU_CONFIG,설정,Config
+UI_TOWN_MENU_WORLD_MAP,월드맵,World Map
+UI_TOWN_HINT_BAR,W/S: 메뉴 | Enter: 확인 | Space: 뒤로 | P: 디버그 바,W/S: Menu | Enter: Confirm | Space: Back | P: Debug Bar
+UI_TAVERN_NAME,모험가 주점,Adventurer's Tavern
+UI_TAVERN_MENU_ADD,파티 추가,Add Member
+UI_TAVERN_MENU_REMOVE,대기,Leave Party
+UI_TAVERN_MENU_STATUS,상태,Status
+UI_TAVERN_MENU_JOB,전직,Class Change
+UI_TAVERN_MENU_GROWTH,성장,Growth (BP)
+UI_TAVERN_ADD_COL_NAME,이름,Name
+UI_TAVERN_ADD_COL_CLASS,직업,Class
+UI_TAVERN_ADD_COL_LV,Lv,Lv
+UI_TAVERN_ADD_FULL,"파티가 이미 최대 인원(6명)입니다.\n기존 파티원을 대기로 보낸 뒤 추가하세요.","Party is already full (6/6).\nSend a member to reserve first."
+UI_TAVERN_RESERVE_EMPTY,대기 중인 모험가가 없습니다.,No adventurers waiting in reserve.
+UI_TAVERN_ADD_LIST_HINT,W/S: 선택 | Enter: 빈 슬롯 선택 | Space: 뒤로,W/S: Select | Enter: Choose Slot | Space: Back
+UI_TAVERN_ADD_SLOT_HINT,하단 빈 슬롯 선택 (A/D: 이동 | Enter: 편입 | Space: 취소),Select empty slot below (A/D: Move | Enter: Join | Space: Cancel)
+UI_TAVERN_EMPTY_SLOT,빈 슬롯,EMPTY
+UI_TAVERN_REMOVE_PROMPT,[대기] 이탈시킬 파티원을 선택하세요 (A/D: 이동 | Enter: 즉시 이탈 | Space: 뒤로),[Leave] Select member to send to reserve (A/D: Move | Enter: Leave | Space: Back)
+UI_TAVERN_REMOVE_MIN_GUARD,"파티에는 최소 1명의 모험가가 필요합니다.\n마지막 파티원은 이탈할 수 없습니다.","At least 1 adventurer must remain in the party.\nCannot remove the last member."
+UI_TAVERN_STATUS_PROMPT,[상태] 확인할 파티원을 선택하세요 (A/D: 이동 | Enter: 열람 | Space: 뒤로),[Status] Select member to inspect (A/D: Move | Enter: Inspect | Space: Back)
+UI_TAVERN_JOB_PROMPT,[전직] 전직할 파티원을 선택하세요 (A/D: 이동 | Enter: 전직 화면 | Space: 뒤로),[Class Change] Select member (A/D: Move | Enter: Open | Space: Back)
+UI_TAVERN_GROWTH_PROMPT,[성장] BP를 배분할 파티원을 선택하세요 (A/D: 이동 | Enter: 성장 화면 | Space: 뒤로),[Growth] Select member to allocate BP (A/D: Move | Enter: Open | Space: Back)
+UI_TAVERN_STATUS_SPELLS,스펠,Spells
+UI_TAVERN_STATUS_EQUIP,장비,Equipment
+UI_PIP_LEGEND_JOB,■ 보유   ▲ 부족   □ 빈 칸,■ Current   ▲ Needed   □ Empty
+UI_PIP_LEGEND_GROWTH,■ 기존   ◆ 증가   □ 빈 칸,■ Base   ◆ Added   □ Empty
+UI_TAVERN_JOB_LIST_TITLE,전직 가능 직업 목록,Available Classes
+UI_TAVERN_JOB_CONFIRM,"{name}을(를) {class_name}(으)로 전직하시겠습니까?\nLv → 1 / MHP 유지 ({mhp}) / 스탯 종족 초기치 복원\n전직 횟수: {cur} → {next}","Change {name}'s class to {class_name}?\nLv -> 1 / Keep MHP ({mhp}) / Reset stats to race base\nChanges: {cur} -> {next}"
+UI_TAVERN_GROWTH_PANEL_TITLE,BP 스탯 배분 (잔여 BP: {bp}),Allocate BP (Remaining BP: {bp})
+UI_TAVERN_GROWTH_HINT,W/S: 스탯 선택 | A/D: -1 / +1 BP | Enter: 확정 | Space: 취소,W/S: Stat | A/D: -1 / +1 BP | Enter: Confirm | Space: Cancel
+UI_TAVERN_GROWTH_COMMIT_OK,{name}의 스탯 배분을 확정했습니다! (사용 BP: {spent}),Confirmed stat allocation for {name}! (BP spent: {spent})
+UI_TAVERN_GROWTH_NO_CHANGE,배분할 BP를 먼저 증감하세요 (D/→: +1 BP).,Adjust BP first before confirming (D/Right: +1 BP).
+UI_POPUP_OK,확인,OK
+UI_POPUP_YES,예,Yes
+UI_POPUP_NO,아니오,No
+UI_RESET_CONFIRM_MSG,"파티, 대기 로스터, 골드, 탐험 및 이벤트 기록을\n초기 상태로 되돌리시겠습니까?","Reset party, reserve roster, gold, map, and events\nto the initial new game state?"
+UI_DEBUG_TARGET,대상: {name},Target: {name}
+UI_TOWN_PARTY_MANAGE,파티 / 캐릭터 관리,Party & Characters
+UI_PM_TITLE,파티 / 캐릭터 관리,Party & Character Management
+UI_PM_HINT,WASD/방향키: 이동 | A/D: 탭·옵션 | Enter: 확정 | Space: 뒤로/닫기 | F1: 디버그,WASD/Arrows: Move | A/D: Tab/Option | Enter: Confirm | Space: Back/Close | F1: Debug
+UI_PM_TAB_STATUS,1. 상태,1. Status
+UI_PM_TAB_GROWTH,2. 성장/전직,2. Growth/Class
+UI_PM_TAB_PARTY,3. 파티 편성,3. Party
+UI_PM_ROW_FRONT,[전열],[F]
+UI_PM_ROW_BACK,[후열],[B]
+UI_PM_STATUS_BASIC,기본 정보,Basic Info
+UI_PM_STATUS_IDENTITY,종족: {race} | 직업: {class_name} ({tier}),Race: {race} | Class: {class_name} ({tier})
+UI_PM_STATUS_LV_EXP,레벨: Lv.{level} | EXP: {exp} / {next_exp} | 잔여 BP: {bp},Level: Lv.{level} | EXP: {exp} / {next_exp} | Unspent BP: {bp}
+UI_PM_STATUS_HP_LIFE,HP: {hp} / {mhp} | 상태: {life},HP: {hp} / {mhp} | State: {life}
+UI_PM_STATUS_META,성향: {alignment} | 성별: {gender} | 태그: {tags},Alignment: {alignment} | Gender: {gender} | Tags: {tags}
+UI_PM_STATUS_INNOCENT,"전직 이력: 무전직 (이노센트, 0회)",Class Changes: Innocent (0)
+UI_PM_STATUS_CHANGES,전직 이력: {count}회,Class Changes: {count}
+UI_PM_STATUS_STATS_HEADER,6축 스탯 (현재 / 종족 상한),6-Axis Stats (Current / Race Cap)
+UI_PM_STATUS_SPELLS_HEADER,계통별 주문 슬롯 (1~7단계),Spell Slots by School (Tier 1-7)
+UI_PM_NONE,없음,None
+UI_PM_CLASS_PREVIEW,미리보기: Lv → 1 | MHP 유지 ({mhp}) | 스탯 → 종족 초기치 복원 | 전직 횟수 {cur} → {next},Preview: Lv -> 1 | Keep MHP ({mhp}) | Stats -> Race Base | Changes {cur} -> {next}
+UI_PM_PARTY_HEADER,파티 편성 ({count} / {max}인) — 전열(1~3) / 후열(4~6),Party Formation ({count} / {max}) — Front(1-3) / Back(4-6)
+UI_PM_PARTY_SWAP,순서 교체 (전열/후열 변경),Swap Position (Front/Back)
+UI_PM_PARTY_SWAP_PROMPT,대상 슬롯을 선택해 {name}과(와) 위치를 교체하세요. (Enter: 교체 / Space: 취소),Select target slot to swap with {name}. (Enter: Swap / Space: Cancel)
+UI_PM_PARTY_SWAP_DONE,{a}와(과) {b}의 위치를 교체했습니다.,Swapped positions of {a} and {b}.
+UI_PM_PARTY_REMOVE,선택 파티원 제거,Remove Selected Member
+UI_PM_PARTY_REMOVE_LOCKED,선택 파티원 제거 (최소 1인 유지 필요),Remove Member (Min 1 required)
+UI_PM_PARTY_REMOVE_DONE,{name}을(를) 파티에서 제외했습니다.,Removed {name} from the party.
+UI_PM_PARTY_ADD,신규 캐릭터 생성 (+파티 추가),Create New Character (+Add)
+UI_PM_PARTY_ADD_FULL,신규 캐릭터 생성 (최대 6인 도달),Create New Character (Party Full 6/6)
+UI_PM_CREATE_HEADER,"신규 캐릭터 생성 (초기 BP = 0, 종족 기본 스탯 시작)","Create Character (Initial BP = 0, Race Base Stats)"
+UI_PM_CREATE_RACE,종족: < {value} >,Race: < {value} >
+UI_PM_CREATE_CLASS,직업: < {value} ({tier}) >,Class: < {value} ({tier}) >
+UI_PM_CREATE_ALIGNMENT,성향: < {value} >,Alignment: < {value} >
+UI_PM_CREATE_GENDER,성별: < {value} >,Gender: < {value} >
+UI_PM_CREATE_NAME_LABEL,이름:,Name:
+UI_PM_CREATE_DEFAULT_NAME,모험가 {num},Adventurer {num}
+UI_PM_CREATE_PREVIEW,초기 6축 스탯: {stats} | 초기 BP: 0,Base 6-Axis Stats: {stats} | Initial BP: 0
+UI_PM_CREATE_CONFIRM,캐릭터 생성 확정,Confirm Character Creation
+UI_PM_CREATE_OK,{name} ({race} / {class_name})이(가) 파티에 합류했습니다!,{name} ({race} / {class_name}) joined the party!
+UI_PM_CREATE_FAIL,캐릭터를 생성할 수 없습니다. 조건 또는 파티 인원 상한을 확인하세요.,Cannot create character. Check requirements or max party size.
+UI_PM_DEBUG_TITLE,[DEBUG],[DEBUG]
+UI_PM_DEBUG_EXP,EXP +1000,EXP +1000
+UI_PM_DEBUG_DRAIN,레벨 -1 (드레인),Level -1 (Drain)
+UI_PM_DEBUG_LIFE,사망 / 부활 토글,Toggle Dead / Alive
+UI_PM_DEBUG_EXP_DONE,[디버그] {name} EXP +1000 (현재 {exp}),[Debug] {name} EXP +1000 (Now {exp})
+UI_PM_DEBUG_DRAIN_DONE,[디버그] {name} 레벨 드레인: Lv.{old_lv} → Lv.{new_lv} (EXP {exp}),[Debug] {name} Level Drain: Lv.{old_lv} -> Lv.{new_lv} (EXP {exp})
+UI_PM_DEBUG_DEAD_DONE,[디버그] {name} 상태 전환 → 사망 (DEAD),[Debug] {name} state -> DEAD
+UI_PM_DEBUG_REVIVE_DONE,"[디버그] {name} 상태 전환 → 생존 (ALIVE, HP {hp})","[Debug] {name} state -> ALIVE (HP {hp})"
+UI_GROWTH_MEMBERS,파티원 목록,Party Members
+UI_GROWTH_STATS_HEADER,6축 스탯 배분 (잔여 BP: {bp}),6-Axis Stats (Unspent BP: {bp})
+UI_GROWTH_CLASS_HEADER,전직 목록 (현재: {class_name} / 전직 {count}회),Class Change (Current: {class_name} / Changes: {count})
+UI_GROWTH_BP_ALLOC_OK,{name}의 {stat} 스탯이 {value}(으)로 상승했습니다!,{name}'s {stat} increased to {value}!
+UI_GROWTH_BP_ALLOC_FAIL,BP가 부족하거나 해당 스탯이 상한에 도달했습니다.,Not enough BP or stat cap reached.
+UI_GROWTH_CLASS_OK,"{name}이(가) {class_name}(으)로 전직했습니다! (Lv.1, MHP 유지)","{name} changed class to {class_name}! (Lv.1, MHP kept)"
+UI_GROWTH_CLASS_FAIL,전직 조건을 충족하지 못했습니다: {reason},Class change requirements not met: {reason}
+UI_GROWTH_STAT_ROW,{stat}: {value} / {cap}  [+1 BP],{stat}: {value} / {cap}  [+1 BP]
+UI_GROWTH_STAT_MAX,{stat}: {value} / {cap}  [MAX],{stat}: {value} / {cap}  [MAX]
+UI_GROWTH_CLASS_CURRENT,[현재] {class_name} ({tier}),[Current] {class_name} ({tier})
+UI_GROWTH_CLASS_AVAIL,[전직 가능] {class_name} ({tier}),[Available] {class_name} ({tier})
+UI_GROWTH_CLASS_LOCKED,[불가] {class_name} ({tier}) — {reason},[Locked] {class_name} ({tier}) — {reason}
+UI_GROWTH_REASON_SAME,현재 직업,Current class
+UI_GROWTH_REASON_ALIGN,성향 불일치,Alignment mismatch
+UI_GROWTH_REASON_GENDER,성별 불일치,Gender mismatch
+UI_GROWTH_REASON_TAG,태그 부족 ({tag}),Missing tag ({tag})
+UI_GROWTH_REASON_STAT,{stat} {cur}/{req},{stat} {cur}/{req}
 UI_TOWN_SAVE,저장하기,Save Game
 UI_TOWN_LOAD,불러오기,Load Game
 UI_TOWN_RESET,새 게임 (초기화),New Game (Reset)
@@ -38,6 +141,12 @@ UI_CMD_SKILL,스킬,Skill
 UI_CMD_DEFEND,방어,Defend
 UI_CMD_FLEE,도주,Flee
 UI_CMD_CANCEL,취소,Cancel
+UI_CMD_HIDE,숨기,Hide
+UI_CMD_AMBUSH,기습,Ambush
+UI_CMD_DISARM,장비해제,Disarm
+UI_CMD_STEAL,훔치기,Steal
+UI_CMD_REPEAT,리피트,Repeat
+UI_CMD_AUTO_ATTACK,자동 공격,Auto Attack
 UI_CMD_ACTION_FALLBACK,행동,Action
 UI_SKILL_MP_LACK,MP가 부족합니다. (Space: 돌아가기),Not enough MP. (Space: Back)
 COMBAT_ENCOUNTER_BANNER,적과 조우했습니다!,Enemies encountered!
@@ -70,6 +179,30 @@ COMBAT_DETAIL_FLEE_FAIL,{actor}의 도주 시도... 실패했습니다!,{actor} 
 COMBAT_DETAIL_MP_LACK,{actor}의 {skill}... MP 부족으로 실패했습니다.,{actor}'s {skill} failed due to insufficient MP.
 COMBAT_DETAIL_VICTORY,"전투에서 승리했습니다! 생존 파티원 각자 경험치 +{per_member}, 골드 +{gold} GOLD 획득 (총 {exp} EXP).","Victory! Each survivor gains +{per_member} EXP and +{gold} GOLD (Total {exp} EXP)."
 COMBAT_DETAIL_WIPEOUT,파티가 전멸했습니다! 구조대에 의해 마을로 이송됩니다.,The party was wiped out! Evacuated back to town.
+COMBAT_STATUS_SLEEP,수면,Sleep
+COMBAT_STATUS_POISON,맹독,Poison
+COMBAT_STATUS_PARALYZE,마비,Paralyze
+COMBAT_STATUS_SILENCE,침묵,Silence
+COMBAT_STATUS_CONFUSE,혼란,Confuse
+COMBAT_STATUS_CHARM,매료,Charm
+COMBAT_STATUS_PETRIFY,석화,Petrify
+COMBAT_STATUS_FEAR,공포,Fear
+COMBAT_AMBUSH_ALLY,선제 공격! 아군이 먼저 행동합니다!,Preemptive Strike! Allies act first!
+COMBAT_AMBUSH_ENEMY,적의 기습! 방어 태세를 갖추지 못했습니다!,Enemy Ambush! Caught off guard!
+COMBAT_LOG_HIDE_OK,{actor}은(는) 그림자 속으로 숨었습니다.,{actor} hid in the shadows.
+COMBAT_LOG_HIDE_FAIL,{actor}의 숨기 실패.,{actor} failed to hide.
+COMBAT_LOG_AMBUSH,{actor}의 기습 공격!,{actor} strikes from ambush!
+COMBAT_LOG_DISARM_OK,{target}의 장비 잠금을 해제했습니다!,Disarmed {target}'s equipment!
+COMBAT_LOG_DISARM_FAIL,{target}의 장비 해제 실패.,Failed to disarm {target}.
+COMBAT_LOG_STEAL_OK,{target}에게서 {item}을(를) 훔쳤습니다!,Stole {item} from {target}!
+COMBAT_LOG_STEAL_FAIL,{target}에게서 훔치지 못했습니다.,Failed to steal from {target}.
+COMBAT_LOG_MISS,빗나감,Miss
+COMBAT_LOG_IMMUNE,무효,Immune
+COMBAT_LOG_ABSORB,{heal} 흡수,Absorbed {heal}
+COMBAT_LOG_BARRIER_BLOCK,{target}의 장벽이 {type}을(를) 막았습니다!,{target}'s barrier blocked {type}!
+COMBAT_LOG_SUMMON_JOIN,소환수 {name}이(가) 전장에 합류했습니다!,Summoned {name} joined the battle!
+COMBAT_LOG_SUMMON_GONE,소환수 {name}이(가) 소멸했습니다.,Summoned {name} vanished.
+COMBAT_LOG_WIPE_RESTORE,파티가 전멸했습니다. 던전 진입 직전 상태로 복원합니다.,Party wiped out. Restoring pre-entry snapshot.
 EVENT_ENTER_FLOOR,{floor}에 입장했습니다.,Entered {floor}.
 EVENT_DOOR_OPEN,문을 열고 지나갑니다.,Opened the door and passed through.
 EVENT_STAIRS_MOVE,계단을 이용해 {floor}(으)로 이동했습니다.,Used the stairs to reach {floor}.

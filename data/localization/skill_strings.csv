@@ -7,3 +7,7 @@ SKILL_HEAL_NAME,치유,Heal
 SKILL_HEAL_DESC,생존한 아군 1명의 HP를 20 회복한다.,Restores 20 HP to 1 living ally.
 SKILL_PARTY_HEAL_NAME,전체 치유,Party Heal
 SKILL_PARTY_HEAL_DESC,생존한 아군 전체의 HP를 14 회복한다.,Restores 14 HP to all living allies.
+SKILL_PHYS_MASTERY_NAME,물리 숙련,Physical Mastery
+SKILL_PHYS_MASTERY_DESC,레벨에 비례해 물리 공격력을 강화하는 패시브 기술.,Passive skill that increases physical attack scaling with level.
+SKILL_BASIC_STRIKE_NAME,기본 강격,Basic Strike
+SKILL_BASIC_STRIKE_DESC,적 1체에게 안정적인 물리 타격을 가한다.,Deals a steady physical strike to 1 enemy.

@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "origin_01",
+      "name_key": "RACE_ORIGIN_01_NAME",
+      "unlock_flag": "",
+      "exp_table_id": "table_a",
+      "base_ac": 10,
+      "base_stats": {
+        "str": 9,
+        "int": 8,
+        "pie": 8,
+        "vit": 9,
+        "agi": 8,
+        "luc": 8
+      },
+      "max_increase_stats": {
+        "str": 10,
+        "int": 10,
+        "pie": 10,
+        "vit": 10,
+        "agi": 10,
+        "luc": 10
+      },
+      "hp_weight": 1.0,
+      "spell_resist": 0,
+      "status_resist_base_pct": 5,
+      "status_recovery_pct": 10,
+      "tags": [
+        "humanoid"
+      ],
+      "passive_skill_ids": [
+        "skill_phys_mastery"
+      ]
+    },
+    {
+      "id": "origin_02",
+      "name_key": "RACE_ORIGIN_02_NAME",
+      "unlock_flag": "",
+      "exp_table_id": "table_a",
+      "base_ac": 9,
+      "base_stats": {
+        "str": 7,
+        "int": 11,
+        "pie": 10,
+        "vit": 7,
+        "agi": 10,
+        "luc": 9
+      },
+      "max_increase_stats": {
+        "str": 9,
+        "int": 11,
+        "pie": 11,
+        "vit": 9,
+        "agi": 11,
+        "luc": 10
+      },
+      "hp_weight": 0.85,
+      "spell_resist": 10,
+      "status_resist_base_pct": 10,
+      "status_recovery_pct": 15,
+      "tags": [
+        "humanoid",
+        "arcane_affinity"
+      ],
+      "passive_skill_ids": []
+    }
+  ]
+}

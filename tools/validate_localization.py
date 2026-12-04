@@ -16,10 +16,11 @@ from pathlib import Path
 ROOT_DIR = Path(__file__).resolve().parent.parent
 LOCALIZATION_DIR = ROOT_DIR / "data" / "localization"
 DIALOGS_DIR = ROOT_DIR / "data" / "dialogs"
+MASTER_DIR = ROOT_DIR / "data" / "master"
 
 FILE_PREFIX_RULES: dict[str, tuple[str, ...]] = {
     "monster_strings.csv": ("MONSTER_",),
-    "character_strings.csv": ("NPC_", "CHAR_", "CLASS_"),
+    "character_strings.csv": ("NPC_", "CHAR_", "CLASS_", "RACE_", "ALIGNMENT_", "GENDER_"),
     "world_strings.csv": ("TOWN_", "DUNGEON_", "EVENT_"),
     "skill_strings.csv": ("SKILL_",),
     "ui_strings.csv": ("UI_", "COMBAT_", "EVENT_"),
@@ -297,10 +298,49 @@ def validate_dialog_files(all_keys: dict[str, Path], errors: list[str]) -> int:
     return len(dialog_files)
 
 
+def validate_master_files(all_keys: dict[str, Path], errors: list[str]) -> int:
+    if not MASTER_DIR.exists():
+        return 0
+
+    master_files = sorted(MASTER_DIR.glob("*.json"))
+    key_fields = ("name_key", "desc_key", "short_key")
+
+    for json_path in master_files:
+        rel_path = json_path.relative_to(ROOT_DIR).as_posix()
+        try:
+            with json_path.open("r", encoding="utf-8") as f:
+                doc = json.load(f)
+        except json.JSONDecodeError as exc:
+            errors.append(f"{rel_path}: JSON parse error: {exc}")
+            continue
+
+        if not isinstance(doc, dict):
+            continue
+
+        items = doc.get("items")
+        if not isinstance(items, list):
+            continue
+
+        for idx, item in enumerate(items):
+            if not isinstance(item, dict):
+                continue
+            item_id = item.get("id", f"index_{idx}")
+            for field in key_fields:
+                val = item.get(field)
+                if isinstance(val, str) and val.strip():
+                    if val not in all_keys:
+                        errors.append(
+                            f"{rel_path} item '{item_id}': {field} '{val}' not found in localization CSVs."
+                        )
+
+    return len(master_files)
+
+
 def main() -> int:
     errors: list[str] = []
     all_keys, csv_count = validate_csv_files(errors)
     dialog_count = validate_dialog_files(all_keys, errors)
+    master_count = validate_master_files(all_keys, errors)
 
     if errors:
         print(f"FAILED: Found {len(errors)} localization error(s):", file=sys.stderr)
@@ -308,7 +348,10 @@ def main() -> int:
             print(f"  - {err}", file=sys.stderr)
         return 1
 
-    print(f"OK: Checked {len(all_keys)} string keys across {csv_count} CSV files and {dialog_count} dialog files.")
+    print(
+        f"OK: Checked {len(all_keys)} string keys across {csv_count} CSV files, "
+        f"{dialog_count} dialog files, and {master_count} master files."
+    )
     return 0
 
 

@@ -1,0 +1,420 @@
+class_name DataDB
+extends RefCounted
+
+## 세계관 비의존 추상 마스터 데이터 DB.
+## res://data/master/*.json 7개 테이블을 로드하여 O(1) ID 조회 및 참조 무결성 검증을 제공한다.
+## SceneTree에 의존하지 않는 순수 RefCounted 클래스로, 헤드리스 단위 테스트에서 독립 실행 가능하다.
+
+const DEFAULT_BASE_DIR: String = "res://data/master"
+const STAT_KEYS: Array[String] = ["str", "int", "pie", "vit", "agi", "luc"]
+const VALID_TIER_TAGS: Array[String] = ["basic", "advanced"]
+
+var _races: Dictionary = {}
+var _classes: Dictionary = {}
+var _skills: Dictionary = {}
+var _alignments: Dictionary = {}
+var _genders: Dictionary = {}
+var _growth_weights: Dictionary = {}
+var _monsters_combat: Dictionary = {}
+var _is_loaded: bool = false
+
+
+func is_loaded() -> bool:
+	return _is_loaded
+
+
+func clear() -> void:
+	_races.clear()
+	_classes.clear()
+	_skills.clear()
+	_alignments.clear()
+	_genders.clear()
+	_growth_weights.clear()
+	_monsters_combat.clear()
+	_is_loaded = false
+
+
+func load_all(base_dir: String = DEFAULT_BASE_DIR) -> Error:
+	clear()
+	var dir_prefix: String = base_dir.trim_suffix("/")
+
+	var err: Error = _load_items_table("%s/alignments.json" % dir_prefix, _alignments)
+	if err != OK:
+		return err
+
+	err = _load_items_table("%s/genders.json" % dir_prefix, _genders)
+	if err != OK:
+		return err
+
+	err = _load_items_table("%s/skills.json" % dir_prefix, _skills)
+	if err != OK:
+		return err
+
+	err = _load_items_table("%s/races.json" % dir_prefix, _races)
+	if err != OK:
+		return err
+
+	err = _load_items_table("%s/classes.json" % dir_prefix, _classes)
+	if err != OK:
+		return err
+
+	err = _load_items_table("%s/monsters_combat.json" % dir_prefix, _monsters_combat)
+	if err != OK:
+		return err
+
+	var gw_doc: Variant = _parse_json_file("%s/growth_weights.json" % dir_prefix)
+	if not (gw_doc is Dictionary):
+		return ERR_PARSE_ERROR
+	_growth_weights = (gw_doc as Dictionary).duplicate(true)
+
+	_is_loaded = true
+	return OK
+
+
+## 인메모리 테이블 직접 주입 (단위 테스트 및 동적 검증용).
+func load_from_dicts(tables: Dictionary) -> void:
+	clear()
+	_index_raw_table(tables.get("alignments", []), _alignments)
+	_index_raw_table(tables.get("genders", []), _genders)
+	_index_raw_table(tables.get("skills", []), _skills)
+	_index_raw_table(tables.get("races", []), _races)
+	_index_raw_table(tables.get("classes", []), _classes)
+	_index_raw_table(tables.get("monsters_combat", []), _monsters_combat)
+	var gw_raw: Variant = tables.get("growth_weights", {})
+	if gw_raw is Dictionary:
+		_growth_weights = (gw_raw as Dictionary).duplicate(true)
+	_is_loaded = true
+
+
+func get_race(id: String) -> Dictionary:
+	return _lookup(_races, "races", id)
+
+
+func get_class_def(id: String) -> Dictionary:
+	return _lookup(_classes, "classes", id)
+
+
+func get_skill(id: String) -> Dictionary:
+	return _lookup(_skills, "skills", id)
+
+
+func get_alignment(id: String) -> Dictionary:
+	return _lookup(_alignments, "alignments", id)
+
+
+func get_gender(id: String) -> Dictionary:
+	return _lookup(_genders, "genders", id)
+
+
+func get_monster_combat(id: String) -> Dictionary:
+	return _lookup(_monsters_combat, "monsters_combat", id)
+
+
+func get_growth_weights() -> Dictionary:
+	return _growth_weights
+
+
+func get_exp_table(table_id: String) -> Dictionary:
+	var exp_tables: Variant = _growth_weights.get("exp_tables", {})
+	if exp_tables is Dictionary and (exp_tables as Dictionary).has(table_id):
+		var entry: Variant = (exp_tables as Dictionary)[table_id]
+		if entry is Dictionary:
+			return entry as Dictionary
+	push_warning("DataDB: 존재하지 않는 EXP 테이블 ID입니다: '%s'" % table_id)
+	return {}
+
+
+func get_hp_weight_modifier(race_id: String, class_id: String) -> float:
+	var modifiers: Variant = _growth_weights.get("race_class_hp_modifiers", {})
+	if modifiers is Dictionary:
+		var combo_key: String = "%s:%s" % [race_id, class_id]
+		if (modifiers as Dictionary).has(combo_key):
+			return float((modifiers as Dictionary)[combo_key])
+	return 1.0
+
+
+func get_all_races() -> Array[Dictionary]:
+	return _values_as_array(_races)
+
+
+func get_all_classes() -> Array[Dictionary]:
+	return _values_as_array(_classes)
+
+
+func get_all_skills() -> Array[Dictionary]:
+	return _values_as_array(_skills)
+
+
+func get_all_alignments() -> Array[Dictionary]:
+	return _values_as_array(_alignments)
+
+
+func get_all_genders() -> Array[Dictionary]:
+	return _values_as_array(_genders)
+
+
+func get_all_monsters_combat() -> Array[Dictionary]:
+	return _values_as_array(_monsters_combat)
+
+
+## 전체 마스터 테이블의 스키마 필수 키 및 참조 무결성을 검증하고 에러 목록을 반환한다 (0건이면 정상).
+func validate_all() -> Array[String]:
+	var errors: Array[String] = []
+
+	_validate_alignments(errors)
+	_validate_genders(errors)
+	_validate_skills(errors)
+	_validate_races(errors)
+	_validate_classes(errors)
+	_validate_monsters_combat(errors)
+	_validate_growth_weights(errors)
+
+	return errors
+
+
+func _validate_alignments(errors: Array[String]) -> void:
+	for id: Variant in _alignments.keys():
+		var entry: Dictionary = _alignments[id] as Dictionary
+		_require_non_empty_string(entry, "id", "alignments[%s]" % str(id), errors)
+		_require_non_empty_string(entry, "name_key", "alignments[%s]" % str(id), errors)
+		_require_non_empty_string(entry, "short_key", "alignments[%s]" % str(id), errors)
+
+
+func _validate_genders(errors: Array[String]) -> void:
+	for id: Variant in _genders.keys():
+		var entry: Dictionary = _genders[id] as Dictionary
+		_require_non_empty_string(entry, "id", "genders[%s]" % str(id), errors)
+		_require_non_empty_string(entry, "name_key", "genders[%s]" % str(id), errors)
+
+
+func _validate_skills(errors: Array[String]) -> void:
+	for id: Variant in _skills.keys():
+		var ctx: String = "skills[%s]" % str(id)
+		var entry: Dictionary = _skills[id] as Dictionary
+		_require_non_empty_string(entry, "id", ctx, errors)
+		_require_non_empty_string(entry, "name_key", ctx, errors)
+		_require_non_empty_string(entry, "desc_key", ctx, errors)
+		_require_non_empty_string(entry, "trigger_phase", ctx, errors)
+		if not entry.has("unlock_lv"):
+			errors.append("%s: missing required key 'unlock_lv'." % ctx)
+		if not entry.has("modifiers") or not (entry["modifiers"] is Array):
+			errors.append("%s: missing or invalid 'modifiers' array." % ctx)
+
+
+func _validate_races(errors: Array[String]) -> void:
+	var exp_tables: Dictionary = _get_exp_tables_dict()
+
+	for id: Variant in _races.keys():
+		var ctx: String = "races[%s]" % str(id)
+		var entry: Dictionary = _races[id] as Dictionary
+		_require_non_empty_string(entry, "id", ctx, errors)
+		_require_non_empty_string(entry, "name_key", ctx, errors)
+		_require_non_empty_string(entry, "exp_table_id", ctx, errors)
+
+		if not entry.has("base_ac"):
+			errors.append("%s: missing required key 'base_ac'." % ctx)
+		if not entry.has("hp_weight"):
+			errors.append("%s: missing required key 'hp_weight'." % ctx)
+
+		_validate_stat_block(entry.get("base_stats", null), "%s.base_stats" % ctx, errors)
+		_validate_stat_block(entry.get("max_increase_stats", null), "%s.max_increase_stats" % ctx, errors)
+
+		if not entry.has("tags") or not (entry["tags"] is Array):
+			errors.append("%s: missing or invalid 'tags' array." % ctx)
+
+		if not entry.has("passive_skill_ids") or not (entry["passive_skill_ids"] is Array):
+			errors.append("%s: missing or invalid 'passive_skill_ids' array." % ctx)
+		else:
+			for raw_skill_id: Variant in (entry["passive_skill_ids"] as Array):
+				var sk_id: String = String(raw_skill_id)
+				if not _skills.has(sk_id):
+					errors.append("%s: passive_skill_ids references unknown skill '%s'." % [ctx, sk_id])
+
+		var exp_id: String = String(entry.get("exp_table_id", ""))
+		if not exp_id.is_empty() and not exp_tables.is_empty() and not exp_tables.has(exp_id):
+			errors.append("%s: exp_table_id '%s' not found in growth_weights.exp_tables." % [ctx, exp_id])
+
+
+func _validate_classes(errors: Array[String]) -> void:
+	var exp_tables: Dictionary = _get_exp_tables_dict()
+
+	for id: Variant in _classes.keys():
+		var ctx: String = "classes[%s]" % str(id)
+		var entry: Dictionary = _classes[id] as Dictionary
+		_require_non_empty_string(entry, "id", ctx, errors)
+		_require_non_empty_string(entry, "name_key", ctx, errors)
+		_require_non_empty_string(entry, "tier_tag", ctx, errors)
+		_require_non_empty_string(entry, "exp_table_id", ctx, errors)
+
+		var tier_tag: String = String(entry.get("tier_tag", ""))
+		if not tier_tag.is_empty() and not VALID_TIER_TAGS.has(tier_tag):
+			errors.append("%s: invalid tier_tag '%s' (expected 'basic' or 'advanced')." % [ctx, tier_tag])
+
+		var req_stats_raw: Variant = entry.get("req_stats", null)
+		if not (req_stats_raw is Dictionary):
+			errors.append("%s: missing or invalid 'req_stats' dictionary." % ctx)
+		else:
+			var req_stats: Dictionary = req_stats_raw as Dictionary
+			if tier_tag == "basic" and not req_stats.is_empty():
+				errors.append("%s: basic tier class must have empty 'req_stats' (got %s)." % [ctx, str(req_stats)])
+			for stat_key: Variant in req_stats.keys():
+				if not STAT_KEYS.has(String(stat_key)):
+					errors.append("%s.req_stats: unknown stat key '%s'." % [ctx, String(stat_key)])
+
+		# allowed_alignments
+		if not entry.has("allowed_alignments") or not (entry["allowed_alignments"] is Array):
+			errors.append("%s: missing or invalid 'allowed_alignments' array." % ctx)
+		else:
+			for raw_align: Variant in (entry["allowed_alignments"] as Array):
+				var align_id: String = String(raw_align)
+				if align_id != "all" and not _alignments.has(align_id):
+					errors.append("%s: allowed_alignments references unknown alignment '%s'." % [ctx, align_id])
+
+		# allowed_genders
+		if not entry.has("allowed_genders") or not (entry["allowed_genders"] is Array):
+			errors.append("%s: missing or invalid 'allowed_genders' array." % ctx)
+		else:
+			for raw_gender: Variant in (entry["allowed_genders"] as Array):
+				var gender_id: String = String(raw_gender)
+				if gender_id != "all" and not _genders.has(gender_id):
+					errors.append("%s: allowed_genders references unknown gender '%s'." % [ctx, gender_id])
+
+		# base_skill_ids & mastery_skill_ids
+		for field_name: String in ["base_skill_ids", "mastery_skill_ids"]:
+			if not entry.has(field_name) or not (entry[field_name] is Array):
+				errors.append("%s: missing or invalid '%s' array." % [ctx, field_name])
+			else:
+				for raw_sk: Variant in (entry[field_name] as Array):
+					var sk_id: String = String(raw_sk)
+					if not _skills.has(sk_id):
+						errors.append("%s: %s references unknown skill '%s'." % [ctx, field_name, sk_id])
+
+		var exp_id: String = String(entry.get("exp_table_id", ""))
+		if not exp_id.is_empty() and not exp_tables.is_empty() and not exp_tables.has(exp_id):
+			errors.append("%s: exp_table_id '%s' not found in growth_weights.exp_tables." % [ctx, exp_id])
+
+
+func _validate_monsters_combat(errors: Array[String]) -> void:
+	for id: Variant in _monsters_combat.keys():
+		var ctx: String = "monsters_combat[%s]" % str(id)
+		var entry: Dictionary = _monsters_combat[id] as Dictionary
+		_require_non_empty_string(entry, "id", ctx, errors)
+		_require_non_empty_string(entry, "name_key", ctx, errors)
+		if not entry.has("race_tags") or not (entry["race_tags"] is Array):
+			errors.append("%s: missing or invalid 'race_tags' array." % ctx)
+		if not entry.has("ac"):
+			errors.append("%s: missing required key 'ac'." % ctx)
+		if not entry.has("agi"):
+			errors.append("%s: missing required key 'agi'." % ctx)
+		if not entry.has("attacks") or not (entry["attacks"] is Array) or (entry["attacks"] as Array).is_empty():
+			errors.append("%s: missing or empty 'attacks' array." % ctx)
+		var hp_range_raw: Variant = entry.get("hp_range", null)
+		if not (hp_range_raw is Array) or (hp_range_raw as Array).size() < 2:
+			errors.append("%s: 'hp_range' must be a 2-element [min, max] array." % ctx)
+		else:
+			var hr: Array = hp_range_raw as Array
+			if int(hr[0]) <= 0 or int(hr[0]) > int(hr[1]):
+				errors.append("%s: invalid hp_range %s." % [ctx, str(hr)])
+
+
+func _validate_growth_weights(errors: Array[String]) -> void:
+	if _growth_weights.is_empty():
+		return
+	var exp_tables: Variant = _growth_weights.get("exp_tables", null)
+	if exp_tables != null and not (exp_tables is Dictionary):
+		errors.append("growth_weights: 'exp_tables' must be a Dictionary.")
+	var hp_mods: Variant = _growth_weights.get("race_class_hp_modifiers", null)
+	if hp_mods != null and not (hp_mods is Dictionary):
+		errors.append("growth_weights: 'race_class_hp_modifiers' must be a Dictionary.")
+
+
+func _validate_stat_block(raw_block: Variant, ctx: String, errors: Array[String]) -> void:
+	if not (raw_block is Dictionary):
+		errors.append("%s: must be a Dictionary containing 6 stat keys." % ctx)
+		return
+	var block: Dictionary = raw_block as Dictionary
+	for stat_key: String in STAT_KEYS:
+		if not block.has(stat_key):
+			errors.append("%s: missing stat axis '%s'." % [ctx, stat_key])
+
+
+func _require_non_empty_string(entry: Dictionary, key: String, ctx: String, errors: Array[String]) -> void:
+	if not entry.has(key) or not (entry[key] is String) or String(entry[key]).strip_edges().is_empty():
+		errors.append("%s: missing or empty required string key '%s'." % [ctx, key])
+
+
+func _get_exp_tables_dict() -> Dictionary:
+	var raw: Variant = _growth_weights.get("exp_tables", {})
+	return raw as Dictionary if raw is Dictionary else {}
+
+
+func _lookup(table: Dictionary, table_name: String, id: String) -> Dictionary:
+	if table.has(id):
+		return table[id] as Dictionary
+	push_warning("DataDB: '%s' 테이블에서 ID '%s'를 찾을 수 없습니다." % [table_name, id])
+	return {}
+
+
+func _values_as_array(table: Dictionary) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for value: Variant in table.values():
+		if value is Dictionary:
+			result.append(value as Dictionary)
+	return result
+
+
+func _load_items_table(path: String, target: Dictionary) -> Error:
+	var parsed: Variant = _parse_json_file(path)
+	if parsed == null:
+		return ERR_FILE_NOT_FOUND
+	if not (parsed is Dictionary):
+		push_warning("DataDB: JSON 루트가 Dictionary가 아닙니다: %s" % path)
+		return ERR_PARSE_ERROR
+
+	var doc: Dictionary = parsed as Dictionary
+	var items_raw: Variant = doc.get("items", null)
+	if not (items_raw is Array):
+		push_warning("DataDB: JSON에 'items' 배열이 없습니다: %s" % path)
+		return ERR_INVALID_DATA
+
+	_index_raw_table(items_raw as Array, target)
+	return OK
+
+
+func _index_raw_table(raw_entries: Variant, target: Dictionary) -> void:
+	target.clear()
+	if raw_entries is Array:
+		var idx: int = 0
+		for item: Variant in (raw_entries as Array):
+			if item is Dictionary:
+				var entry: Dictionary = (item as Dictionary).duplicate(true)
+				var entry_id: String = String(entry.get("id", ""))
+				var key: String = entry_id if not entry_id.is_empty() else "__missing_id_%d" % idx
+				target[key] = entry
+			idx += 1
+	elif raw_entries is Dictionary:
+		for k: Variant in (raw_entries as Dictionary).keys():
+			var item: Variant = (raw_entries as Dictionary)[k]
+			if item is Dictionary:
+				target[String(k)] = (item as Dictionary).duplicate(true)
+
+
+func _parse_json_file(path: String) -> Variant:
+	if not FileAccess.file_exists(path):
+		push_warning("DataDB: 마스터 JSON 파일을 찾을 수 없습니다: %s" % path)
+		return null
+
+	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		push_warning("DataDB: 마스터 JSON 파일을 열 수 없습니다: %s" % path)
+		return null
+
+	var raw_text: String = file.get_as_text()
+	file.close()
+
+	var json: JSON = JSON.new()
+	if json.parse(raw_text) != OK:
+		push_warning("DataDB: JSON 파싱 실패 (%s): %s" % [path, json.get_error_message()])
+		return null
+
+	return json.data

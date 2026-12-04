@@ -1,0 +1,284 @@
+class_name CombatUnit
+extends RefCounted
+
+## 전투 코어 엔진의 단일 유닛 래퍼 (SPEC-10, 순수 RefCounted).
+## - 아군 파티원(1~6인, 고정 6슬롯), 전투 한정 소환수(+1 슬롯), 적(최대 4그룹)을 공통 인터페이스로 표현
+## - 역방향 AC(음수 허용), 사거리 S/M/L, 상태이상/버프/방어 장벽/2단계 훔치기 상태를 관리
+
+enum Side {
+	ALLY,
+	ENEMY,
+}
+
+enum UnitKind {
+	PARTY_MEMBER,
+	SUMMON,
+	ENEMY_MONSTER,
+}
+
+const DEAD_STATUS_KEY: int = 8 # StatusSystem.StatusId.DEAD 와 일치
+
+var unit_id: String = ""
+var display_name: String = ""
+var side: CombatUnit.Side = CombatUnit.Side.ALLY
+var kind: CombatUnit.UnitKind = CombatUnit.UnitKind.PARTY_MEMBER
+var slot_index: int = 0
+var group_index: int = 0
+var is_front_row: bool = true
+
+var source_character: CharacterData = null
+var monster_def: Dictionary = {}
+
+var hp: int = 1
+var mhp: int = 1
+var ac: int = 10 # 역방향 AC (낮을수록 회피 유리, 음수 허용)
+var agi: int = 10
+var luc: int = 10
+var level: int = 1
+var base_hits: int = 1
+var hit_bonus: int = 0
+var base_dmg_min: int = 2
+var base_dmg_max: int = 6
+var weapon_range: String = "S" # "S", "M", "L"
+var attack_element: String = "physical"
+
+var element_attack_pct: Dictionary = {} # element_id -> float (%)
+var element_resists: Dictionary = {}    # element_id -> float (%, 100=무효, >100=흡수)
+var status_resists: Dictionary = {}     # status_key -> float (%)
+var special_resists: Dictionary = {}    # "instant_death"|"behead"|"level_drain"|"breath" -> float (%)
+var race_tags: Array[String] = []
+var race_multiplier_tiers: Dictionary = {} # race_tag -> "×"|"△"|"-"|"○"|"☆"|"S"|"!"
+
+var is_hidden: bool = false
+var is_guarding: bool = false
+var is_unsummoned: bool = false
+
+var status_effects: Dictionary = {} # int(StatusId) -> Dictionary
+var buffs: Dictionary = {}          # buff_id -> { "stacks": int, "value": float }
+var barriers: Dictionary = {
+	"drain": 0,
+	"breath": 0,
+}
+
+var stealable_items: Array[Dictionary] = []
+var equipment_unlocked: bool = false
+
+
+static func from_character(ch: CharacterData, slot_idx: int, data_db: DataDB = null) -> CombatUnit:
+	var u: CombatUnit = CombatUnit.new()
+	u.side = CombatUnit.Side.ALLY
+	u.kind = CombatUnit.UnitKind.PARTY_MEMBER
+	u.slot_index = slot_idx
+	u.group_index = 0
+	u.is_front_row = slot_idx < PartyManager.FRONT_ROW_MAX_SIZE
+	u.source_character = ch
+
+	if ch == null:
+		u.unit_id = "ally_%d" % slot_idx
+		return u
+
+	u.unit_id = ch.id if not ch.id.is_empty() else ("ally_%d" % slot_idx)
+	u.display_name = ch.display_name
+	u.mhp = maxi(1, ch.mhp)
+	u.hp = clampi(ch.chp, 0, u.mhp)
+	u.level = maxi(1, ch.level)
+	u.agi = maxi(1, ch.get_stat("agi") if ch.stats.has("agi") else ch.dex)
+	u.luc = maxi(1, ch.get_stat("luc") if ch.stats.has("luc") else 8)
+
+	var base_ac: int = 10
+	var attack_step_lv: int = 5
+	var str_val: int = ch.get_stat("str")
+	var base_atk: int = maxi(ch.atk, str_val)
+	u.base_dmg_min = maxi(1, int(floor(float(base_atk) * 0.75)))
+	u.base_dmg_max = maxi(u.base_dmg_min, int(ceil(float(base_atk) * 1.25)))
+	u.weapon_range = "S" if u.is_front_row else "M"
+
+	for t: String in ch.tags:
+		if not t.is_empty() and not u.race_tags.has(t):
+			u.race_tags.append(t)
+
+	if data_db != null and data_db.is_loaded():
+		var race_def: Dictionary = data_db.get_race(ch.race_id)
+		if not race_def.is_empty():
+			base_ac = int(race_def.get("base_ac", 10))
+			var base_status_res: float = float(race_def.get("status_resist_base_pct", 0.0))
+			if base_status_res > 0.0:
+				for sk: String in ["sleep", "poison", "paralyze", "silence", "confuse", "charm", "petrify", "fear"]:
+					u.status_resists[sk] = base_status_res
+			var r_tags: Variant = race_def.get("tags", [])
+			if r_tags is Array:
+				for rt: Variant in (r_tags as Array):
+					var rt_s: String = String(rt)
+					if not rt_s.is_empty() and not u.race_tags.has(rt_s):
+						u.race_tags.append(rt_s)
+		var cls_def: Dictionary = data_db.get_class_def(ch.class_id)
+		if not cls_def.is_empty():
+			attack_step_lv = maxi(1, int(cls_def.get("attack_step_lv", 5)))
+			var schools: Variant = cls_def.get("spell_schools", [])
+			if schools is Array and not (schools as Array).is_empty() and not u.is_front_row:
+				u.weapon_range = "L"
+
+	u.ac = base_ac
+	u.base_hits = maxi(1, 1 + int((u.level - 1) / attack_step_lv))
+
+	if not ch.is_alive():
+		u.hp = 0
+		u.status_effects[DEAD_STATUS_KEY] = {"turns": 0}
+	return u
+
+
+static func from_monster_def(
+	mon_def: Dictionary,
+	uid: String,
+	u_side: CombatUnit.Side,
+	u_kind: CombatUnit.UnitKind,
+	slot_idx: int,
+	grp_idx: int = 0,
+	rng: RandomNumberGenerator = null
+) -> CombatUnit:
+	var u: CombatUnit = CombatUnit.new()
+	u.unit_id = uid
+	u.side = u_side
+	u.kind = u_kind
+	u.slot_index = slot_idx
+	u.group_index = grp_idx
+	u.monster_def = mon_def.duplicate(true)
+	u.is_front_row = (u_kind == UnitKind.SUMMON) or (grp_idx <= 1)
+	if mon_def.has("is_front_row"):
+		u.is_front_row = bool(mon_def["is_front_row"])
+
+	var name_key: String = String(mon_def.get("name_key", ""))
+	if not name_key.is_empty():
+		var translated: String = TranslationServer.translate(name_key)
+		u.display_name = translated if not translated.is_empty() else name_key
+	else:
+		u.display_name = String(mon_def.get("display_name", uid))
+
+	var hp_range: Variant = mon_def.get("hp_range", [20, 20])
+	var min_hp: int = 20
+	var max_hp: int = 20
+	if hp_range is Array and (hp_range as Array).size() >= 2:
+		min_hp = maxi(1, int((hp_range as Array)[0]))
+		max_hp = maxi(min_hp, int((hp_range as Array)[1]))
+	elif mon_def.has("mhp"):
+		min_hp = maxi(1, int(mon_def["mhp"]))
+		max_hp = min_hp
+
+	var rolled_hp: int = rng.randi_range(min_hp, max_hp) if rng != null else int((min_hp + max_hp) / 2)
+	u.mhp = rolled_hp
+	u.hp = rolled_hp
+	u.ac = int(mon_def.get("ac", 10))
+	u.agi = maxi(1, int(mon_def.get("agi", 8)))
+	u.luc = maxi(1, int(mon_def.get("luc", 8)))
+	u.level = maxi(1, int(mon_def.get("level", 1)))
+	u.weapon_range = String(mon_def.get("weapon_range", "S"))
+
+	var attacks_raw: Variant = mon_def.get("attacks", [])
+	if attacks_raw is Array and not (attacks_raw as Array).is_empty() and (attacks_raw as Array)[0] is Dictionary:
+		var atk0: Dictionary = (attacks_raw as Array)[0] as Dictionary
+		u.base_hits = maxi(1, int(atk0.get("count", 1)))
+		u.base_dmg_min = maxi(1, int(atk0.get("min_dmg", 2)))
+		u.base_dmg_max = maxi(u.base_dmg_min, int(atk0.get("max_dmg", 5)))
+		u.attack_element = String(atk0.get("element", "physical"))
+
+	var elem_res: Variant = mon_def.get("element_resists", {})
+	if elem_res is Dictionary:
+		u.element_resists = (elem_res as Dictionary).duplicate(true)
+
+	var stat_res: Variant = mon_def.get("status_resists", {})
+	if stat_res is Dictionary:
+		u.status_resists = (stat_res as Dictionary).duplicate(true)
+
+	var spec_res: Variant = mon_def.get("special_resists", {})
+	if spec_res is Dictionary:
+		u.special_resists = (spec_res as Dictionary).duplicate(true)
+
+	var r_tags: Variant = mon_def.get("race_tags", [])
+	if r_tags is Array:
+		for rt: Variant in (r_tags as Array):
+			u.race_tags.append(String(rt))
+
+	var steal_raw: Variant = mon_def.get("stealable_items", [])
+	if steal_raw is Array:
+		for s_item: Variant in (steal_raw as Array):
+			if s_item is Dictionary:
+				u.stealable_items.append((s_item as Dictionary).duplicate(true))
+
+	return u
+
+
+func is_alive() -> bool:
+	return (not is_unsummoned) and hp > 0 and not status_effects.has(DEAD_STATUS_KEY)
+
+
+func can_act() -> bool:
+	if not is_alive():
+		return false
+	# SLEEP(0), PARALYZE(2), PETRIFY(6), DEAD(8) 시 행동 불가
+	for block_id: int in [0, 2, 6, DEAD_STATUS_KEY]:
+		if status_effects.has(block_id):
+			return false
+	return true
+
+
+func get_buff_value(buff_id: String) -> float:
+	if not buffs.has(buff_id):
+		return 0.0
+	var b: Variant = buffs[buff_id]
+	if b is Dictionary:
+		return float((b as Dictionary).get("value", 0.0))
+	return 0.0
+
+
+func get_effective_ac() -> int:
+	return ac + int(round(get_buff_value("ac")))
+
+
+func get_effective_agi() -> int:
+	return maxi(1, agi + int(round(get_buff_value("agi"))))
+
+
+func get_allowed_commands() -> Array[String]:
+	if kind == UnitKind.SUMMON:
+		# C09: 전투 한정 소환수는 아이템/도주 제외
+		return ["attack", "skill", "defend"]
+	return ["attack", "skill", "defend", "hide", "ambush", "disarm", "steal", "item", "flee"]
+
+
+func take_damage(amount: int) -> int:
+	var dmg: int = maxi(0, amount)
+	hp = maxi(0, hp - dmg)
+	if hp <= 0:
+		if kind == UnitKind.SUMMON:
+			# C09: 소환수 HP 0 도달 시 DEAD를 남기지 않고 즉시 unsummon
+			is_unsummoned = true
+			status_effects.clear()
+		else:
+			status_effects[DEAD_STATUS_KEY] = {"turns": 0}
+			is_hidden = false
+			if source_character != null:
+				source_character.set_dead()
+	else:
+		if source_character != null:
+			source_character.chp = hp
+	return dmg
+
+
+func heal(amount: int) -> int:
+	if not is_alive() or amount <= 0:
+		return 0
+	var before: int = hp
+	hp = mini(mhp, hp + amount)
+	if source_character != null:
+		source_character.chp = hp
+	return hp - before
+
+
+func sync_to_character() -> void:
+	if source_character == null:
+		return
+	if not is_alive():
+		source_character.set_dead()
+	else:
+		source_character.life_state = CharacterData.LifeState.ALIVE
+		source_character.chp = clampi(hp, 1, maxi(1, source_character.mhp))

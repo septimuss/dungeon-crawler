@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "class_01",
+      "name_key": "CLASS_CLASS_01_NAME",
+      "tier_tag": "basic",
+      "req_stats": {},
+      "allowed_alignments": [
+        "all"
+      ],
+      "allowed_genders": [
+        "all"
+      ],
+      "required_tags": [],
+      "hp_weight": 1.15,
+      "bp_per_level": 1,
+      "attack_step_lv": 5,
+      "exp_table_id": "class_fighter",
+      "spell_schools": [],
+      "mastery_unlock_lv": 10,
+      "base_skill_ids": [
+        "skill_basic_strike"
+      ],
+      "mastery_skill_ids": [
+        "skill_phys_mastery"
+      ]
+    },
+    {
+      "id": "class_02",
+      "name_key": "CLASS_CLASS_02_NAME",
+      "tier_tag": "advanced",
+      "req_stats": {
+        "str": 12,
+        "pie": 11,
+        "vit": 11
+      },
+      "allowed_alignments": [
+        "lawful",
+        "neutral"
+      ],
+      "allowed_genders": [
+        "male",
+        "female",
+        "neutral"
+      ],
+      "required_tags": [
+        "humanoid"
+      ],
+      "hp_weight": 1.25,
+      "bp_per_level": 1,
+      "attack_step_lv": 4,
+      "exp_table_id": "class_vanguard",
+      "spell_schools": [
+        "divine"
+      ],
+      "mastery_unlock_lv": 12,
+      "base_skill_ids": [
+        "skill_basic_strike"
+      ],
+      "mastery_skill_ids": [
+        "skill_phys_mastery"
+      ]
+    }
+  ]
+}

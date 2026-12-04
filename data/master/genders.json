@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "male",
+      "name_key": "GENDER_MALE_NAME"
+    },
+    {
+      "id": "female",
+      "name_key": "GENDER_FEMALE_NAME"
+    },
+    {
+      "id": "neutral",
+      "name_key": "GENDER_NEUTRAL_NAME"
+    }
+  ]
+}

@@ -20,6 +20,10 @@ var current_mode: Mode = Mode.TOWN
 var current_floor: int = MapData.START_FLOOR
 var is_transitioning: bool = false
 
+## Autoload 없이 런타임에서 공유되는 마스터 데이터 DB 및 에셋 레지스트리 인스턴스
+var data_db: DataDB = DataDB.new()
+var asset_registry: AssetRegistry = AssetRegistry.new()
+
 ## { floor_id: { Vector2i: true } }
 var explored_tiles: Dictionary = {}
 
@@ -29,6 +33,18 @@ var triggered_events: Dictionary = {}
 
 func _ready() -> void:
 	_ensure_floor_bucket(current_floor)
+	_init_master_data()
+
+
+func _init_master_data() -> void:
+	var err: Error = data_db.load_all()
+	if err != OK:
+		push_warning("GameState: DataDB 마스터 JSON 로드 실패 (err=%d)" % err)
+		return
+	var validation_errors: Array[String] = data_db.validate_all()
+	if not validation_errors.is_empty():
+		for msg: String in validation_errors:
+			push_warning("GameState/DataDB 검증 경고: %s" % msg)
 
 
 func is_exploring() -> bool:

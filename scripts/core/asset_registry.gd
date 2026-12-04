@@ -1,0 +1,148 @@
+class_name AssetRegistry
+extends RefCounted
+
+## 논리 ID 기반 에셋 로더 및 안전 폴백 레지스트리.
+## - 텍스처/오디오 누락 시 크래시 없이 플레이스홀더 Texture2D 또는 null(무음)을 반환하고 최초 1회만 경고한다.
+## - 고해상도 2D 기조(use_pixel_filter = false, LINEAR_WITH_MIPMAPS)를 준수한다.
+
+const TEXTURE_EXTENSIONS: Array[String] = ["png", "webp", "jpg"]
+const AUDIO_EXTENSIONS: Array[String] = ["ogg", "wav", "mp3"]
+const FALLBACK_COLOR: Color = Color(0.28, 0.20, 0.34, 1.0)
+
+var use_pixel_filter: bool = false
+
+var _texture_cache: Dictionary = {}
+var _audio_cache: Dictionary = {}
+var _missing_logged: Dictionary = {}
+var _fallback_texture: ImageTexture = null
+
+
+func get_texture(category: String, asset_id: String, allow_null: bool = false) -> Texture2D:
+	var cache_key: String = "%s:%s" % [category, asset_id]
+	if _texture_cache.has(cache_key):
+		var cached: Variant = _texture_cache[cache_key]
+		if cached is Texture2D:
+			return cached as Texture2D
+		return null if allow_null else _get_fallback_texture()
+
+	var loaded: Texture2D = _resolve_texture(category, asset_id)
+	if loaded != null:
+		_texture_cache[cache_key] = loaded
+		return loaded
+
+	_texture_cache[cache_key] = null
+	_log_missing_once("tex:" + cache_key, "AssetRegistry: 텍스처를 찾을 수 없습니다 (category='%s', id='%s')." % [category, asset_id])
+	return null if allow_null else _get_fallback_texture()
+
+
+func get_audio(category: String, asset_id: String) -> AudioStream:
+	var cache_key: String = "%s:%s" % [category, asset_id]
+	if _audio_cache.has(cache_key):
+		var cached: Variant = _audio_cache[cache_key]
+		return cached as AudioStream if cached is AudioStream else null
+
+	var loaded: AudioStream = _resolve_audio(category, asset_id)
+	if loaded != null:
+		_audio_cache[cache_key] = loaded
+		return loaded
+
+	_audio_cache[cache_key] = null
+	_log_missing_once("audio:" + cache_key, "AssetRegistry: 오디오를 찾을 수 없습니다 (category='%s', id='%s')." % [category, asset_id])
+	return null
+
+
+func get_recommended_texture_filter() -> CanvasItem.TextureFilter:
+	return (
+		CanvasItem.TEXTURE_FILTER_NEAREST if use_pixel_filter
+		else CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	)
+
+
+func clear_cache() -> void:
+	_texture_cache.clear()
+	_audio_cache.clear()
+	_missing_logged.clear()
+
+
+func has_logged_missing(kind: String, category: String, asset_id: String) -> bool:
+	return _missing_logged.has("%s:%s:%s" % [kind, category, asset_id])
+
+
+func _resolve_texture(category: String, asset_id: String) -> Texture2D:
+	if asset_id.is_empty():
+		return null
+
+	var candidates: Array[String] = _build_texture_candidates(category, asset_id)
+	for path: String in candidates:
+		if ResourceLoader.exists(path):
+			var res: Resource = load(path)
+			if res is Texture2D:
+				return res as Texture2D
+		elif FileAccess.file_exists(path):
+			var img: Image = Image.load_from_file(ProjectSettings.globalize_path(path))
+			if img != null and not img.is_empty():
+				if not use_pixel_filter and not img.has_mipmaps():
+					img.generate_mipmaps()
+				return ImageTexture.create_from_image(img)
+	return null
+
+
+func _resolve_audio(category: String, asset_id: String) -> AudioStream:
+	if asset_id.is_empty():
+		return null
+
+	var candidates: Array[String] = _build_audio_candidates(category, asset_id)
+	for path: String in candidates:
+		if ResourceLoader.exists(path):
+			var res: Resource = load(path)
+			if res is AudioStream:
+				return res as AudioStream
+	return null
+
+
+func _build_texture_candidates(category: String, asset_id: String) -> Array[String]:
+	var paths: Array[String] = []
+	var clean_cat: String = category.strip_edges().trim_prefix("/").trim_suffix("/")
+	var clean_id: String = asset_id.strip_edges()
+
+	for ext: String in TEXTURE_EXTENSIONS:
+		if clean_cat.is_empty():
+			paths.append("res://assets/textures/%s.%s" % [clean_id, ext])
+			paths.append("res://assets/%s.%s" % [clean_id, ext])
+		else:
+			paths.append("res://assets/textures/%s/%s.%s" % [clean_cat, clean_id, ext])
+			paths.append("res://assets/%s/%s.%s" % [clean_cat, clean_id, ext])
+	return paths
+
+
+func _build_audio_candidates(category: String, asset_id: String) -> Array[String]:
+	var paths: Array[String] = []
+	var clean_cat: String = category.strip_edges().trim_prefix("/").trim_suffix("/")
+	var clean_id: String = asset_id.strip_edges()
+
+	for ext: String in AUDIO_EXTENSIONS:
+		if clean_cat.is_empty():
+			paths.append("res://assets/audio/%s.%s" % [clean_id, ext])
+		else:
+			paths.append("res://assets/audio/%s/%s.%s" % [clean_cat, clean_id, ext])
+			paths.append("res://assets/%s/%s.%s" % [clean_cat, clean_id, ext])
+	return paths
+
+
+func _get_fallback_texture() -> ImageTexture:
+	if _fallback_texture != null:
+		return _fallback_texture
+
+	var img: Image = Image.create(4, 4, false, Image.FORMAT_RGBA8)
+	img.fill(FALLBACK_COLOR)
+	if not use_pixel_filter:
+		img.generate_mipmaps()
+	_fallback_texture = ImageTexture.create_from_image(img)
+	return _fallback_texture
+
+
+func _log_missing_once(log_key: String, message: String) -> void:
+	if _missing_logged.has(log_key):
+		return
+	_missing_logged[log_key] = true
+	push_warning(message)

@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "slime",
+      "name_key": "MONSTER_SLIME_NAME",
+      "race_tags": [
+        "ooze"
+      ],
+      "ac": 9,
+      "hp_range": [
+        16,
+        20
+      ],
+      "agi": 6,
+      "attacks": [
+        {
+          "count": 1,
+          "min_dmg": 3,
+          "max_dmg": 5,
+          "element": "physical"
+        }
+      ],
+      "element_resists": {
+        "fire": -25,
+        "ice": 0,
+        "lightning": 0
+      },
+      "status_resists": {
+        "poison": 50,
+        "sleep": 10
+      },
+      "drop_table_id": "drop_slime"
+    },
+    {
+      "id": "goblin",
+      "name_key": "MONSTER_GOBLIN_NAME",
+      "race_tags": [
+        "humanoid",
+        "goblinoid"
+      ],
+      "ac": 8,
+      "hp_range": [
+        22,
+        28
+      ],
+      "agi": 12,
+      "attacks": [
+        {
+          "count": 1,
+          "min_dmg": 5,
+          "max_dmg": 8,
+          "element": "physical"
+        }
+      ],
+      "element_resists": {
+        "fire": 0,
+        "ice": 0,
+        "lightning": 0
+      },
+      "status_resists": {
+        "poison": 10,
+        "sleep": 15
+      },
+      "drop_table_id": "drop_goblin"
+    }
+  ]
+}

@@ -1,11 +1,11 @@
 class_name TownUI
 extends Control
 
-## 마을 허브 UI ("트레보르의 마을").
-## GameState.Mode.TOWN일 때 전체 화면으로 표시되며,
-## 배경 리소스(background_texture / res://assets/backgrounds/town_bg.png) 지원,
-## 6인 파티 상태 조회, 던전 출발, 여관 숙박(회복·부활·고정 수치 레벨업),
-## JSON 저장/불러오기, 새 게임(초기화) 및 통일된 키보드 조작(방향키/WASD + Enter 확인 + Space 취소)을 제공한다.
+## 마을·주점 고정 사이즈 통합 UI (SPEC-09.6, 1280x720 기준).
+## - 모든 패널·버튼·라벨·슬롯은 고정 크기(Panel + clip_contents + ellipsis)를 유지해 텍스트/언어 변화 시 흔들리지 않음
+## - 마을(TOWN_MAIN / TOWN_CONFIG / TOWN_WORLD_MAP) 및 주점(TAVERN_MAIN / ADD / REMOVE / STATUS / JOB / GROWTH) 통합 상태 머신
+## - CombatUI와 통일된 하단 6슬롯 고정 파티 바(1240x124, 슬롯당 196x112 빈 프레임 유지) 및 우측 하단 스탠딩(380x520)
+## - 공용 ModalPopup(Notice/Confirm), 공용 20칸 StatPipPanel, P 키 디버그 액션 바(기본 숨김, WASD 비충돌)
 
 @export var game_state: GameState
 @export var party_manager: PartyManager
@@ -18,43 +18,168 @@ extends Control
 @export var inn_cost: int = 30
 @export var background_texture: Texture2D
 
+enum ScreenState {
+	TOWN_MAIN,
+	TOWN_CONFIG,
+	TOWN_WORLD_MAP,
+	TAVERN_MAIN,
+	TAVERN_ADD_LIST,
+	TAVERN_ADD_SLOT,
+	TAVERN_REMOVE_SELECT,
+	TAVERN_STATUS_SELECT,
+	TAVERN_STATUS_RESULT,
+	TAVERN_JOB_SELECT,
+	TAVERN_JOB_CHANGE,
+	TAVERN_GROWTH_SELECT,
+	TAVERN_GROWTH_ALLOC,
+}
+
+const DEBUG_ACTIONS_ENABLED: bool = true
+
 const DEFAULT_BG_PATHS: Array[String] = [
 	"res://assets/backgrounds/town_bg.png",
 	"res://assets/backgrounds/town_bg.jpg",
 	"res://assets/backgrounds/town_bg.webp",
 ]
 
+# 고정 사이즈 규격 (1280 x 720 기준)
+const STAGE_SIZE: Vector2 = Vector2(1280.0, 720.0)
+const LOCATION_BOX_SIZE: Vector2 = Vector2(280.0, 44.0)
+const LEFT_MENU_SIZE: Vector2 = Vector2(260.0, 360.0)
+const LEFT_MENU_ROW_HEIGHT: float = 48.0
+const ADD_LIST_SIZE: Vector2 = Vector2(520.0, 420.0)
+const STATUS_DUMMY_SIZE: Vector2 = Vector2(200.0, 240.0)
+const STATUS_DETAIL_SIZE: Vector2 = Vector2(760.0, 450.0)
+const JOB_TOP_PLACEHOLDER_SIZE: Vector2 = Vector2(480.0, 150.0)
+const JOB_LIST_SIZE: Vector2 = Vector2(480.0, 288.0)
+const GROWTH_BP_PANEL_SIZE: Vector2 = Vector2(480.0, 450.0)
+const DEBUG_BAR_SIZE: Vector2 = Vector2(1240.0, 42.0)
+
 const FALLBACK_BG_COLOR: Color = Color(0.08, 0.09, 0.12, 1.0)
 const DIM_OVERLAY_COLOR: Color = Color(0.04, 0.05, 0.08, 0.62)
-const CARD_BG: Color = Color(0.08, 0.10, 0.15, 0.88)
-const BORDER_NORMAL: Color = Color(0.38, 0.42, 0.52, 0.90)
-const BORDER_LEVELUP: Color = Color(1.0, 0.84, 0.28, 1.0)
-const BORDER_DEAD: Color = Color(0.86, 0.30, 0.30, 0.95)
-const BTN_FOCUS_BORDER: Color = Color(1.0, 0.86, 0.32, 1.0)
+const PANEL_BG: Color = Color(0.05, 0.07, 0.11, 0.84)
+const PANEL_BG_DARK: Color = Color(0.04, 0.05, 0.09, 0.86)
+const ROW_BG_NORMAL: Color = Color(0.10, 0.12, 0.19, 0.90)
+const ROW_BG_SELECTED: Color = Color(0.22, 0.26, 0.38, 0.98)
+const ROW_BG_DISABLED: Color = Color(0.08, 0.09, 0.13, 0.72)
+const DEBUG_BG: Color = Color(0.17, 0.08, 0.10, 0.95)
 
+const BORDER_NORMAL: Color = Color(0.46, 0.50, 0.60, 0.92)
+const BORDER_ACTIVE: Color = Color(1.0, 0.85, 0.30, 1.0)
+const BORDER_EMPTY: Color = Color(0.26, 0.30, 0.38, 0.78)
+const BORDER_SLOT_TARGET: Color = Color(0.34, 0.96, 0.58, 1.0)
+const BORDER_DEAD: Color = Color(0.86, 0.30, 0.30, 0.95)
+const BORDER_LEVELUP: Color = Color(1.0, 0.84, 0.28, 1.0)
+const BORDER_DEBUG: Color = Color(0.92, 0.42, 0.42, 0.94)
+
+const HP_FILL_HIGH: Color = Color(0.28, 0.78, 0.42, 1.0)
+const HP_FILL_MID: Color = Color(0.92, 0.76, 0.24, 1.0)
+const HP_FILL_LOW: Color = Color(0.88, 0.28, 0.26, 1.0)
+const HP_BG_COLOR: Color = Color(0.10, 0.11, 0.15, 0.95)
+
+const MAX_LEFT_MENU_ROWS: int = 5
+const ADD_LIST_VISIBLE_ROWS: int = 8
+const JOB_LIST_VISIBLE_ROWS: int = 5
+
+var _growth_system: GrowthSystem = GrowthSystem.new()
+var _class_change_system: ClassChangeSystem = ClassChangeSystem.new()
+
+var _screen_state: ScreenState = ScreenState.TOWN_MAIN
+var _selected_menu_idx: int = 0
+var _selected_party_idx: int = 0
+var _selected_reserve_idx: int = 0
+var _reserve_scroll_offset: int = 0
+var _selected_empty_slot_idx: int = 0
+var _selected_job_idx: int = 0
+var _job_scroll_offset: int = 0
+var _selected_growth_stat_idx: int = 0
+var _pending_bp_alloc: Dictionary = {}
+
+var _menu_entries: Array[Dictionary] = []
+var _job_classes: Array[Dictionary] = []
+var _last_feedback_text: String = ""
+
+# 배경 & 고정 1280x720 캔버스 프레임
 var _fallback_bg: ColorRect
 var _bg_texture_rect: TextureRect
 var _dim_overlay: ColorRect
+var _stage_frame: Control
 
+# 공통 고정 프레임 위젯
+var _location_panel: Panel
 var _title_label: Label
+var _hint_panel: Panel
+var _hint_label: Label
+var _gold_panel: Panel
 var _gold_label: Label
 var _save_status_label: Label
-var _party_cards: Array[Dictionary] = []
-var _feedback_label: RichTextLabel
 
+var _left_menu_panel: Panel
+var _left_menu_buttons: Array[Button] = []
+
+var _standing_ui: StandingPortraitUI
+var _party_bar_ui: PartyBarUI
+var _party_cards: Array[Dictionary] = []
+
+# 주점 하위 패널들
+var _select_prompt_panel: Panel
+var _select_prompt_label: Label
+
+var _add_list_panel: Panel
+var _add_col_name_lbl: Label
+var _add_col_class_lbl: Label
+var _add_col_lv_lbl: Label
+var _add_rows: Array[Dictionary] = []
+var _add_empty_label: Label
+var _add_footer_label: Label
+
+var _status_view_root: Control
+var _status_dummy_panel: Panel
+var _status_dummy_spells_btn: Button
+var _status_dummy_equip_btn: Button
+var _status_detail_panel: Panel
+var _status_name_lbl: Label
+var _status_identity_lbl: Label
+var _status_meta_lbl: Label
+var _status_lv_exp_lbl: Label
+var _status_hp_life_lbl: Label
+var _status_hist_lbl: Label
+var _status_stats_header_lbl: Label
+var _status_stat_labels: Array[Label] = []
+var _status_spells_header_lbl: Label
+var _status_spells_lbl: Label
+
+var _stat_pip_panel: StatPipPanel
+
+var _job_change_root: Control
+var _job_top_placeholder: Panel
+var _job_list_panel: Panel
+var _job_list_title: Label
+var _job_list_buttons: Array[Button] = []
+
+var _growth_alloc_root: Control
+var _growth_bp_panel: Panel
+var _growth_bp_title: Label
+var _growth_stat_rows: Array[Dictionary] = []
+var _growth_bp_hint: Label
+
+# P 키 디버그 액션 바
+var _debug_bar: Panel
+var _debug_title_lbl: Label
+var _debug_target_lbl: Label
+var _debug_exp_btn: Button
+var _debug_drain_btn: Button
+var _debug_life_btn: Button
+
+# 공용 모달 팝업
+var _modal_popup: ModalPopup
+
+# 하위 호환 노드 참조 (SPEC-07.8.1 / SPEC-09.5 회귀 테스트 호환 유지, 화면 비표시)
+var _compat_holder: Control
 var _depart_btn: Button
 var _forest_depart_btn: Button
-var _inn_btn: Button
-var _save_btn: Button
-var _load_btn: Button
-var _reset_btn: Button
-var _lang_btn: Button
-var _action_buttons: Array[Button] = []
-var _selected_button_index: int = 0
-
-var _reset_dialog: ConfirmationDialog
-var _reset_dialog_msg: Label
-var _delete_save_checkbox: CheckBox
+var _party_manage_btn: Button
+var _party_manage_ui: PartyManageUI
 
 
 func _ready() -> void:
@@ -65,11 +190,9 @@ func _ready() -> void:
 
 	var in_town: bool = game_state == null or game_state.is_in_town()
 	visible = in_town
-	_refresh_localized_texts()
-	_refresh_all()
 	_set_feedback(LocalizationManager.t("UI_TOWN_WELCOME", {"town": _get_current_town_name()}))
-	if visible:
-		call_deferred("_focus_first_enabled_button")
+	_refresh_localized_texts()
+	_set_screen_state(ScreenState.TOWN_MAIN)
 
 
 func _input(event: InputEvent) -> void:
@@ -86,24 +209,218 @@ func _input(event: InputEvent) -> void:
 	if not key_ev.pressed or key_ev.echo:
 		return
 
-	if _reset_dialog != null and _reset_dialog.visible:
-		_handle_reset_dialog_key(key_ev)
+	# 레거시 PartyManageUI가 직접 호출되어 열려 있는 경우 입력 위임
+	if _party_manage_ui != null and _party_manage_ui.visible:
 		return
 
-	match key_ev.physical_keycode:
-		KEY_LEFT, KEY_UP, KEY_A, KEY_W:
-			_move_button_cursor(-1)
-			get_viewport().set_input_as_handled()
-		KEY_RIGHT, KEY_DOWN, KEY_D, KEY_S:
-			_move_button_cursor(1)
-			get_viewport().set_input_as_handled()
-		KEY_ENTER, KEY_KP_ENTER:
-			_activate_selected_button()
-			get_viewport().set_input_as_handled()
-		KEY_SPACE, KEY_ESCAPE:
-			# Space가 확인 버튼으로 오작동하지 않도록 소비 (최상위 마을 화면에서는 취소 대상 없음)
-			get_viewport().set_input_as_handled()
+	# 공용 모달 팝업이 열려 있으면 하위 UI 입력을 전면 차단
+	if _modal_popup != null and _modal_popup.is_open():
+		_modal_popup.handle_key_event(key_ev)
+		get_viewport().set_input_as_handled()
+		return
 
+	var code: int = key_ev.physical_keycode
+
+	# P 키: 디버그 액션 바 토글 (즉시 소비 및 return으로 WASD 충돌 방지)
+	if code == KEY_P:
+		toggle_debug_bar()
+		get_viewport().set_input_as_handled()
+		return
+
+	match _screen_state:
+		ScreenState.TOWN_MAIN, ScreenState.TOWN_CONFIG, ScreenState.TOWN_WORLD_MAP, ScreenState.TAVERN_MAIN:
+			_handle_left_menu_key(code)
+		ScreenState.TAVERN_ADD_LIST:
+			_handle_add_list_key(code)
+		ScreenState.TAVERN_ADD_SLOT:
+			_handle_add_slot_key(code)
+		ScreenState.TAVERN_REMOVE_SELECT:
+			_handle_party_select_key(code, ScreenState.TAVERN_REMOVE_SELECT)
+		ScreenState.TAVERN_STATUS_SELECT:
+			_handle_party_select_key(code, ScreenState.TAVERN_STATUS_SELECT)
+		ScreenState.TAVERN_STATUS_RESULT:
+			_handle_status_result_key(code)
+		ScreenState.TAVERN_JOB_SELECT:
+			_handle_party_select_key(code, ScreenState.TAVERN_JOB_SELECT)
+		ScreenState.TAVERN_JOB_CHANGE:
+			_handle_job_change_key(code)
+		ScreenState.TAVERN_GROWTH_SELECT:
+			_handle_party_select_key(code, ScreenState.TAVERN_GROWTH_SELECT)
+		ScreenState.TAVERN_GROWTH_ALLOC:
+			_handle_growth_alloc_key(code)
+
+
+## =========================================================
+## 공개 상태 조회 / 제어 API (테스트·외부 연동 공용)
+## =========================================================
+
+func get_screen_state() -> ScreenState:
+	return _screen_state
+
+
+func get_location_title_text() -> String:
+	return _title_label.text if _title_label != null else ""
+
+
+func get_left_menu_labels() -> Array[String]:
+	var labels: Array[String] = []
+	for entry: Dictionary in _menu_entries:
+		labels.append(String(entry.get("label", "")))
+	return labels
+
+
+func get_selected_menu_index() -> int:
+	return _selected_menu_idx
+
+
+func get_selected_party_index() -> int:
+	return _selected_party_idx
+
+
+func get_selected_empty_slot_index() -> int:
+	return _selected_empty_slot_idx
+
+
+func get_selected_reserve_index() -> int:
+	return _selected_reserve_idx
+
+
+func get_selected_job_index() -> int:
+	return _selected_job_idx
+
+
+func get_selected_growth_stat_index() -> int:
+	return _selected_growth_stat_idx
+
+
+func get_pending_bp_alloc() -> Dictionary:
+	return _pending_bp_alloc.duplicate()
+
+
+func get_modal_popup() -> ModalPopup:
+	return _modal_popup
+
+
+func get_stat_pip_panel() -> StatPipPanel:
+	return _stat_pip_panel
+
+
+func get_party_bar_ui() -> PartyBarUI:
+	return _party_bar_ui
+
+
+func get_standing_portrait_ui() -> StandingPortraitUI:
+	return _standing_ui
+
+
+func is_debug_bar_visible() -> bool:
+	return _debug_bar != null and _debug_bar.visible
+
+
+func toggle_debug_bar() -> void:
+	if not DEBUG_ACTIONS_ENABLED:
+		return
+	if game_state != null and game_state.is_transitioning:
+		return
+	if _modal_popup != null and _modal_popup.is_open():
+		return
+	if _debug_bar != null:
+		_debug_bar.visible = not _debug_bar.visible
+		_refresh_debug_bar()
+
+
+func debug_add_exp(amount: int = 1000) -> bool:
+	if not DEBUG_ACTIONS_ENABLED or (game_state != null and game_state.is_transitioning):
+		return false
+	var ch: CharacterData = _get_focused_party_member()
+	if ch == null or amount <= 0:
+		return false
+	ch.exp += amount
+	_set_feedback(LocalizationManager.t("UI_PM_DEBUG_EXP_DONE", {"name": ch.display_name, "exp": ch.exp}))
+	_notify_party_changed()
+	return true
+
+
+func debug_drain_level(levels: int = 1) -> Dictionary:
+	if not DEBUG_ACTIONS_ENABLED or (game_state != null and game_state.is_transitioning):
+		return {"changed": false}
+	var ch: CharacterData = _get_focused_party_member()
+	if ch == null:
+		return {"changed": false}
+	var res: Dictionary = _growth_system.apply_level_drain(ch, levels, _get_data_db())
+	_set_feedback(LocalizationManager.t("UI_PM_DEBUG_DRAIN_DONE", {
+		"name": ch.display_name,
+		"old_lv": int(res.get("old_level", ch.level)),
+		"new_lv": int(res.get("new_level", ch.level)),
+		"exp": int(res.get("new_exp", ch.exp)),
+	}))
+	_notify_party_changed()
+	return res
+
+
+func debug_toggle_life_state() -> bool:
+	if not DEBUG_ACTIONS_ENABLED or (game_state != null and game_state.is_transitioning):
+		return false
+	var ch: CharacterData = _get_focused_party_member()
+	if ch == null:
+		return false
+	if ch.is_alive():
+		ch.set_dead()
+		_set_feedback(LocalizationManager.t("UI_PM_DEBUG_DEAD_DONE", {"name": ch.display_name}))
+	else:
+		ch.revive(ch.mhp)
+		_set_feedback(LocalizationManager.t("UI_PM_DEBUG_REVIVE_DONE", {"name": ch.display_name, "hp": ch.chp}))
+	_notify_party_changed()
+	return true
+
+
+func get_status_detail_text() -> String:
+	var parts: PackedStringArray = PackedStringArray()
+	for lbl: Label in [
+		_status_name_lbl,
+		_status_identity_lbl,
+		_status_meta_lbl,
+		_status_lv_exp_lbl,
+		_status_hp_life_lbl,
+		_status_hist_lbl,
+		_status_spells_lbl,
+	]:
+		if lbl != null and not lbl.text.is_empty():
+			parts.append(lbl.text)
+	for s_lbl: Label in _status_stat_labels:
+		if s_lbl != null and not s_lbl.text.is_empty():
+			parts.append(s_lbl.text)
+	return "\n".join(parts)
+
+
+func get_fixed_panel_sizes() -> Dictionary:
+	return {
+		"location_box": _location_panel.size if _location_panel != null else Vector2.ZERO,
+		"left_menu": _left_menu_panel.size if _left_menu_panel != null else Vector2.ZERO,
+		"standing": _standing_ui.size if _standing_ui != null else Vector2.ZERO,
+		"party_bar": _party_bar_ui.size if _party_bar_ui != null else Vector2.ZERO,
+		"party_slot_0": _party_bar_ui.get_slot_frame(0).size if (_party_bar_ui != null and _party_bar_ui.get_slot_frame(0) != null) else Vector2.ZERO,
+		"add_list": _add_list_panel.size if _add_list_panel != null else Vector2.ZERO,
+		"status_dummy": _status_dummy_panel.size if _status_dummy_panel != null else Vector2.ZERO,
+		"status_detail": _status_detail_panel.size if _status_detail_panel != null else Vector2.ZERO,
+		"stat_pip": _stat_pip_panel.size if _stat_pip_panel != null else Vector2.ZERO,
+		"job_top_placeholder": _job_top_placeholder.size if _job_top_placeholder != null else Vector2.ZERO,
+		"job_list": _job_list_panel.size if _job_list_panel != null else Vector2.ZERO,
+		"growth_bp": _growth_bp_panel.size if _growth_bp_panel != null else Vector2.ZERO,
+	}
+
+
+func has_background_texture() -> bool:
+	return _bg_texture_rect != null and _bg_texture_rect.texture != null and _bg_texture_rect.visible
+
+
+func get_feedback_text() -> String:
+	return _last_feedback_text
+
+
+## =========================================================
+## 시그널 연결 및 레이아웃 구축 (1280 x 720 고정 프레임)
+## =========================================================
 
 func _connect_signals() -> void:
 	if game_state != null:
@@ -123,7 +440,7 @@ func _connect_signals() -> void:
 
 
 func _build_layout() -> void:
-	# 0. 배경 레이어 (단색 폴백 -> 배경 이미지 TextureRect -> 반투명 딤 레이어)
+	# 0. 풀스크린 배경 레이어 (단색 폴백 -> 배경 텍스처 -> 반투명 딤)
 	_fallback_bg = ColorRect.new()
 	_fallback_bg.name = "FallbackBackground"
 	_fallback_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -136,6 +453,7 @@ func _build_layout() -> void:
 	_bg_texture_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_bg_texture_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_bg_texture_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_bg_texture_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_bg_texture_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_bg_texture_rect.visible = false
 	add_child(_bg_texture_rect)
@@ -148,482 +466,1374 @@ func _build_layout() -> void:
 	_dim_overlay.visible = false
 	add_child(_dim_overlay)
 
-	var root_margin: MarginContainer = MarginContainer.new()
-	root_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root_margin.add_theme_constant_override("margin_left", 36)
-	root_margin.add_theme_constant_override("margin_right", 36)
-	root_margin.add_theme_constant_override("margin_top", 24)
-	root_margin.add_theme_constant_override("margin_bottom", 24)
-	add_child(root_margin)
+	# 1. 중앙 고정 1280 x 720 스테이지 프레임
+	_stage_frame = Control.new()
+	_stage_frame.name = "FixedStageFrame"
+	_stage_frame.anchor_left = 0.5
+	_stage_frame.anchor_right = 0.5
+	_stage_frame.anchor_top = 0.5
+	_stage_frame.anchor_bottom = 0.5
+	_stage_frame.offset_left = -STAGE_SIZE.x * 0.5
+	_stage_frame.offset_right = STAGE_SIZE.x * 0.5
+	_stage_frame.offset_top = -STAGE_SIZE.y * 0.5
+	_stage_frame.offset_bottom = STAGE_SIZE.y * 0.5
+	_stage_frame.custom_minimum_size = STAGE_SIZE
+	_stage_frame.size = STAGE_SIZE
+	_stage_frame.clip_contents = true
+	_stage_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_stage_frame)
 
-	var main_vbox: VBoxContainer = VBoxContainer.new()
-	main_vbox.add_theme_constant_override("separation", 16)
-	root_margin.add_child(main_vbox)
+	# 2. 공용 우측 대형 스탠딩 일러스트 (최하위 레이어 — 모든 세부 패널 및 파티 바 뒤로 비쳐 보임)
+	_build_standing_panel()
 
-	# 1. 상단 헤더 (마을 제목, 골드, 세이브 존재 여부)
-	var header_panel: PanelContainer = PanelContainer.new()
-	header_panel.add_theme_stylebox_override("panel", _make_style(BORDER_NORMAL))
-	main_vbox.add_child(header_panel)
+	# 3. 상단 좌측 위치명 박스 (280 x 44 고정)
+	_location_panel = _make_fixed_panel("LocationBox", Vector2(20.0, 16.0), LOCATION_BOX_SIZE, BORDER_NORMAL, PANEL_BG)
+	_stage_frame.add_child(_location_panel)
 
-	var header_margin: MarginContainer = MarginContainer.new()
-	header_margin.add_theme_constant_override("margin_left", 18)
-	header_margin.add_theme_constant_override("margin_right", 18)
-	header_margin.add_theme_constant_override("margin_top", 12)
-	header_margin.add_theme_constant_override("margin_bottom", 12)
-	header_panel.add_child(header_margin)
+	_title_label = _make_clipped_label(Vector2(14.0, 6.0), Vector2(252.0, 32.0), 20, Color(1.0, 0.94, 0.78))
+	_title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_location_panel.add_child(_title_label)
 
-	var header_hbox: HBoxContainer = HBoxContainer.new()
-	header_hbox.add_theme_constant_override("separation", 20)
-	header_margin.add_child(header_hbox)
+	# 3-B. 상단 중앙 조작 힌트 / 상태 바 (668 x 44 고정)
+	_hint_panel = _make_fixed_panel("HintBar", Vector2(316.0, 16.0), Vector2(668.0, 44.0), BORDER_NORMAL, PANEL_BG_DARK)
+	_stage_frame.add_child(_hint_panel)
 
-	_title_label = Label.new()
-	_title_label.text = _get_current_town_name()
-	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_title_label.add_theme_font_size_override("font_size", 26)
-	_title_label.add_theme_color_override("font_color", Color(0.98, 0.94, 0.80))
-	header_hbox.add_child(_title_label)
+	_hint_label = _make_clipped_label(Vector2(14.0, 8.0), Vector2(640.0, 28.0), 13, Color(0.80, 0.85, 0.92))
+	_hint_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_hint_panel.add_child(_hint_label)
 
-	_gold_label = Label.new()
+	# 3-C. 상단 우측 골드/세이브 상태 박스 (260 x 44 고정)
+	_gold_panel = _make_fixed_panel("GoldBox", Vector2(1000.0, 16.0), Vector2(260.0, 44.0), BORDER_NORMAL, PANEL_BG)
+	_stage_frame.add_child(_gold_panel)
+
+	_gold_label = _make_clipped_label(Vector2(12.0, 4.0), Vector2(148.0, 36.0), 15, Color(1.0, 0.86, 0.32))
 	_gold_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_gold_label.add_theme_font_size_override("font_size", 20)
-	_gold_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.32))
-	header_hbox.add_child(_gold_label)
+	_gold_panel.add_child(_gold_label)
 
-	_save_status_label = Label.new()
+	_save_status_label = _make_clipped_label(Vector2(162.0, 4.0), Vector2(86.0, 36.0), 12, Color(0.74, 0.80, 0.88))
+	_save_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_save_status_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_save_status_label.add_theme_font_size_override("font_size", 14)
-	_save_status_label.add_theme_color_override("font_color", Color(0.74, 0.80, 0.88))
-	header_hbox.add_child(_save_status_label)
+	_gold_panel.add_child(_save_status_label)
 
-	# 2. 중앙 6인 파티 상태 카드 그리드 (3x2)
-	var party_grid: GridContainer = GridContainer.new()
-	party_grid.columns = 3
-	party_grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	party_grid.add_theme_constant_override("h_separation", 14)
-	party_grid.add_theme_constant_override("v_separation", 14)
-	main_vbox.add_child(party_grid)
+	# 4. 좌측 메뉴 패널 (260 x 360, 행당 높이 48px 고정)
+	_build_left_menu_panel()
 
-	_party_cards.clear()
-	for i: int in range(6):
-		var card: Dictionary = _create_party_card()
-		_party_cards.append(card)
-		party_grid.add_child(card["panel"])
+	# 5. 주점 하위 작업 영역 패널들 (스탠딩 상위 레이어 — 반투명 배경으로 스탠딩 비쳐 보임)
+	_build_select_prompt_panel()
+	_build_add_list_panel()
+	_build_status_view_panels()
+	_build_shared_stat_pip_panel()
+	_build_job_change_panels()
+	_build_growth_alloc_panels()
 
-	# 3. 마을 안내 / 피드백 패널
-	var feedback_panel: PanelContainer = PanelContainer.new()
-	feedback_panel.custom_minimum_size = Vector2(0.0, 88.0)
-	feedback_panel.add_theme_stylebox_override("panel", _make_style(BORDER_NORMAL))
-	main_vbox.add_child(feedback_panel)
+	# 6. P 키 디버그 액션 바 (1240 x 42 고정, 기본 숨김)
+	_build_debug_bar()
 
-	var fb_margin: MarginContainer = MarginContainer.new()
-	fb_margin.add_theme_constant_override("margin_left", 14)
-	fb_margin.add_theme_constant_override("margin_right", 14)
-	fb_margin.add_theme_constant_override("margin_top", 10)
-	fb_margin.add_theme_constant_override("margin_bottom", 10)
-	feedback_panel.add_child(fb_margin)
+	# 7. 공용 하단 6인 고정 파티 바 (PartyBarUI 단일 소스 재사용 — 1240 x 124)
+	_build_party_bar()
 
-	_feedback_label = RichTextLabel.new()
-	_feedback_label.bbcode_enabled = false
-	_feedback_label.scroll_following = true
-	_feedback_label.add_theme_font_size_override("normal_font_size", 15)
-	_feedback_label.add_theme_color_override("default_color", Color(0.92, 0.94, 0.96))
-	fb_margin.add_child(_feedback_label)
+	# 8. 공용 모달 팝업 (Notice 480x200 / Confirm 480x220)
+	_modal_popup = ModalPopup.new()
+	_modal_popup.name = "ModalPopup"
+	add_child(_modal_popup)
 
-	# 4. 하단 액션 버튼 7종 (실내 던전 / 야외 숲 출발 / 여관 / 저장 / 불러오기 / 초기화 / 언어 전환)
-	var btn_hbox: HBoxContainer = HBoxContainer.new()
-	btn_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	btn_hbox.add_theme_constant_override("separation", 8)
-	main_vbox.add_child(btn_hbox)
-
-	_depart_btn = _create_action_button(_format_depart_button_text("DUNGEON_CRYPT_NAME"), 0)
-	_depart_btn.pressed.connect(on_depart_pressed)
-	btn_hbox.add_child(_depart_btn)
-
-	_forest_depart_btn = _create_action_button(_format_depart_button_text("DUNGEON_EMERALD_FOREST_NAME"), 1)
-	_forest_depart_btn.pressed.connect(on_depart_forest_pressed)
-	btn_hbox.add_child(_forest_depart_btn)
-
-	_inn_btn = _create_action_button(LocalizationManager.t("UI_TOWN_INN", {"cost": inn_cost}), 2)
-	_inn_btn.pressed.connect(on_inn_pressed)
-	btn_hbox.add_child(_inn_btn)
-
-	_save_btn = _create_action_button(LocalizationManager.t("UI_TOWN_SAVE"), 3)
-	_save_btn.pressed.connect(on_save_pressed)
-	btn_hbox.add_child(_save_btn)
-
-	_load_btn = _create_action_button(LocalizationManager.t("UI_TOWN_LOAD"), 4)
-	_load_btn.pressed.connect(on_load_pressed)
-	btn_hbox.add_child(_load_btn)
-
-	_reset_btn = _create_action_button(LocalizationManager.t("UI_TOWN_RESET"), 5)
-	_reset_btn.pressed.connect(_on_reset_requested)
-	btn_hbox.add_child(_reset_btn)
-
-	_lang_btn = _create_action_button(_format_language_button_text(), 6)
-	_lang_btn.pressed.connect(on_language_pressed)
-	btn_hbox.add_child(_lang_btn)
-
-	_action_buttons = [_depart_btn, _forest_depart_btn, _inn_btn, _save_btn, _load_btn, _reset_btn, _lang_btn]
-
-	# 5. 새 게임 초기화 확인 대화상자
-	_reset_dialog = ConfirmationDialog.new()
-	_reset_dialog.title = LocalizationManager.t("UI_RESET_TITLE")
-	_reset_dialog.ok_button_text = LocalizationManager.t("UI_RESET_OK")
-	_reset_dialog.cancel_button_text = LocalizationManager.t("UI_RESET_CANCEL")
-	_reset_dialog.confirmed.connect(_on_reset_confirmed)
-	_reset_dialog.canceled.connect(_on_reset_canceled)
-	_reset_dialog.window_input.connect(_on_reset_dialog_window_input)
-	add_child(_reset_dialog)
-
-	var dlg_vbox: VBoxContainer = VBoxContainer.new()
-	dlg_vbox.add_theme_constant_override("separation", 8)
-	_reset_dialog.add_child(dlg_vbox)
-
-	_reset_dialog_msg = Label.new()
-	_reset_dialog_msg.text = LocalizationManager.t("UI_RESET_PROMPT")
-	dlg_vbox.add_child(_reset_dialog_msg)
-
-	_delete_save_checkbox = CheckBox.new()
-	_delete_save_checkbox.text = LocalizationManager.t("UI_RESET_DELETE_SAVE")
-	_delete_save_checkbox.button_pressed = false
-	dlg_vbox.add_child(_delete_save_checkbox)
+	# 9. 하위 호환 위젯 (SPEC-07.8.1 / SPEC-09.5 테스트 호환, 평소 숨김)
+	_build_compat_nodes()
 
 
-func _apply_background_texture() -> void:
-	var resolved: Texture2D = _resolve_background_texture()
-	if _bg_texture_rect != null:
-		_bg_texture_rect.texture = resolved
-		_bg_texture_rect.visible = (resolved != null)
-	if _dim_overlay != null:
-		_dim_overlay.visible = (resolved != null)
+func _build_standing_panel() -> void:
+	_standing_ui = StandingPortraitUI.new()
+	_standing_ui.name = "StandingPortraitUI"
+	_standing_ui.custom_minimum_size = STAGE_SIZE
+	_standing_ui.size = STAGE_SIZE
+	_standing_ui.visible = false
+	_stage_frame.add_child(_standing_ui)
 
 
-func _resolve_background_texture() -> Texture2D:
-	if background_texture != null:
-		return background_texture
+func _build_left_menu_panel() -> void:
+	_left_menu_panel = _make_fixed_panel("LeftMenuPanel", Vector2(20.0, 84.0), LEFT_MENU_SIZE, BORDER_NORMAL, PANEL_BG)
+	_stage_frame.add_child(_left_menu_panel)
 
-	for path: String in DEFAULT_BG_PATHS:
-		if ResourceLoader.exists(path):
-			var res: Resource = load(path)
-			if res is Texture2D:
-				return res as Texture2D
-		elif FileAccess.file_exists(path):
-			var img: Image = Image.load_from_file(ProjectSettings.globalize_path(path))
-			if img != null and not img.is_empty():
-				return ImageTexture.create_from_image(img)
-
-	return null
-
-
-func has_background_texture() -> bool:
-	return _bg_texture_rect != null and _bg_texture_rect.texture != null and _bg_texture_rect.visible
-
-
-func _create_party_card() -> Dictionary:
-	var panel: PanelContainer = PanelContainer.new()
-	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var style: StyleBoxFlat = _make_style(BORDER_NORMAL)
-	panel.add_theme_stylebox_override("panel", style)
-
-	var margin: MarginContainer = MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 14)
-	margin.add_theme_constant_override("margin_right", 14)
-	margin.add_theme_constant_override("margin_top", 10)
-	margin.add_theme_constant_override("margin_bottom", 10)
-	panel.add_child(margin)
-
-	var vbox: VBoxContainer = VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 6)
-	margin.add_child(vbox)
-
-	var top_hbox: HBoxContainer = HBoxContainer.new()
-	vbox.add_child(top_hbox)
-
-	var name_lv_label: Label = Label.new()
-	name_lv_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	name_lv_label.add_theme_font_size_override("font_size", 17)
-	top_hbox.add_child(name_lv_label)
-
-	var status_label: Label = Label.new()
-	status_label.add_theme_font_size_override("font_size", 13)
-	top_hbox.add_child(status_label)
-
-	var hp_bar: ProgressBar = ProgressBar.new()
-	hp_bar.custom_minimum_size = Vector2(0.0, 14.0)
-	hp_bar.show_percentage = false
-	vbox.add_child(hp_bar)
-
-	var hp_label: Label = Label.new()
-	hp_label.add_theme_font_size_override("font_size", 14)
-	hp_label.add_theme_color_override("font_color", Color(0.84, 0.94, 0.84))
-	vbox.add_child(hp_label)
-
-	var mp_label: Label = Label.new()
-	mp_label.add_theme_font_size_override("font_size", 14)
-	mp_label.add_theme_color_override("font_color", Color(0.56, 0.84, 1.0))
-	vbox.add_child(mp_label)
-
-	var stat_label: Label = Label.new()
-	stat_label.add_theme_font_size_override("font_size", 13)
-	stat_label.add_theme_color_override("font_color", Color(0.84, 0.86, 0.92))
-	vbox.add_child(stat_label)
-
-	var exp_label: Label = Label.new()
-	exp_label.add_theme_font_size_override("font_size", 13)
-	exp_label.add_theme_color_override("font_color", Color(0.74, 0.86, 1.0))
-	vbox.add_child(exp_label)
-
-	return {
-		"panel": panel,
-		"style": style,
-		"name_lv_label": name_lv_label,
-		"status_label": status_label,
-		"hp_bar": hp_bar,
-		"hp_label": hp_label,
-		"mp_label": mp_label,
-		"stat_label": stat_label,
-		"exp_label": exp_label,
-	}
+	_left_menu_buttons.clear()
+	for i: int in range(MAX_LEFT_MENU_ROWS):
+		var btn: Button = Button.new()
+		btn.name = "MenuRow_%d" % i
+		btn.position = Vector2(12.0, 16.0 + float(i) * (LEFT_MENU_ROW_HEIGHT + 10.0))
+		btn.custom_minimum_size = Vector2(236.0, LEFT_MENU_ROW_HEIGHT)
+		btn.size = Vector2(236.0, LEFT_MENU_ROW_HEIGHT)
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.clip_text = true
+		btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.add_theme_font_size_override("font_size", 16)
+		var idx_capture: int = i
+		btn.mouse_entered.connect(func() -> void:
+			if idx_capture < _menu_entries.size() and not bool(_menu_entries[idx_capture].get("disabled", false)):
+				_selected_menu_idx = idx_capture
+				_refresh_left_menu_styles()
+		)
+		btn.pressed.connect(func() -> void:
+			if game_state != null and game_state.is_transitioning:
+				return
+			if _modal_popup != null and _modal_popup.is_open():
+				return
+			if idx_capture < _menu_entries.size() and not bool(_menu_entries[idx_capture].get("disabled", false)):
+				_selected_menu_idx = idx_capture
+				_activate_left_menu_item()
+		)
+		_left_menu_panel.add_child(btn)
+		_left_menu_buttons.append(btn)
 
 
-func _create_action_button(label_text: String, btn_index: int) -> Button:
+func _build_select_prompt_panel() -> void:
+	_select_prompt_panel = _make_fixed_panel("SelectPromptPanel", Vector2(20.0, 84.0), Vector2(640.0, 48.0), BORDER_ACTIVE, PANEL_BG)
+	_select_prompt_panel.visible = false
+	_stage_frame.add_child(_select_prompt_panel)
+
+	_select_prompt_label = _make_clipped_label(Vector2(16.0, 8.0), Vector2(608.0, 32.0), 15, Color(1.0, 0.94, 0.72))
+	_select_prompt_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_select_prompt_panel.add_child(_select_prompt_label)
+
+
+func _build_add_list_panel() -> void:
+	_add_list_panel = _make_fixed_panel("TavernAddListPanel", Vector2(20.0, 84.0), ADD_LIST_SIZE, BORDER_NORMAL, PANEL_BG)
+	_add_list_panel.visible = false
+	_stage_frame.add_child(_add_list_panel)
+
+	# 3열 헤더: 이름(220) | 직업(180) | Lv(80) — 골드 열 없음
+	var header_bg: ColorRect = ColorRect.new()
+	header_bg.position = Vector2(2.0, 2.0)
+	header_bg.size = Vector2(ADD_LIST_SIZE.x - 4.0, 36.0)
+	header_bg.color = Color(0.09, 0.11, 0.17, 0.96)
+	_add_list_panel.add_child(header_bg)
+
+	_add_col_name_lbl = _make_clipped_label(Vector2(20.0, 8.0), Vector2(220.0, 24.0), 14, Color(1.0, 0.90, 0.62))
+	_add_col_class_lbl = _make_clipped_label(Vector2(240.0, 8.0), Vector2(180.0, 24.0), 14, Color(1.0, 0.90, 0.62))
+	_add_col_lv_lbl = _make_clipped_label(Vector2(420.0, 8.0), Vector2(80.0, 24.0), 14, Color(1.0, 0.90, 0.62))
+	_add_col_lv_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_add_list_panel.add_child(_add_col_name_lbl)
+	_add_list_panel.add_child(_add_col_class_lbl)
+	_add_list_panel.add_child(_add_col_lv_lbl)
+
+	_add_rows.clear()
+	for i: int in range(ADD_LIST_VISIBLE_ROWS):
+		var row_y: float = 46.0 + float(i) * 41.0
+		var row_btn: Button = Button.new()
+		row_btn.name = "AddRow_%d" % i
+		row_btn.position = Vector2(12.0, row_y)
+		row_btn.custom_minimum_size = Vector2(496.0, 36.0)
+		row_btn.size = Vector2(496.0, 36.0)
+		row_btn.focus_mode = Control.FOCUS_NONE
+		row_btn.clip_contents = true
+
+		var name_lbl: Label = _make_clipped_label(Vector2(8.0, 6.0), Vector2(220.0, 24.0), 14, Color(0.94, 0.95, 0.98))
+		var cls_lbl: Label = _make_clipped_label(Vector2(228.0, 6.0), Vector2(180.0, 24.0), 14, Color(0.82, 0.88, 0.96))
+		var lv_lbl: Label = _make_clipped_label(Vector2(408.0, 6.0), Vector2(80.0, 24.0), 14, Color(0.98, 0.90, 0.68))
+		lv_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		row_btn.add_child(name_lbl)
+		row_btn.add_child(cls_lbl)
+		row_btn.add_child(lv_lbl)
+
+		var vis_idx: int = i
+		row_btn.pressed.connect(func() -> void:
+			if _screen_state != ScreenState.TAVERN_ADD_LIST:
+				return
+			var abs_idx: int = _reserve_scroll_offset + vis_idx
+			if party_manager != null and abs_idx >= 0 and abs_idx < party_manager.get_reserve_size():
+				_selected_reserve_idx = abs_idx
+				_enter_add_slot_selection()
+		)
+		_add_list_panel.add_child(row_btn)
+		_add_rows.append({
+			"btn": row_btn,
+			"name_lbl": name_lbl,
+			"class_lbl": cls_lbl,
+			"lv_lbl": lv_lbl,
+		})
+
+	_add_empty_label = _make_clipped_label(Vector2(20.0, 170.0), Vector2(480.0, 40.0), 15, Color(0.70, 0.75, 0.84))
+	_add_empty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_add_empty_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_add_empty_label.visible = false
+	_add_list_panel.add_child(_add_empty_label)
+
+	_add_footer_label = _make_clipped_label(Vector2(16.0, 382.0), Vector2(488.0, 28.0), 13, Color(0.78, 0.86, 0.96))
+	_add_footer_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_add_list_panel.add_child(_add_footer_label)
+
+
+func _build_status_view_panels() -> void:
+	_status_view_root = Control.new()
+	_status_view_root.name = "TavernStatusView"
+	_status_view_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_status_view_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_status_view_root.visible = false
+	_stage_frame.add_child(_status_view_root)
+
+	# 좌측 고정 더미 메뉴 (200 x 240): 스펠 / 장비 비활성 자리 유지
+	_status_dummy_panel = _make_fixed_panel("StatusDummyMenu", Vector2(20.0, 84.0), STATUS_DUMMY_SIZE, BORDER_NORMAL, PANEL_BG)
+	_status_view_root.add_child(_status_dummy_panel)
+
+	_status_dummy_spells_btn = _make_dummy_status_button(Vector2(14.0, 20.0), Vector2(172.0, 44.0))
+	_status_dummy_panel.add_child(_status_dummy_spells_btn)
+
+	_status_dummy_equip_btn = _make_dummy_status_button(Vector2(14.0, 76.0), Vector2(172.0, 44.0))
+	_status_dummy_panel.add_child(_status_dummy_equip_btn)
+
+	# 중앙 고정 상태창 (760 x 450)
+	_status_detail_panel = _make_fixed_panel("StatusDetailPanel", Vector2(240.0, 84.0), STATUS_DETAIL_SIZE, BORDER_NORMAL, PANEL_BG)
+	_status_view_root.add_child(_status_detail_panel)
+
+	_status_name_lbl = _make_clipped_label(Vector2(20.0, 14.0), Vector2(720.0, 30.0), 22, Color(1.0, 0.94, 0.74))
+	_status_identity_lbl = _make_clipped_label(Vector2(20.0, 50.0), Vector2(720.0, 24.0), 15, Color(0.92, 0.94, 0.98))
+	_status_meta_lbl = _make_clipped_label(Vector2(20.0, 78.0), Vector2(720.0, 24.0), 14, Color(0.82, 0.86, 0.94))
+	_status_lv_exp_lbl = _make_clipped_label(Vector2(20.0, 108.0), Vector2(720.0, 24.0), 15, Color(0.74, 0.90, 1.0))
+	_status_hp_life_lbl = _make_clipped_label(Vector2(20.0, 136.0), Vector2(720.0, 24.0), 15, Color(0.78, 0.96, 0.82))
+	_status_hist_lbl = _make_clipped_label(Vector2(20.0, 164.0), Vector2(720.0, 24.0), 14, Color(0.96, 0.86, 0.64))
+
+	for lbl: Label in [
+		_status_name_lbl,
+		_status_identity_lbl,
+		_status_meta_lbl,
+		_status_lv_exp_lbl,
+		_status_hp_life_lbl,
+		_status_hist_lbl,
+	]:
+		_status_detail_panel.add_child(lbl)
+
+	var div1: ColorRect = ColorRect.new()
+	div1.position = Vector2(20.0, 196.0)
+	div1.size = Vector2(720.0, 2.0)
+	div1.color = Color(0.36, 0.42, 0.54, 0.85)
+	_status_detail_panel.add_child(div1)
+
+	_status_stats_header_lbl = _make_clipped_label(Vector2(20.0, 206.0), Vector2(720.0, 24.0), 15, Color(0.68, 0.92, 1.0))
+	_status_detail_panel.add_child(_status_stats_header_lbl)
+
+	_status_stat_labels.clear()
+	for i: int in range(CharacterData.STAT_KEYS.size()):
+		var col: int = i % 3
+		var row: int = int(i / 3)
+		var s_lbl: Label = _make_clipped_label(
+			Vector2(20.0 + float(col) * 240.0, 236.0 + float(row) * 30.0),
+			Vector2(230.0, 26.0),
+			15,
+			Color(0.90, 0.95, 0.98)
+		)
+		_status_detail_panel.add_child(s_lbl)
+		_status_stat_labels.append(s_lbl)
+
+	var div2: ColorRect = ColorRect.new()
+	div2.position = Vector2(20.0, 304.0)
+	div2.size = Vector2(720.0, 2.0)
+	div2.color = Color(0.36, 0.42, 0.54, 0.85)
+	_status_detail_panel.add_child(div2)
+
+	_status_spells_header_lbl = _make_clipped_label(Vector2(20.0, 314.0), Vector2(720.0, 24.0), 15, Color(0.80, 0.76, 1.0))
+	_status_detail_panel.add_child(_status_spells_header_lbl)
+
+	_status_spells_lbl = _make_clipped_label(Vector2(20.0, 344.0), Vector2(720.0, 92.0), 14, Color(0.86, 0.88, 0.96))
+	_status_spells_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status_spells_lbl.max_lines_visible = 4
+	_status_detail_panel.add_child(_status_spells_lbl)
+
+
+func _make_dummy_status_button(pos: Vector2, sz: Vector2) -> Button:
 	var btn: Button = Button.new()
-	btn.text = label_text
-	btn.custom_minimum_size = Vector2(120.0, 44.0)
-	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn.add_theme_font_size_override("font_size", 14)
-	btn.add_theme_stylebox_override("focus", _make_focus_style())
-	btn.focus_entered.connect(func() -> void: _selected_button_index = btn_index)
-	btn.mouse_entered.connect(func() -> void:
-		if not btn.disabled:
-			_selected_button_index = btn_index
-			btn.grab_focus()
-	)
+	btn.position = pos
+	btn.custom_minimum_size = sz
+	btn.size = sz
+	btn.disabled = true
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	btn.clip_text = true
+	btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	btn.add_theme_font_size_override("font_size", 15)
+	var style: StyleBoxFlat = _make_style(BORDER_EMPTY, ROW_BG_DISABLED, 1)
+	btn.add_theme_stylebox_override("disabled", style)
+	btn.add_theme_stylebox_override("normal", style)
+	btn.add_theme_color_override("font_disabled_color", Color(0.50, 0.54, 0.62, 0.75))
 	return btn
 
 
-func _make_style(border_color: Color) -> StyleBoxFlat:
-	var style: StyleBoxFlat = StyleBoxFlat.new()
-	style.bg_color = CARD_BG
-	style.border_color = border_color
-	style.border_width_left = 2
-	style.border_width_top = 2
-	style.border_width_right = 2
-	style.border_width_bottom = 2
-	style.corner_radius_top_left = 5
-	style.corner_radius_top_right = 5
-	style.corner_radius_bottom_left = 5
-	style.corner_radius_bottom_right = 5
-	return style
+func _build_shared_stat_pip_panel() -> void:
+	_stat_pip_panel = StatPipPanel.new()
+	_stat_pip_panel.name = "SharedStatPipPanel"
+	_stat_pip_panel.position = Vector2(20.0, 84.0)
+	_stat_pip_panel.visible = false
+	_stage_frame.add_child(_stat_pip_panel)
 
 
-func _make_focus_style() -> StyleBoxFlat:
-	var style: StyleBoxFlat = StyleBoxFlat.new()
-	style.bg_color = Color(0.22, 0.25, 0.34, 0.92)
-	style.border_color = BTN_FOCUS_BORDER
-	style.border_width_left = 2
-	style.border_width_top = 2
-	style.border_width_right = 2
-	style.border_width_bottom = 2
-	style.corner_radius_top_left = 4
-	style.corner_radius_top_right = 4
-	style.corner_radius_bottom_left = 4
-	style.corner_radius_bottom_right = 4
-	return style
+func _build_job_change_panels() -> void:
+	_job_change_root = Control.new()
+	_job_change_root.name = "TavernJobChangeView"
+	_job_change_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_job_change_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_job_change_root.visible = false
+	_stage_frame.add_child(_job_change_root)
+
+	# 우측 상단 빈 예약 박스 (480 x 150 고정, 내용 비움)
+	_job_top_placeholder = _make_fixed_panel("JobTopPlaceholder", Vector2(500.0, 84.0), JOB_TOP_PLACEHOLDER_SIZE, BORDER_NORMAL, PANEL_BG_DARK)
+	_job_change_root.add_child(_job_top_placeholder)
+
+	# 우측 하단 직업 목록 패널 (480 x 288 고정)
+	_job_list_panel = _make_fixed_panel("JobListPanel", Vector2(500.0, 246.0), JOB_LIST_SIZE, BORDER_NORMAL, PANEL_BG)
+	_job_change_root.add_child(_job_list_panel)
+
+	_job_list_title = _make_clipped_label(Vector2(16.0, 10.0), Vector2(448.0, 26.0), 15, Color(1.0, 0.90, 0.62))
+	_job_list_panel.add_child(_job_list_title)
+
+	_job_list_buttons.clear()
+	for i: int in range(JOB_LIST_VISIBLE_ROWS):
+		var btn: Button = Button.new()
+		btn.name = "JobRow_%d" % i
+		btn.position = Vector2(14.0, 44.0 + float(i) * 46.0)
+		btn.custom_minimum_size = Vector2(452.0, 40.0)
+		btn.size = Vector2(452.0, 40.0)
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.clip_text = true
+		btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.add_theme_font_size_override("font_size", 14)
+		var vis_idx: int = i
+		btn.pressed.connect(func() -> void:
+			if _screen_state != ScreenState.TAVERN_JOB_CHANGE:
+				return
+			var abs_idx: int = _job_scroll_offset + vis_idx
+			if abs_idx >= 0 and abs_idx < _job_classes.size():
+				_selected_job_idx = abs_idx
+				_refresh_job_change_view()
+				_confirm_selected_job_change()
+		)
+		_job_list_panel.add_child(btn)
+		_job_list_buttons.append(btn)
 
 
-func _focus_first_enabled_button() -> void:
-	for i: int in range(_action_buttons.size()):
-		if not _action_buttons[i].disabled:
-			_selected_button_index = i
-			_action_buttons[i].grab_focus()
-			return
+func _build_growth_alloc_panels() -> void:
+	_growth_alloc_root = Control.new()
+	_growth_alloc_root.name = "TavernGrowthAllocView"
+	_growth_alloc_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_growth_alloc_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_growth_alloc_root.visible = false
+	_stage_frame.add_child(_growth_alloc_root)
+
+	# 우측 BP 조작 패널 (480 x 450 고정)
+	_growth_bp_panel = _make_fixed_panel("GrowthBpPanel", Vector2(500.0, 84.0), GROWTH_BP_PANEL_SIZE, BORDER_NORMAL, PANEL_BG)
+	_growth_alloc_root.add_child(_growth_bp_panel)
+
+	_growth_bp_title = _make_clipped_label(Vector2(16.0, 14.0), Vector2(448.0, 30.0), 18, Color(1.0, 0.92, 0.66))
+	_growth_bp_panel.add_child(_growth_bp_title)
+
+	var divider: ColorRect = ColorRect.new()
+	divider.position = Vector2(16.0, 50.0)
+	divider.size = Vector2(448.0, 2.0)
+	divider.color = Color(0.36, 0.42, 0.54, 0.85)
+	_growth_bp_panel.add_child(divider)
+
+	_growth_stat_rows.clear()
+	for i: int in range(CharacterData.STAT_KEYS.size()):
+		var row_y: float = 64.0 + float(i) * 56.0
+		var row_panel: Panel = _make_fixed_panel(
+			"GrowthRow_%d" % i,
+			Vector2(16.0, row_y),
+			Vector2(448.0, 48.0),
+			BORDER_NORMAL,
+			ROW_BG_NORMAL
+		)
+		_growth_bp_panel.add_child(row_panel)
+
+		var stat_lbl: Label = _make_clipped_label(Vector2(12.0, 10.0), Vector2(80.0, 28.0), 15, Color(0.96, 0.96, 0.98))
+		stat_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		row_panel.add_child(stat_lbl)
+
+		var detail_lbl: Label = _make_clipped_label(Vector2(96.0, 10.0), Vector2(226.0, 28.0), 14, Color(0.84, 0.90, 0.98))
+		detail_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		row_panel.add_child(detail_lbl)
+
+		var minus_btn: Button = Button.new()
+		minus_btn.text = "-"
+		minus_btn.position = Vector2(330.0, 8.0)
+		minus_btn.custom_minimum_size = Vector2(48.0, 32.0)
+		minus_btn.size = Vector2(48.0, 32.0)
+		minus_btn.focus_mode = Control.FOCUS_NONE
+		var stat_idx_m: int = i
+		minus_btn.pressed.connect(func() -> void:
+			_selected_growth_stat_idx = stat_idx_m
+			_adjust_pending_bp(-1)
+		)
+		row_panel.add_child(minus_btn)
+
+		var plus_btn: Button = Button.new()
+		plus_btn.text = "+"
+		plus_btn.position = Vector2(386.0, 8.0)
+		plus_btn.custom_minimum_size = Vector2(48.0, 32.0)
+		plus_btn.size = Vector2(48.0, 32.0)
+		plus_btn.focus_mode = Control.FOCUS_NONE
+		var stat_idx_p: int = i
+		plus_btn.pressed.connect(func() -> void:
+			_selected_growth_stat_idx = stat_idx_p
+			_adjust_pending_bp(1)
+		)
+		row_panel.add_child(plus_btn)
+
+		_growth_stat_rows.append({
+			"panel": row_panel,
+			"stat_lbl": stat_lbl,
+			"detail_lbl": detail_lbl,
+			"minus_btn": minus_btn,
+			"plus_btn": plus_btn,
+		})
+
+	_growth_bp_hint = _make_clipped_label(Vector2(16.0, 412.0), Vector2(448.0, 26.0), 12, Color(0.76, 0.84, 0.94))
+	_growth_bp_hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_growth_bp_panel.add_child(_growth_bp_hint)
 
 
-func _ensure_valid_button_focus() -> void:
-	if not visible or _action_buttons.is_empty():
-		return
-	if _selected_button_index < 0 or _selected_button_index >= _action_buttons.size() or _action_buttons[_selected_button_index].disabled:
-		_focus_first_enabled_button()
+func _build_debug_bar() -> void:
+	_debug_bar = _make_fixed_panel("DebugActionBar", Vector2(20.0, 538.0), DEBUG_BAR_SIZE, BORDER_DEBUG, DEBUG_BG)
+	_debug_bar.visible = false
+	_stage_frame.add_child(_debug_bar)
+
+	_debug_title_lbl = _make_clipped_label(Vector2(14.0, 8.0), Vector2(90.0, 26.0), 14, Color(1.0, 0.56, 0.56))
+	_debug_title_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_debug_bar.add_child(_debug_title_lbl)
+
+	_debug_target_lbl = _make_clipped_label(Vector2(108.0, 8.0), Vector2(220.0, 26.0), 13, Color(1.0, 0.90, 0.72))
+	_debug_target_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_debug_bar.add_child(_debug_target_lbl)
+
+	_debug_exp_btn = _make_debug_button(Vector2(340.0, 6.0), Vector2(200.0, 30.0))
+	_debug_exp_btn.pressed.connect(func() -> void: debug_add_exp(1000))
+	_debug_bar.add_child(_debug_exp_btn)
+
+	_debug_drain_btn = _make_debug_button(Vector2(554.0, 6.0), Vector2(220.0, 30.0))
+	_debug_drain_btn.pressed.connect(func() -> void: debug_drain_level(1))
+	_debug_bar.add_child(_debug_drain_btn)
+
+	_debug_life_btn = _make_debug_button(Vector2(788.0, 6.0), Vector2(220.0, 30.0))
+	_debug_life_btn.pressed.connect(func() -> void: debug_toggle_life_state())
+	_debug_bar.add_child(_debug_life_btn)
 
 
-func _move_button_cursor(step: int) -> void:
-	var count: int = _action_buttons.size()
-	if count == 0:
-		return
-
-	for offset: int in range(1, count + 1):
-		var candidate: int = posmod(_selected_button_index + step * offset, count)
-		if not _action_buttons[candidate].disabled:
-			_selected_button_index = candidate
-			_action_buttons[candidate].grab_focus()
-			return
-
-
-func _activate_selected_button() -> void:
-	if _selected_button_index < 0 or _selected_button_index >= _action_buttons.size():
-		return
-	var btn: Button = _action_buttons[_selected_button_index]
-	if not btn.disabled:
-		btn.pressed.emit()
+func _make_debug_button(pos: Vector2, sz: Vector2) -> Button:
+	var btn: Button = Button.new()
+	btn.position = pos
+	btn.custom_minimum_size = sz
+	btn.size = sz
+	btn.clip_text = true
+	btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.add_theme_font_size_override("font_size", 13)
+	var style: StyleBoxFlat = _make_style(BORDER_DEBUG, Color(0.25, 0.12, 0.14, 0.95), 1)
+	btn.add_theme_stylebox_override("normal", style)
+	btn.add_theme_stylebox_override("hover", _make_style(BORDER_ACTIVE, Color(0.32, 0.16, 0.18, 0.98), 2))
+	btn.add_theme_color_override("font_color", Color(1.0, 0.92, 0.92))
+	return btn
 
 
-func _on_reset_dialog_window_input(event: InputEvent) -> void:
-	if game_state != null and game_state.is_transitioning:
-		return
-	if not (event is InputEventKey):
-		return
-	var key_ev: InputEventKey = event as InputEventKey
-	if not key_ev.pressed or key_ev.echo:
-		return
-	_handle_reset_dialog_key(key_ev)
+func _build_party_bar() -> void:
+	_party_bar_ui = PartyBarUI.new()
+	_party_bar_ui.name = "PartyBarUI"
+	_party_bar_ui.position = Vector2(20.0, 584.0)
+	_party_bar_ui.slot_clicked.connect(_on_party_slot_clicked)
+	_party_bar_ui.slot_hovered.connect(_on_party_slot_hovered)
+	_stage_frame.add_child(_party_bar_ui)
+	_party_cards = _party_bar_ui.get_slot_cards()
 
 
-func _handle_reset_dialog_key(key_ev: InputEventKey) -> void:
-	match key_ev.physical_keycode:
-		KEY_SPACE, KEY_ESCAPE:
-			_reset_dialog.hide()
-			_on_reset_canceled()
-			_reset_dialog.set_input_as_handled()
-			get_viewport().set_input_as_handled()
-		KEY_ENTER, KEY_KP_ENTER:
-			_reset_dialog.hide()
-			_on_reset_confirmed()
-			_reset_dialog.set_input_as_handled()
-			get_viewport().set_input_as_handled()
+func _build_compat_nodes() -> void:
+	# 기존 SPEC-07.8.1 / SPEC-09.5 테스트와의 무손실 회귀 호환을 위한 비표시 참조 노드
+	_compat_holder = Control.new()
+	_compat_holder.name = "CompatHolder"
+	_compat_holder.visible = false
+	add_child(_compat_holder)
+
+	_depart_btn = Button.new()
+	_forest_depart_btn = Button.new()
+	_party_manage_btn = Button.new()
+	_compat_holder.add_child(_depart_btn)
+	_compat_holder.add_child(_forest_depart_btn)
+	_compat_holder.add_child(_party_manage_btn)
+
+	_party_manage_ui = PartyManageUI.new()
+	_party_manage_ui.name = "PartyManageUI"
+	_party_manage_ui.setup(game_state, party_manager)
+	_party_manage_ui.closed.connect(_on_party_manage_closed)
+	add_child(_party_manage_ui)
 
 
-func _on_mode_changed(new_mode: GameState.Mode) -> void:
-	visible = (new_mode == GameState.Mode.TOWN)
-	if visible:
-		_refresh_localized_texts()
-		_refresh_all()
-		if party_manager != null and party_manager.is_wiped_out():
-			_set_feedback(LocalizationManager.t("UI_TOWN_WIPED_RETURN"))
-		else:
-			_set_feedback(LocalizationManager.t("UI_TOWN_RETURNED", {"town": _get_current_town_name()}))
-		call_deferred("_focus_first_enabled_button")
+## =========================================================
+## 상태 전환 및 화면 갱신
+## =========================================================
 
+func _set_screen_state(new_state: ScreenState) -> void:
+	_screen_state = new_state
+	_selected_menu_idx = 0
+	_ensure_valid_party_slot()
 
-func _get_current_town_name() -> String:
-	return LocalizationManager.t(current_town_name_key)
+	if _screen_state == ScreenState.TAVERN_ADD_LIST:
+		_selected_reserve_idx = clampi(_selected_reserve_idx, 0, maxi(0, _get_reserve_size() - 1))
+	elif _screen_state == ScreenState.TAVERN_ADD_SLOT:
+		_selected_empty_slot_idx = _find_first_empty_slot()
+	elif _screen_state == ScreenState.TAVERN_JOB_CHANGE:
+		_selected_job_idx = 0
+		_job_scroll_offset = 0
+		_reload_job_classes()
+	elif _screen_state == ScreenState.TAVERN_GROWTH_ALLOC:
+		_selected_growth_stat_idx = 0
+		_pending_bp_alloc.clear()
 
-
-func _format_depart_button_text(dungeon_name_key: String) -> String:
-	return LocalizationManager.t("UI_TOWN_DEPART_TO", {
-		"dungeon": LocalizationManager.t(dungeon_name_key),
-	})
-
-
-func _on_locale_changed(_new_locale: String) -> void:
-	_refresh_localized_texts()
-	_refresh_all()
-	_set_feedback(
-		LocalizationManager.t("UI_LANG_CHANGED", {"lang": LocalizationManager.get_locale_display_name()})
-	)
-
-
-func _format_language_button_text() -> String:
-	return "[%s]" % LocalizationManager.t("UI_LANG_LABEL", {"lang": LocalizationManager.get_locale_display_name()})
-
-
-func _refresh_localized_texts() -> void:
-	if _title_label != null:
-		_title_label.text = _get_current_town_name()
-	if _depart_btn != null:
-		_depart_btn.text = _format_depart_button_text("DUNGEON_CRYPT_NAME")
-	if _forest_depart_btn != null:
-		_forest_depart_btn.text = _format_depart_button_text("DUNGEON_EMERALD_FOREST_NAME")
-	if _save_btn != null:
-		_save_btn.text = LocalizationManager.t("UI_TOWN_SAVE")
-	if _load_btn != null:
-		_load_btn.text = LocalizationManager.t("UI_TOWN_LOAD")
-	if _reset_btn != null:
-		_reset_btn.text = LocalizationManager.t("UI_TOWN_RESET")
-	if _lang_btn != null:
-		_lang_btn.text = _format_language_button_text()
-	if _reset_dialog != null:
-		_reset_dialog.title = LocalizationManager.t("UI_RESET_TITLE")
-		_reset_dialog.ok_button_text = LocalizationManager.t("UI_RESET_OK")
-		_reset_dialog.cancel_button_text = LocalizationManager.t("UI_RESET_CANCEL")
-	if _reset_dialog_msg != null:
-		_reset_dialog_msg.text = LocalizationManager.t("UI_RESET_PROMPT")
-	if _delete_save_checkbox != null:
-		_delete_save_checkbox.text = LocalizationManager.t("UI_RESET_DELETE_SAVE")
-
-
-func _on_transition_state_changed(active: bool) -> void:
-	if not active and visible and (game_state == null or game_state.is_in_town()):
-		call_deferred("_ensure_valid_button_focus")
-
-
-func _on_gold_changed(_new_gold: int) -> void:
 	_refresh_all()
 
 
 func _refresh_all() -> void:
-	if _gold_label == null:
+	if _title_label == null:
 		return
+
+	_refresh_header()
+	_refresh_visibility()
+	_refresh_left_menu()
+	_refresh_standing_panel()
+	_refresh_party_cards()
+	_refresh_debug_bar()
+
+	match _screen_state:
+		ScreenState.TAVERN_ADD_LIST, ScreenState.TAVERN_ADD_SLOT:
+			_refresh_add_list_view()
+		ScreenState.TAVERN_REMOVE_SELECT, ScreenState.TAVERN_STATUS_SELECT, ScreenState.TAVERN_JOB_SELECT, ScreenState.TAVERN_GROWTH_SELECT:
+			_refresh_select_prompt()
+		ScreenState.TAVERN_STATUS_RESULT:
+			_refresh_status_result_view()
+		ScreenState.TAVERN_JOB_CHANGE:
+			_refresh_job_change_view()
+		ScreenState.TAVERN_GROWTH_ALLOC:
+			_refresh_growth_alloc_view()
+
+
+func _refresh_header() -> void:
+	# 상단 좌측 위치명 박스: TOWN_* -> 마을명, TAVERN_* -> 임시 주점명 (숨기지 않고 유지)
+	if _is_tavern_state(_screen_state):
+		_title_label.text = LocalizationManager.t("UI_TAVERN_NAME")
+	else:
+		_title_label.text = _get_current_town_name()
+
+	_hint_label.text = LocalizationManager.t("UI_TOWN_HINT_BAR")
 
 	var current_gold: int = party_manager.gold if party_manager != null else 0
 	_gold_label.text = LocalizationManager.t("UI_TOWN_GOLD", {"gold": current_gold})
 
 	var has_save: bool = save_manager != null and save_manager.has_save_file()
 	_save_status_label.text = LocalizationManager.t("UI_TOWN_SAVE_EXISTS" if has_save else "UI_TOWN_SAVE_NONE")
-	_load_btn.disabled = not has_save
 
-	var wiped: bool = party_manager != null and party_manager.is_wiped_out()
-	var is_emergency_free: bool = wiped and current_gold < inn_cost
-	if is_emergency_free:
-		_inn_btn.text = LocalizationManager.t("UI_TOWN_INN_FREE")
+
+func _refresh_visibility() -> void:
+	var show_left_menu: bool = _screen_state in [
+		ScreenState.TOWN_MAIN,
+		ScreenState.TOWN_CONFIG,
+		ScreenState.TOWN_WORLD_MAP,
+		ScreenState.TAVERN_MAIN,
+	]
+	var show_select_prompt: bool = _screen_state in [
+		ScreenState.TAVERN_REMOVE_SELECT,
+		ScreenState.TAVERN_STATUS_SELECT,
+		ScreenState.TAVERN_JOB_SELECT,
+		ScreenState.TAVERN_GROWTH_SELECT,
+	]
+	var show_add_list: bool = _screen_state in [ScreenState.TAVERN_ADD_LIST, ScreenState.TAVERN_ADD_SLOT]
+	var show_status_result: bool = (_screen_state == ScreenState.TAVERN_STATUS_RESULT)
+	var show_job_change: bool = (_screen_state == ScreenState.TAVERN_JOB_CHANGE)
+	var show_growth_alloc: bool = (_screen_state == ScreenState.TAVERN_GROWTH_ALLOC)
+	# 주점 선택·상태·전직·성장 하위 화면에서는 스탠딩을 항상 하위 레이어에 표시
+	var show_standing: bool = (
+		show_select_prompt
+		or show_add_list
+		or show_status_result
+		or show_job_change
+		or show_growth_alloc
+	)
+
+	_location_panel.visible = true
+	_party_bar_ui.visible = true
+	_left_menu_panel.visible = show_left_menu
+	_select_prompt_panel.visible = show_select_prompt
+	_standing_ui.visible = show_standing
+	_add_list_panel.visible = show_add_list
+	_status_view_root.visible = show_status_result
+	_stat_pip_panel.visible = show_job_change or show_growth_alloc
+	_job_change_root.visible = show_job_change
+	_growth_alloc_root.visible = show_growth_alloc
+
+
+func _refresh_left_menu() -> void:
+	_menu_entries.clear()
+	var has_save: bool = save_manager != null and save_manager.has_save_file()
+
+	match _screen_state:
+		ScreenState.TOWN_MAIN:
+			_menu_entries = [
+				{"id": "tavern", "label": LocalizationManager.t("UI_TOWN_MENU_TAVERN"), "disabled": false},
+				{"id": "inn", "label": LocalizationManager.t("UI_TOWN_MENU_INN"), "disabled": false},
+				{"id": "config", "label": LocalizationManager.t("UI_TOWN_MENU_CONFIG"), "disabled": false},
+				{"id": "world_map", "label": LocalizationManager.t("UI_TOWN_MENU_WORLD_MAP"), "disabled": false},
+			]
+		ScreenState.TOWN_CONFIG:
+			_menu_entries = [
+				{"id": "save", "label": LocalizationManager.t("UI_TOWN_SAVE"), "disabled": false},
+				{"id": "load", "label": LocalizationManager.t("UI_TOWN_LOAD"), "disabled": not has_save},
+				{"id": "reset", "label": LocalizationManager.t("UI_TOWN_RESET"), "disabled": false},
+				{"id": "language", "label": _format_language_button_text(), "disabled": false},
+			]
+		ScreenState.TOWN_WORLD_MAP:
+			_menu_entries = [
+				{"id": "depart_crypt", "label": _format_depart_button_text("DUNGEON_CRYPT_NAME"), "disabled": false},
+				{"id": "depart_forest", "label": _format_depart_button_text("DUNGEON_EMERALD_FOREST_NAME"), "disabled": false},
+			]
+		ScreenState.TAVERN_MAIN:
+			_menu_entries = [
+				{"id": "tavern_add", "label": LocalizationManager.t("UI_TAVERN_MENU_ADD"), "disabled": false},
+				{"id": "tavern_remove", "label": LocalizationManager.t("UI_TAVERN_MENU_REMOVE"), "disabled": false},
+				{"id": "tavern_status", "label": LocalizationManager.t("UI_TAVERN_MENU_STATUS"), "disabled": false},
+				{"id": "tavern_job", "label": LocalizationManager.t("UI_TAVERN_MENU_JOB"), "disabled": false},
+				{"id": "tavern_growth", "label": LocalizationManager.t("UI_TAVERN_MENU_GROWTH"), "disabled": false},
+			]
+
+	if not _menu_entries.is_empty():
+		_selected_menu_idx = clampi(_selected_menu_idx, 0, _menu_entries.size() - 1)
+		if bool(_menu_entries[_selected_menu_idx].get("disabled", false)):
+			for i: int in range(_menu_entries.size()):
+				if not bool(_menu_entries[i].get("disabled", false)):
+					_selected_menu_idx = i
+					break
+
+	_refresh_left_menu_styles()
+
+
+func _refresh_left_menu_styles() -> void:
+	for i: int in range(_left_menu_buttons.size()):
+		var btn: Button = _left_menu_buttons[i]
+		if i >= _menu_entries.size():
+			btn.visible = false
+			continue
+		btn.visible = true
+		var entry: Dictionary = _menu_entries[i]
+		var is_disabled: bool = bool(entry.get("disabled", false))
+		var is_selected: bool = (i == _selected_menu_idx) and not is_disabled
+		MenuStyleHelper.apply_menu_button_style(btn, String(entry.get("label", "")), is_selected, is_disabled)
+
+
+func _refresh_standing_panel() -> void:
+	if _standing_ui == null or not _standing_ui.visible:
+		return
+
+	var ch: CharacterData = null
+	if _screen_state in [ScreenState.TAVERN_ADD_LIST, ScreenState.TAVERN_ADD_SLOT]:
+		ch = _get_selected_reserve_member()
 	else:
-		_inn_btn.text = LocalizationManager.t("UI_TOWN_INN", {"cost": inn_cost})
-	if _lang_btn != null:
-		_lang_btn.text = _format_language_button_text()
+		ch = _get_focused_party_member()
 
-	_refresh_party_cards()
-	_ensure_valid_button_focus()
+	_standing_ui.setup(game_state.asset_registry if game_state != null else null)
+	_standing_ui.set_character(ch)
 
 
 func _refresh_party_cards() -> void:
+	if party_manager == null or _party_bar_ui == null:
+		return
+
+	_ensure_valid_party_slot()
+	var in_party_select: bool = _screen_state in [
+		ScreenState.TAVERN_REMOVE_SELECT,
+		ScreenState.TAVERN_STATUS_SELECT,
+		ScreenState.TAVERN_JOB_SELECT,
+		ScreenState.TAVERN_GROWTH_SELECT,
+	]
+	var in_add_slot: bool = (_screen_state == ScreenState.TAVERN_ADD_SLOT)
+	var highlight_member: bool = in_party_select or _screen_state in [
+		ScreenState.TAVERN_STATUS_RESULT,
+		ScreenState.TAVERN_JOB_CHANGE,
+		ScreenState.TAVERN_GROWTH_ALLOC,
+	] or is_debug_bar_visible()
+
+	var focused_slot: int = -1
+	var focus_border_col: Color = PartyBarUI.BORDER_ACTIVE
+	if in_add_slot:
+		focused_slot = _selected_empty_slot_idx
+		focus_border_col = PartyBarUI.BORDER_HEAL
+	elif highlight_member:
+		focused_slot = _selected_party_idx
+		focus_border_col = PartyBarUI.BORDER_ACTIVE
+
+	_party_bar_ui.setup(game_state.asset_registry if game_state != null else null)
+	_party_bar_ui.refresh_slots(party_manager.get_slots(), focused_slot, focus_border_col)
+
+
+func _refresh_select_prompt() -> void:
+	match _screen_state:
+		ScreenState.TAVERN_REMOVE_SELECT:
+			_select_prompt_label.text = LocalizationManager.t("UI_TAVERN_REMOVE_PROMPT")
+		ScreenState.TAVERN_STATUS_SELECT:
+			_select_prompt_label.text = LocalizationManager.t("UI_TAVERN_STATUS_PROMPT")
+		ScreenState.TAVERN_JOB_SELECT:
+			_select_prompt_label.text = LocalizationManager.t("UI_TAVERN_JOB_PROMPT")
+		ScreenState.TAVERN_GROWTH_SELECT:
+			_select_prompt_label.text = LocalizationManager.t("UI_TAVERN_GROWTH_PROMPT")
+
+
+func _refresh_add_list_view() -> void:
+	_add_col_name_lbl.text = LocalizationManager.t("UI_TAVERN_ADD_COL_NAME")
+	_add_col_class_lbl.text = LocalizationManager.t("UI_TAVERN_ADD_COL_CLASS")
+	_add_col_lv_lbl.text = LocalizationManager.t("UI_TAVERN_ADD_COL_LV")
+	_add_footer_label.text = LocalizationManager.t(
+		"UI_TAVERN_ADD_SLOT_HINT" if _screen_state == ScreenState.TAVERN_ADD_SLOT else "UI_TAVERN_ADD_LIST_HINT"
+	)
+
+	var reserves: Array[CharacterData] = party_manager.get_reserve_members() if party_manager != null else []
+	var count: int = reserves.size()
+	_add_empty_label.visible = (count == 0)
+	_add_empty_label.text = LocalizationManager.t("UI_TAVERN_RESERVE_EMPTY")
+
+	if count == 0:
+		_selected_reserve_idx = 0
+		_reserve_scroll_offset = 0
+	else:
+		_selected_reserve_idx = clampi(_selected_reserve_idx, 0, count - 1)
+		if _selected_reserve_idx < _reserve_scroll_offset:
+			_reserve_scroll_offset = _selected_reserve_idx
+		elif _selected_reserve_idx >= _reserve_scroll_offset + ADD_LIST_VISIBLE_ROWS:
+			_reserve_scroll_offset = _selected_reserve_idx - ADD_LIST_VISIBLE_ROWS + 1
+
+	var db: DataDB = _get_data_db()
+	for i: int in range(ADD_LIST_VISIBLE_ROWS):
+		var row: Dictionary = _add_rows[i]
+		var btn: Button = row["btn"] as Button
+		var abs_idx: int = _reserve_scroll_offset + i
+		if abs_idx >= count:
+			btn.visible = false
+			continue
+		btn.visible = true
+		var ch: CharacterData = reserves[abs_idx]
+		var is_sel: bool = (abs_idx == _selected_reserve_idx)
+		(row["name_lbl"] as Label).text = ("▶ " if is_sel else "   ") + ch.display_name
+		(row["class_lbl"] as Label).text = _get_class_display_name(ch.class_id, db)
+		(row["lv_lbl"] as Label).text = "Lv.%d" % ch.level
+		var sb: StyleBoxFlat = _make_style(
+			BORDER_ACTIVE if is_sel else BORDER_NORMAL,
+			ROW_BG_SELECTED if is_sel else ROW_BG_NORMAL,
+			2 if is_sel else 1
+		)
+		btn.add_theme_stylebox_override("normal", sb)
+		btn.add_theme_stylebox_override("hover", sb)
+		btn.add_theme_stylebox_override("pressed", sb)
+
+
+func _refresh_status_result_view() -> void:
+	_status_dummy_spells_btn.text = LocalizationManager.t("UI_TAVERN_STATUS_SPELLS")
+	_status_dummy_equip_btn.text = LocalizationManager.t("UI_TAVERN_STATUS_EQUIP")
+	_status_stats_header_lbl.text = LocalizationManager.t("UI_PM_STATUS_STATS_HEADER")
+	_status_spells_header_lbl.text = LocalizationManager.t("UI_PM_STATUS_SPELLS_HEADER")
+
+	var ch: CharacterData = _get_focused_party_member()
+	if ch == null:
+		return
+
+	var db: DataDB = _get_data_db()
+	var race_name: String = _get_race_display_name(ch.race_id, db)
+	var cls_name: String = _get_class_display_name(ch.class_id, db)
+	var cls_def: Dictionary = db.get_class_def(ch.class_id) if (db != null and db.is_loaded()) else {}
+	var tier_tag: String = String(cls_def.get("tier_tag", "basic"))
+	var next_exp: int = _growth_system.get_required_exp_for_level(ch.level + 1, ch.race_id, ch.class_id, db)
+	var life_text: String = LocalizationManager.t("UI_STATUS_ALIVE" if ch.is_alive() else "UI_STATUS_DEAD")
+	var align_name: String = _get_alignment_display_name(ch.alignment_id, db)
+	var gender_name: String = _get_gender_display_name(ch.gender_id, db)
+	var tags_str: String = _collect_merged_tags(ch, db)
+
+	_status_name_lbl.text = ch.display_name
+	_status_identity_lbl.text = LocalizationManager.t("UI_PM_STATUS_IDENTITY", {
+		"race": race_name,
+		"class_name": cls_name,
+		"tier": tier_tag,
+	})
+	_status_meta_lbl.text = LocalizationManager.t("UI_PM_STATUS_META", {
+		"alignment": align_name,
+		"gender": gender_name,
+		"tags": tags_str,
+	})
+	_status_lv_exp_lbl.text = LocalizationManager.t("UI_PM_STATUS_LV_EXP", {
+		"level": ch.level,
+		"exp": ch.exp,
+		"next_exp": next_exp,
+		"bp": ch.unspent_bp,
+	})
+	_status_hp_life_lbl.text = LocalizationManager.t("UI_PM_STATUS_HP_LIFE", {
+		"hp": ch.chp,
+		"mhp": ch.mhp,
+		"life": life_text,
+	})
+	if ch.is_innocent():
+		_status_hist_lbl.text = LocalizationManager.t("UI_PM_STATUS_INNOCENT")
+	else:
+		_status_hist_lbl.text = LocalizationManager.t("UI_PM_STATUS_CHANGES", {"count": ch.class_change_count})
+
+	for i: int in range(mini(CharacterData.STAT_KEYS.size(), _status_stat_labels.size())):
+		var stat_id: String = CharacterData.STAT_KEYS[i]
+		_status_stat_labels[i].text = "%s: %d / %d" % [stat_id.to_upper(), ch.get_stat(stat_id), ch.get_stat_cap(stat_id, db)]
+
+	if ch.spell_slots.is_empty():
+		_status_spells_lbl.text = LocalizationManager.t("UI_PM_NONE")
+	else:
+		var school_lines: PackedStringArray = PackedStringArray()
+		var keys: Array = ch.spell_slots.keys()
+		keys.sort()
+		for sk_raw: Variant in keys:
+			var sk: String = String(sk_raw)
+			var tier_parts: PackedStringArray = PackedStringArray()
+			for tier: int in range(1, CharacterData.MAX_SPELL_TIER + 1):
+				var slot: Dictionary = ch.get_spell_slot(sk, tier)
+				tier_parts.append("T%d:%d/%d" % [tier, int(slot.get("current", 0)), int(slot.get("max", 0))])
+			school_lines.append("[%s] %s" % [sk.to_upper(), "  ".join(tier_parts)])
+		_status_spells_lbl.text = "\n".join(school_lines)
+
+
+func _reload_job_classes() -> void:
+	_job_classes.clear()
+	var db: DataDB = _get_data_db()
+	if db == null or not db.is_loaded():
+		return
+	var all_cls: Array[Dictionary] = db.get_all_classes()
+	all_cls.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return String(a.get("id", "")) < String(b.get("id", ""))
+	)
+	_job_classes = all_cls
+
+
+func _refresh_job_change_view() -> void:
+	_job_list_title.text = LocalizationManager.t("UI_TAVERN_JOB_LIST_TITLE")
+	if _job_classes.is_empty():
+		_reload_job_classes()
+
+	var ch: CharacterData = _get_focused_party_member()
+	var db: DataDB = _get_data_db()
+	if ch == null:
+		return
+
+	if not _job_classes.is_empty():
+		_selected_job_idx = clampi(_selected_job_idx, 0, _job_classes.size() - 1)
+		if _selected_job_idx < _job_scroll_offset:
+			_job_scroll_offset = _selected_job_idx
+		elif _selected_job_idx >= _job_scroll_offset + JOB_LIST_VISIBLE_ROWS:
+			_job_scroll_offset = _selected_job_idx - JOB_LIST_VISIBLE_ROWS + 1
+
+		var sel_cls: Dictionary = _job_classes[_selected_job_idx]
+		var req_raw: Variant = sel_cls.get("req_stats", {})
+		var req_stats: Dictionary = req_raw as Dictionary if req_raw is Dictionary else {}
+		_stat_pip_panel.set_job_change_preview(ch, req_stats, db)
+	else:
+		_stat_pip_panel.set_job_change_preview(ch, {}, db)
+
+	for i: int in range(JOB_LIST_VISIBLE_ROWS):
+		var btn: Button = _job_list_buttons[i]
+		var abs_idx: int = _job_scroll_offset + i
+		if abs_idx >= _job_classes.size():
+			btn.visible = false
+			continue
+		btn.visible = true
+		var cls_def: Dictionary = _job_classes[abs_idx]
+		var cls_id: String = String(cls_def.get("id", ""))
+		var cls_name: String = _get_class_display_name(cls_id, db)
+		var tier_tag: String = String(cls_def.get("tier_tag", "basic"))
+		var check: Dictionary = _class_change_system.can_change_class(ch, cls_id, db)
+		var ok: bool = bool(check.get("ok", false))
+		var is_sel: bool = (abs_idx == _selected_job_idx)
+
+		var row_text: String
+		if ch.class_id == cls_id:
+			row_text = LocalizationManager.t("UI_GROWTH_CLASS_CURRENT", {"class_name": cls_name, "tier": tier_tag})
+		elif ok:
+			row_text = LocalizationManager.t("UI_GROWTH_CLASS_AVAIL", {"class_name": cls_name, "tier": tier_tag})
+		else:
+			row_text = LocalizationManager.t("UI_GROWTH_CLASS_LOCKED", {
+				"class_name": cls_name,
+				"tier": tier_tag,
+				"reason": _format_reasons(check.get("reasons", []) as Array),
+			})
+
+		btn.text = ("▶ " if is_sel else "   ") + row_text
+		var sb: StyleBoxFlat = _make_style(
+			BORDER_ACTIVE if is_sel else BORDER_NORMAL,
+			ROW_BG_SELECTED if is_sel else ROW_BG_NORMAL,
+			2 if is_sel else 1
+		)
+		btn.add_theme_stylebox_override("normal", sb)
+		btn.add_theme_stylebox_override("hover", sb)
+		btn.add_theme_stylebox_override("pressed", sb)
+		btn.add_theme_color_override(
+			"font_color",
+			Color(1.0, 0.94, 0.72) if is_sel else (Color(0.92, 0.95, 0.98) if ok else Color(0.62, 0.66, 0.74))
+		)
+
+
+func _refresh_growth_alloc_view() -> void:
+	var ch: CharacterData = _get_focused_party_member()
+	var db: DataDB = _get_data_db()
+	if ch == null:
+		return
+
+	var rem_bp: int = _get_remaining_pending_bp(ch)
+	_growth_bp_title.text = LocalizationManager.t("UI_TAVERN_GROWTH_PANEL_TITLE", {"bp": rem_bp})
+	_growth_bp_hint.text = LocalizationManager.t("UI_TAVERN_GROWTH_HINT")
+	_stat_pip_panel.set_growth_preview(ch, _pending_bp_alloc, _selected_growth_stat_idx, db)
+
+	for i: int in range(CharacterData.STAT_KEYS.size()):
+		var stat_id: String = CharacterData.STAT_KEYS[i]
+		var row: Dictionary = _growth_stat_rows[i]
+		var row_panel: Panel = row["panel"] as Panel
+		var stat_lbl: Label = row["stat_lbl"] as Label
+		var detail_lbl: Label = row["detail_lbl"] as Label
+		var minus_btn: Button = row["minus_btn"] as Button
+		var plus_btn: Button = row["plus_btn"] as Button
+
+		var base_val: int = ch.get_stat(stat_id)
+		var cap_val: int = ch.get_stat_cap(stat_id, db)
+		var delta: int = maxi(0, int(_pending_bp_alloc.get(stat_id, 0)))
+		var is_sel: bool = (i == _selected_growth_stat_idx)
+
+		row_panel.add_theme_stylebox_override(
+			"panel",
+			_make_style(BORDER_ACTIVE if is_sel else BORDER_NORMAL, ROW_BG_SELECTED if is_sel else ROW_BG_NORMAL, 2 if is_sel else 1)
+		)
+		stat_lbl.text = ("▶ " if is_sel else "   ") + stat_id.to_upper()
+		if delta > 0:
+			detail_lbl.text = "%d → %d / %d (+%d)" % [base_val, base_val + delta, cap_val, delta]
+			detail_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.45))
+		else:
+			detail_lbl.text = "%d / %d" % [base_val, cap_val]
+			detail_lbl.add_theme_color_override("font_color", Color(0.84, 0.90, 0.98))
+
+		minus_btn.disabled = (delta <= 0)
+		plus_btn.disabled = (rem_bp <= 0) or (base_val + delta >= cap_val)
+
+
+func _refresh_debug_bar() -> void:
+	if _debug_title_lbl == null:
+		return
+	_debug_title_lbl.text = LocalizationManager.t("UI_PM_DEBUG_TITLE")
+	_debug_exp_btn.text = LocalizationManager.t("UI_PM_DEBUG_EXP")
+	_debug_drain_btn.text = LocalizationManager.t("UI_PM_DEBUG_DRAIN")
+	_debug_life_btn.text = LocalizationManager.t("UI_PM_DEBUG_LIFE")
+	var ch: CharacterData = _get_focused_party_member()
+	var target_name: String = ch.display_name if ch != null else "-"
+	_debug_target_lbl.text = LocalizationManager.t("UI_DEBUG_TARGET", {"name": target_name})
+
+
+## =========================================================
+## 입력 핸들러 (상태별 명확한 분리)
+## =========================================================
+
+func _handle_left_menu_key(code: int) -> void:
+	match code:
+		KEY_UP, KEY_W:
+			_move_left_menu_cursor(-1)
+			get_viewport().set_input_as_handled()
+		KEY_DOWN, KEY_S:
+			_move_left_menu_cursor(1)
+			get_viewport().set_input_as_handled()
+		KEY_LEFT, KEY_A:
+			_move_party_cursor(-1)
+			get_viewport().set_input_as_handled()
+		KEY_RIGHT, KEY_D:
+			_move_party_cursor(1)
+			get_viewport().set_input_as_handled()
+		KEY_ENTER, KEY_KP_ENTER:
+			_activate_left_menu_item()
+			get_viewport().set_input_as_handled()
+		KEY_SPACE, KEY_ESCAPE:
+			if _screen_state in [ScreenState.TOWN_CONFIG, ScreenState.TOWN_WORLD_MAP, ScreenState.TAVERN_MAIN]:
+				_set_screen_state(ScreenState.TOWN_MAIN)
+			get_viewport().set_input_as_handled()
+
+
+func _move_left_menu_cursor(step: int) -> void:
+	var count: int = _menu_entries.size()
+	if count == 0:
+		return
+	for offset: int in range(1, count + 1):
+		var cand: int = posmod(_selected_menu_idx + step * offset, count)
+		if not bool(_menu_entries[cand].get("disabled", false)):
+			_selected_menu_idx = cand
+			_refresh_left_menu_styles()
+			return
+
+
+func _activate_left_menu_item() -> void:
+	if _selected_menu_idx < 0 or _selected_menu_idx >= _menu_entries.size():
+		return
+	var entry: Dictionary = _menu_entries[_selected_menu_idx]
+	if bool(entry.get("disabled", false)):
+		return
+
+	var action_id: String = String(entry.get("id", ""))
+	match action_id:
+		"tavern":
+			_set_screen_state(ScreenState.TAVERN_MAIN)
+		"inn":
+			on_inn_pressed()
+		"config":
+			_set_screen_state(ScreenState.TOWN_CONFIG)
+		"world_map":
+			_set_screen_state(ScreenState.TOWN_WORLD_MAP)
+		"save":
+			on_save_pressed()
+		"load":
+			on_load_pressed()
+		"reset":
+			_request_reset_confirm()
+		"language":
+			on_language_pressed()
+		"depart_crypt":
+			on_depart_pressed()
+		"depart_forest":
+			on_depart_forest_pressed()
+		"tavern_add":
+			if party_manager != null and party_manager.get_party_size() >= PartyManager.MAX_PARTY_SIZE:
+				_modal_popup.show_notice(LocalizationManager.t("UI_TAVERN_ADD_FULL"))
+			else:
+				_selected_reserve_idx = 0
+				_reserve_scroll_offset = 0
+				_set_screen_state(ScreenState.TAVERN_ADD_LIST)
+		"tavern_remove":
+			_set_screen_state(ScreenState.TAVERN_REMOVE_SELECT)
+		"tavern_status":
+			_set_screen_state(ScreenState.TAVERN_STATUS_SELECT)
+		"tavern_job":
+			_set_screen_state(ScreenState.TAVERN_JOB_SELECT)
+		"tavern_growth":
+			_set_screen_state(ScreenState.TAVERN_GROWTH_SELECT)
+
+
+func _handle_add_list_key(code: int) -> void:
+	var count: int = _get_reserve_size()
+	match code:
+		KEY_UP, KEY_W:
+			if count > 0:
+				_selected_reserve_idx = posmod(_selected_reserve_idx - 1, count)
+				_refresh_add_list_view()
+				_refresh_standing_panel()
+			get_viewport().set_input_as_handled()
+		KEY_DOWN, KEY_S:
+			if count > 0:
+				_selected_reserve_idx = posmod(_selected_reserve_idx + 1, count)
+				_refresh_add_list_view()
+				_refresh_standing_panel()
+			get_viewport().set_input_as_handled()
+		KEY_ENTER, KEY_KP_ENTER:
+			_enter_add_slot_selection()
+			get_viewport().set_input_as_handled()
+		KEY_SPACE, KEY_ESCAPE:
+			_set_screen_state(ScreenState.TAVERN_MAIN)
+			get_viewport().set_input_as_handled()
+
+
+func _enter_add_slot_selection() -> void:
+	if party_manager == null:
+		return
+	if party_manager.get_party_size() >= PartyManager.MAX_PARTY_SIZE:
+		_modal_popup.show_notice(LocalizationManager.t("UI_TAVERN_ADD_FULL"))
+		return
+	if party_manager.get_reserve_size() <= 0:
+		_modal_popup.show_notice(LocalizationManager.t("UI_TAVERN_RESERVE_EMPTY"))
+		return
+	_set_screen_state(ScreenState.TAVERN_ADD_SLOT)
+
+
+func _handle_add_slot_key(code: int) -> void:
+	match code:
+		KEY_LEFT, KEY_A:
+			_move_empty_slot_cursor(-1)
+			get_viewport().set_input_as_handled()
+		KEY_RIGHT, KEY_D:
+			_move_empty_slot_cursor(1)
+			get_viewport().set_input_as_handled()
+		KEY_ENTER, KEY_KP_ENTER:
+			_confirm_add_from_reserve()
+			get_viewport().set_input_as_handled()
+		KEY_SPACE, KEY_ESCAPE:
+			_set_screen_state(ScreenState.TAVERN_ADD_LIST)
+			get_viewport().set_input_as_handled()
+
+
+func _move_empty_slot_cursor(step: int) -> void:
+	if party_manager == null:
+		return
+	var empties: Array[int] = party_manager.get_empty_slot_indices()
+	if empties.is_empty():
+		return
+	var pos: int = empties.find(_selected_empty_slot_idx)
+	if pos < 0:
+		_selected_empty_slot_idx = empties[0]
+	else:
+		_selected_empty_slot_idx = empties[posmod(pos + step, empties.size())]
+	_refresh_party_cards()
+
+
+func _confirm_add_from_reserve() -> void:
+	if party_manager == null:
+		return
+	if party_manager.get_party_size() >= PartyManager.MAX_PARTY_SIZE:
+		_modal_popup.show_notice(LocalizationManager.t("UI_TAVERN_ADD_FULL"))
+		_set_screen_state(ScreenState.TAVERN_ADD_LIST)
+		return
+	if _selected_reserve_idx < 0 or _selected_reserve_idx >= party_manager.get_reserve_size():
+		_set_screen_state(ScreenState.TAVERN_ADD_LIST)
+		return
+	party_manager.add_from_reserve(_selected_reserve_idx, _selected_empty_slot_idx)
+	_selected_reserve_idx = clampi(_selected_reserve_idx, 0, maxi(0, party_manager.get_reserve_size() - 1))
+	_set_screen_state(ScreenState.TAVERN_ADD_LIST)
+
+
+func _handle_party_select_key(code: int, state: ScreenState) -> void:
+	match code:
+		KEY_LEFT, KEY_A, KEY_UP, KEY_W:
+			_move_party_cursor(-1)
+			get_viewport().set_input_as_handled()
+		KEY_RIGHT, KEY_D, KEY_DOWN, KEY_S:
+			_move_party_cursor(1)
+			get_viewport().set_input_as_handled()
+		KEY_ENTER, KEY_KP_ENTER:
+			_confirm_party_select(state)
+			get_viewport().set_input_as_handled()
+		KEY_SPACE, KEY_ESCAPE:
+			_set_screen_state(ScreenState.TAVERN_MAIN)
+			get_viewport().set_input_as_handled()
+
+
+func _move_party_cursor(step: int) -> void:
+	if party_manager == null:
+		return
+	var occupied: Array[int] = party_manager.get_occupied_slot_indices()
+	if occupied.is_empty():
+		return
+	var pos: int = occupied.find(_selected_party_idx)
+	if pos < 0:
+		_selected_party_idx = occupied[0]
+	else:
+		_selected_party_idx = occupied[posmod(pos + step, occupied.size())]
+	_refresh_standing_panel()
+	_refresh_party_cards()
+	_refresh_debug_bar()
+
+
+func _confirm_party_select(state: ScreenState) -> void:
+	if party_manager == null or party_manager.get_party_size() <= 0:
+		return
+	match state:
+		ScreenState.TAVERN_REMOVE_SELECT:
+			if party_manager.get_party_size() <= PartyManager.MIN_PARTY_SIZE:
+				_modal_popup.show_notice(LocalizationManager.t("UI_TAVERN_REMOVE_MIN_GUARD"))
+				return
+			# 확인 팝업 없이 즉시 이탈 (앞당김 없음) -> 직후 다음 점유 슬롯으로 자동 포커스
+			var removed_slot: int = _selected_party_idx
+			if party_manager.move_to_reserve(removed_slot):
+				_selected_party_idx = _find_next_occupied_slot(removed_slot)
+				_refresh_all()
+		ScreenState.TAVERN_STATUS_SELECT:
+			_set_screen_state(ScreenState.TAVERN_STATUS_RESULT)
+		ScreenState.TAVERN_JOB_SELECT:
+			_set_screen_state(ScreenState.TAVERN_JOB_CHANGE)
+		ScreenState.TAVERN_GROWTH_SELECT:
+			_set_screen_state(ScreenState.TAVERN_GROWTH_ALLOC)
+
+
+func _handle_status_result_key(code: int) -> void:
+	# 좌측 스펠/장비 더미 항목은 비활성이므로 Enter 등 무반응, Space로 직전 선택 화면 복귀
+	match code:
+		KEY_SPACE, KEY_ESCAPE:
+			_set_screen_state(ScreenState.TAVERN_STATUS_SELECT)
+			get_viewport().set_input_as_handled()
+		KEY_ENTER, KEY_KP_ENTER, KEY_UP, KEY_DOWN, KEY_W, KEY_S, KEY_LEFT, KEY_RIGHT, KEY_A, KEY_D:
+			get_viewport().set_input_as_handled()
+
+
+func _handle_job_change_key(code: int) -> void:
+	match code:
+		KEY_UP, KEY_W:
+			if not _job_classes.is_empty():
+				_selected_job_idx = posmod(_selected_job_idx - 1, _job_classes.size())
+				_refresh_job_change_view()
+			get_viewport().set_input_as_handled()
+		KEY_DOWN, KEY_S:
+			if not _job_classes.is_empty():
+				_selected_job_idx = posmod(_selected_job_idx + 1, _job_classes.size())
+				_refresh_job_change_view()
+			get_viewport().set_input_as_handled()
+		KEY_ENTER, KEY_KP_ENTER:
+			_confirm_selected_job_change()
+			get_viewport().set_input_as_handled()
+		KEY_SPACE, KEY_ESCAPE:
+			_set_screen_state(ScreenState.TAVERN_JOB_SELECT)
+			get_viewport().set_input_as_handled()
+
+
+func _confirm_selected_job_change() -> void:
+	if _job_classes.is_empty():
+		return
+	var ch: CharacterData = _get_focused_party_member()
+	var db: DataDB = _get_data_db()
+	if ch == null or db == null:
+		return
+
+	var cls_def: Dictionary = _job_classes[_selected_job_idx]
+	var target_cls_id: String = String(cls_def.get("id", ""))
+	var target_cls_name: String = _get_class_display_name(target_cls_id, db)
+	var check: Dictionary = _class_change_system.can_change_class(ch, target_cls_id, db)
+
+	if not bool(check.get("ok", false)):
+		var reason_text: String = _format_reasons(check.get("reasons", []) as Array)
+		_modal_popup.show_notice(LocalizationManager.t("UI_GROWTH_CLASS_FAIL", {"reason": reason_text}))
+		return
+
+	var confirm_msg: String = LocalizationManager.t("UI_TAVERN_JOB_CONFIRM", {
+		"name": ch.display_name,
+		"class_name": target_cls_name,
+		"mhp": ch.mhp,
+		"cur": ch.class_change_count,
+		"next": ch.class_change_count + 1,
+	})
+	_modal_popup.show_confirm(
+		confirm_msg,
+		func() -> void:
+			if _class_change_system.change_class(ch, target_cls_id, db):
+				_notify_party_changed()
+				var done_msg: String = LocalizationManager.t("UI_GROWTH_CLASS_OK", {
+					"name": ch.display_name,
+					"class_name": target_cls_name,
+				})
+				_set_feedback(done_msg)
+				_modal_popup.show_notice(done_msg)
+	)
+
+
+func _handle_growth_alloc_key(code: int) -> void:
+	match code:
+		KEY_UP, KEY_W:
+			_selected_growth_stat_idx = posmod(_selected_growth_stat_idx - 1, CharacterData.STAT_KEYS.size())
+			_refresh_growth_alloc_view()
+			get_viewport().set_input_as_handled()
+		KEY_DOWN, KEY_S:
+			_selected_growth_stat_idx = posmod(_selected_growth_stat_idx + 1, CharacterData.STAT_KEYS.size())
+			_refresh_growth_alloc_view()
+			get_viewport().set_input_as_handled()
+		KEY_RIGHT, KEY_D:
+			_adjust_pending_bp(1)
+			get_viewport().set_input_as_handled()
+		KEY_LEFT, KEY_A:
+			_adjust_pending_bp(-1)
+			get_viewport().set_input_as_handled()
+		KEY_ENTER, KEY_KP_ENTER:
+			_commit_pending_bp()
+			get_viewport().set_input_as_handled()
+		KEY_SPACE, KEY_ESCAPE:
+			_pending_bp_alloc.clear()
+			_set_screen_state(ScreenState.TAVERN_GROWTH_SELECT)
+			get_viewport().set_input_as_handled()
+
+
+func _adjust_pending_bp(delta_step: int) -> void:
+	var ch: CharacterData = _get_focused_party_member()
+	var db: DataDB = _get_data_db()
+	if ch == null:
+		return
+
+	var stat_id: String = CharacterData.STAT_KEYS[_selected_growth_stat_idx]
+	var cur_delta: int = maxi(0, int(_pending_bp_alloc.get(stat_id, 0)))
+	if delta_step > 0:
+		var rem_bp: int = _get_remaining_pending_bp(ch)
+		var cap_val: int = ch.get_stat_cap(stat_id, db)
+		if rem_bp > 0 and (ch.get_stat(stat_id) + cur_delta) < cap_val:
+			_pending_bp_alloc[stat_id] = cur_delta + 1
+	elif delta_step < 0:
+		if cur_delta > 0:
+			_pending_bp_alloc[stat_id] = cur_delta - 1
+	_refresh_growth_alloc_view()
+
+
+func _commit_pending_bp() -> void:
+	var ch: CharacterData = _get_focused_party_member()
+	var db: DataDB = _get_data_db()
+	if ch == null:
+		return
+
+	var total_spent: int = 0
+	for stat_id: String in CharacterData.STAT_KEYS:
+		var amount: int = maxi(0, int(_pending_bp_alloc.get(stat_id, 0)))
+		if amount > 0:
+			if _growth_system.allocate_bp(ch, stat_id, amount, db):
+				total_spent += amount
+
+	_pending_bp_alloc.clear()
+	if total_spent > 0:
+		_notify_party_changed()
+		var msg: String = LocalizationManager.t("UI_TAVERN_GROWTH_COMMIT_OK", {
+			"name": ch.display_name,
+			"spent": total_spent,
+		})
+		_set_feedback(msg)
+		_modal_popup.show_notice(msg)
+	else:
+		_modal_popup.show_notice(LocalizationManager.t("UI_TAVERN_GROWTH_NO_CHANGE"))
+
+
+func _on_party_slot_hovered(slot_idx: int) -> void:
+	if _modal_popup != null and _modal_popup.is_open():
+		return
+	if party_manager == null:
+		return
+	if _screen_state == ScreenState.TAVERN_ADD_SLOT:
+		if party_manager.get_member_at(slot_idx) == null:
+			_selected_empty_slot_idx = slot_idx
+			_refresh_party_cards()
+	elif _screen_state in [
+		ScreenState.TAVERN_REMOVE_SELECT,
+		ScreenState.TAVERN_STATUS_SELECT,
+		ScreenState.TAVERN_JOB_SELECT,
+		ScreenState.TAVERN_GROWTH_SELECT,
+	]:
+		if party_manager.get_member_at(slot_idx) != null:
+			_selected_party_idx = slot_idx
+			_refresh_standing_panel()
+			_refresh_party_cards()
+			_refresh_debug_bar()
+
+
+func _on_party_slot_clicked(slot_idx: int) -> void:
+	if game_state != null and game_state.is_transitioning:
+		return
+	if _modal_popup != null and _modal_popup.is_open():
+		return
 	if party_manager == null:
 		return
 
-	var members: Array[CharacterData] = party_manager.get_members()
-	for i: int in range(mini(_party_cards.size(), members.size())):
-		var card: Dictionary = _party_cards[i]
-		var ch: CharacterData = members[i]
-		var style: StyleBoxFlat = card["style"]
-		var name_lv_label: Label = card["name_lv_label"]
-		var status_label: Label = card["status_label"]
-		var hp_bar: ProgressBar = card["hp_bar"]
-		var hp_label: Label = card["hp_label"]
-		var mp_label: Label = card["mp_label"]
-		var stat_label: Label = card["stat_label"]
-		var exp_label: Label = card["exp_label"]
+	if _screen_state == ScreenState.TAVERN_ADD_SLOT:
+		if party_manager.get_member_at(slot_idx) == null:
+			_selected_empty_slot_idx = slot_idx
+			_confirm_add_from_reserve()
+	elif _screen_state in [
+		ScreenState.TAVERN_REMOVE_SELECT,
+		ScreenState.TAVERN_STATUS_SELECT,
+		ScreenState.TAVERN_JOB_SELECT,
+		ScreenState.TAVERN_GROWTH_SELECT,
+	]:
+		if party_manager.get_member_at(slot_idx) != null:
+			_selected_party_idx = slot_idx
+			_confirm_party_select(_screen_state)
+	elif party_manager.get_member_at(slot_idx) != null:
+		_selected_party_idx = slot_idx
+		_refresh_party_cards()
+		_refresh_debug_bar()
 
-		name_lv_label.text = "%s  Lv.%d" % [ch.display_name, ch.level]
-		hp_bar.max_value = float(ch.mhp)
-		hp_bar.value = float(ch.chp)
-		hp_label.text = "HP: %d / %d" % [ch.chp, ch.mhp]
-		mp_label.text = "MP: %d / %d" % [ch.cmp, ch.mmp]
-		stat_label.text = "ATK: %d   |   DEX: %d" % [ch.atk, ch.dex]
-		exp_label.text = "EXP: %d / %d" % [ch.exp, ch.get_required_exp_for_next_level()]
 
-		if not ch.is_alive():
-			status_label.text = LocalizationManager.t("UI_STATUS_DEAD")
-			status_label.add_theme_color_override("font_color", Color(1.0, 0.38, 0.38))
-			style.border_color = BORDER_DEAD
-		elif ch.can_level_up():
-			status_label.text = LocalizationManager.t("UI_STATUS_LEVELUP")
-			status_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.30))
-			style.border_color = BORDER_LEVELUP
-		else:
-			status_label.text = LocalizationManager.t("UI_STATUS_ALIVE")
-			status_label.add_theme_color_override("font_color", Color(0.55, 0.94, 0.62))
-			style.border_color = BORDER_NORMAL
-
+## =========================================================
+## 마을 액션 (기존 공개 시그니처 유지 + 모달 팝업 연동)
+## =========================================================
 
 func on_depart_pressed() -> void:
 	_depart_to_floor(MapData.START_FLOOR)
@@ -631,6 +1841,20 @@ func on_depart_pressed() -> void:
 
 func on_depart_forest_pressed() -> void:
 	_depart_to_floor(MapData.FOREST_FLOOR)
+
+
+func on_party_manage_pressed(initial_tab: int = PartyManageUI.Tab.STATUS) -> void:
+	if game_state != null and game_state.is_transitioning:
+		return
+	if _modal_popup != null and _modal_popup.is_open():
+		_modal_popup.close_popup()
+	if _party_manage_ui != null:
+		_party_manage_ui.setup(game_state, party_manager)
+		_party_manage_ui.open_panel(initial_tab)
+
+
+func _on_party_manage_closed() -> void:
+	_refresh_all()
 
 
 func on_language_pressed() -> void:
@@ -643,10 +1867,14 @@ func _depart_to_floor(floor_id: int) -> void:
 	if game_state != null and game_state.is_transitioning:
 		return
 	if party_manager != null and party_manager.is_wiped_out():
-		_set_feedback(LocalizationManager.t("UI_TOWN_NO_ALIVE"))
+		var msg: String = LocalizationManager.t("UI_TOWN_NO_ALIVE")
+		_set_feedback(msg)
+		_modal_popup.show_notice(msg)
 		return
 
 	var do_depart: Callable = func() -> void:
+		if save_manager != null:
+			save_manager.save_field_entry_snapshot()
 		if player_controller != null:
 			player_controller.enter_dungeon(floor_id)
 		elif game_state != null:
@@ -670,38 +1898,48 @@ func on_inn_pressed() -> void:
 	var is_emergency_free: bool = party_manager.is_wiped_out() and party_manager.gold < inn_cost
 	if not is_emergency_free:
 		if not party_manager.spend_gold(inn_cost):
-			_set_feedback(LocalizationManager.t("UI_TOWN_NOT_ENOUGH_GOLD", {"cost": inn_cost}))
+			var fail_msg: String = LocalizationManager.t("UI_TOWN_NOT_ENOUGH_GOLD", {"cost": inn_cost})
+			_set_feedback(fail_msg)
+			_modal_popup.show_notice(fail_msg)
 			return
 
 	var healed_count: int = party_manager.heal_alive_members()
 	var revived_count: int = party_manager.revive_dead_members()
-	var level_ups: Array[Dictionary] = party_manager.try_level_up_all()
+	var data_db: DataDB = _get_data_db()
+	var level_ups: Array[Dictionary] = party_manager.try_level_up_all(data_db)
 
 	var lines: PackedStringArray = PackedStringArray()
 	if is_emergency_free:
 		lines.append(LocalizationManager.t("UI_TOWN_INN_FREE_DONE"))
 	else:
-		lines.append(
-			LocalizationManager.t("UI_TOWN_INN_DONE", {
-				"cost": inn_cost,
-				"healed": healed_count,
-				"revived": revived_count,
-			})
-		)
+		lines.append(LocalizationManager.t("UI_TOWN_INN_DONE", {
+			"cost": inn_cost,
+			"healed": healed_count,
+			"revived": revived_count,
+		}))
 
 	if not level_ups.is_empty():
 		var lu_parts: PackedStringArray = PackedStringArray()
 		for info: Dictionary in level_ups:
-			var mmp_gain: int = int(info.get("mmp_gain", 0))
-			var mmp_part: String = ", MMP +%d" % mmp_gain if mmp_gain > 0 else ""
-			lu_parts.append("%s Lv.%d (MHP +%d%s, ATK +%d, DEX +%d)" % [
-				String(info["display_name"]),
-				int(info["new_level"]),
-				int(info["mhp_gain"]),
-				mmp_part,
-				int(info["atk_gain"]),
-				int(info["dex_gain"]),
-			])
+			var bp_gain: int = int(info.get("bp_gain", 0))
+			if bp_gain > 0:
+				lu_parts.append("%s Lv.%d (MHP +%d, BP +%d)" % [
+					String(info["display_name"]),
+					int(info["new_level"]),
+					int(info["mhp_gain"]),
+					bp_gain,
+				])
+			else:
+				var mmp_gain: int = int(info.get("mmp_gain", 0))
+				var mmp_part: String = ", MMP +%d" % mmp_gain if mmp_gain > 0 else ""
+				lu_parts.append("%s Lv.%d (MHP +%d%s, ATK +%d, DEX +%d)" % [
+					String(info["display_name"]),
+					int(info["new_level"]),
+					int(info["mhp_gain"]),
+					mmp_part,
+					int(info["atk_gain"]),
+					int(info["dex_gain"]),
+				])
 		lines.append(LocalizationManager.t("UI_TOWN_LEVELUP_PREFIX", {"details": " / ".join(lu_parts)}))
 
 	var summary: String = "\n".join(lines)
@@ -710,6 +1948,7 @@ func on_inn_pressed() -> void:
 		message_log.add_message(summary, Color(0.65, 0.94, 0.72))
 
 	_refresh_all()
+	_modal_popup.show_notice(summary)
 
 
 func on_save_pressed() -> void:
@@ -717,11 +1956,14 @@ func on_save_pressed() -> void:
 		return
 	if save_manager == null:
 		return
+	var msg: String
 	if save_manager.save_game():
-		_set_feedback(LocalizationManager.t("UI_TOWN_SAVE_OK", {"path": save_manager.save_path}))
+		msg = LocalizationManager.t("UI_TOWN_SAVE_OK", {"path": save_manager.save_path})
 	else:
-		_set_feedback(LocalizationManager.t("UI_TOWN_SAVE_FAIL"))
+		msg = LocalizationManager.t("UI_TOWN_SAVE_FAIL")
+	_set_feedback(msg)
 	_refresh_all()
+	_modal_popup.show_notice(msg)
 
 
 func on_load_pressed() -> void:
@@ -729,51 +1971,327 @@ func on_load_pressed() -> void:
 		return
 	if save_manager == null:
 		return
+	var msg: String
 	if save_manager.load_game():
-		_set_feedback(LocalizationManager.t("UI_TOWN_LOAD_OK"))
+		msg = LocalizationManager.t("UI_TOWN_LOAD_OK")
 	else:
-		_set_feedback(LocalizationManager.t("UI_TOWN_LOAD_FAIL"))
+		msg = LocalizationManager.t("UI_TOWN_LOAD_FAIL")
+	_set_feedback(msg)
 	_refresh_all()
+	_modal_popup.show_notice(msg)
 
 
-func _on_reset_requested() -> void:
+func _request_reset_confirm() -> void:
 	if game_state != null and game_state.is_transitioning:
 		return
-	if _delete_save_checkbox != null:
-		_delete_save_checkbox.button_pressed = false
-	if _reset_dialog != null:
-		_reset_dialog.popup_centered()
-
-
-func _on_reset_confirmed() -> void:
-	var also_delete: bool = _delete_save_checkbox != null and _delete_save_checkbox.button_pressed
-	reset_new_game(also_delete)
-	call_deferred("_focus_first_enabled_button")
-
-
-func _on_reset_canceled() -> void:
-	_set_feedback(LocalizationManager.t("UI_RESET_CANCELED"))
-	call_deferred("_ensure_valid_button_focus")
+	_modal_popup.show_confirm(
+		LocalizationManager.t("UI_RESET_CONFIRM_MSG"),
+		func() -> void:
+			reset_new_game(false)
+			_modal_popup.show_notice(_last_feedback_text),
+		func() -> void:
+			_set_feedback(LocalizationManager.t("UI_RESET_CANCELED"))
+	)
 
 
 func reset_new_game(delete_save_file: bool = false) -> void:
 	if party_manager != null:
-		party_manager.init_default_party()
+		party_manager.init_default_party(_get_data_db())
 	if game_state != null:
 		game_state.reset_progress()
 	if delete_save_file and save_manager != null:
 		save_manager.delete_save()
 
-	_set_feedback(
-		LocalizationManager.t("UI_RESET_DONE_DELETED" if delete_save_file else "UI_RESET_DONE")
-	)
+	_set_feedback(LocalizationManager.t("UI_RESET_DONE_DELETED" if delete_save_file else "UI_RESET_DONE"))
+	_set_screen_state(ScreenState.TOWN_MAIN)
+
+
+## =========================================================
+## 이벤트 콜백 및 로컬라이제이션 / 에셋 헬퍼
+## =========================================================
+
+func _on_mode_changed(new_mode: GameState.Mode) -> void:
+	visible = (new_mode == GameState.Mode.TOWN)
+	if not visible:
+		if _party_manage_ui != null:
+			_party_manage_ui.visible = false
+		if _modal_popup != null and _modal_popup.is_open():
+			_modal_popup.close_popup()
+	else:
+		if party_manager != null and party_manager.is_wiped_out():
+			_set_feedback(LocalizationManager.t("UI_TOWN_WIPED_RETURN"))
+		else:
+			_set_feedback(LocalizationManager.t("UI_TOWN_RETURNED", {"town": _get_current_town_name()}))
+		_refresh_localized_texts()
+		_set_screen_state(ScreenState.TOWN_MAIN)
+
+
+func _on_locale_changed(_new_locale: String) -> void:
+	_refresh_localized_texts()
+	_refresh_all()
+	_set_feedback(LocalizationManager.t("UI_LANG_CHANGED", {"lang": LocalizationManager.get_locale_display_name()}))
+
+
+func _on_transition_state_changed(_active: bool) -> void:
+	pass
+
+
+func _on_gold_changed(_new_gold: int) -> void:
 	_refresh_all()
 
 
+func _refresh_localized_texts() -> void:
+	if _depart_btn != null:
+		_depart_btn.text = _format_depart_button_text("DUNGEON_CRYPT_NAME")
+	if _forest_depart_btn != null:
+		_forest_depart_btn.text = _format_depart_button_text("DUNGEON_EMERALD_FOREST_NAME")
+	if _party_manage_btn != null:
+		_party_manage_btn.text = LocalizationManager.t("UI_TOWN_PARTY_MANAGE")
+	_refresh_header()
+
+
+func _apply_background_texture() -> void:
+	var resolved: Texture2D = _resolve_background_texture()
+	if _bg_texture_rect != null:
+		_bg_texture_rect.texture = resolved
+		_bg_texture_rect.visible = (resolved != null)
+	if _dim_overlay != null:
+		_dim_overlay.visible = (resolved != null)
+
+
+func _resolve_background_texture() -> Texture2D:
+	if background_texture != null:
+		return background_texture
+	for path: String in DEFAULT_BG_PATHS:
+		if ResourceLoader.exists(path):
+			var res: Resource = load(path)
+			if res is Texture2D:
+				return res as Texture2D
+		elif FileAccess.file_exists(path):
+			var img: Image = Image.load_from_file(ProjectSettings.globalize_path(path))
+			if img != null and not img.is_empty():
+				return ImageTexture.create_from_image(img)
+	return null
+
+
+func _resolve_character_texture(ch: CharacterData, kind: String) -> Texture2D:
+	if ch == null:
+		return null
+	if game_state != null and game_state.asset_registry != null and not ch.id.is_empty():
+		var asset_id: String = "%s_%s" % [ch.id, kind]
+		var reg_tex: Texture2D = game_state.asset_registry.get_texture("characters", asset_id, true)
+		if reg_tex != null:
+			return reg_tex
+	if kind == "standing":
+		return ch.resolve_standing_texture()
+	return ch.resolve_face_texture()
+
+
+func _is_tavern_state(state: ScreenState) -> bool:
+	return state >= ScreenState.TAVERN_MAIN
+
+
+func _get_current_town_name() -> String:
+	return LocalizationManager.t(current_town_name_key)
+
+
+func _format_depart_button_text(dungeon_name_key: String) -> String:
+	return LocalizationManager.t("UI_TOWN_DEPART_TO", {
+		"dungeon": LocalizationManager.t(dungeon_name_key),
+	})
+
+
+func _format_language_button_text() -> String:
+	return "[%s]" % LocalizationManager.t("UI_LANG_LABEL", {"lang": LocalizationManager.get_locale_display_name()})
+
+
+func _get_data_db() -> DataDB:
+	return game_state.data_db if (game_state != null and game_state.data_db != null and game_state.data_db.is_loaded()) else null
+
+
+func _ensure_valid_party_slot() -> void:
+	if party_manager == null:
+		_selected_party_idx = 0
+		return
+	if party_manager.get_member_at(_selected_party_idx) != null:
+		return
+	_selected_party_idx = _find_next_occupied_slot(_selected_party_idx)
+
+
+func _find_next_occupied_slot(from_slot: int) -> int:
+	if party_manager == null:
+		return 0
+	for offset: int in range(1, PartyManager.MAX_PARTY_SIZE + 1):
+		var cand: int = posmod(from_slot + offset, PartyManager.MAX_PARTY_SIZE)
+		if party_manager.get_member_at(cand) != null:
+			return cand
+	return 0
+
+
+func _get_focused_party_member() -> CharacterData:
+	if party_manager == null:
+		return null
+	_ensure_valid_party_slot()
+	return party_manager.get_member_at(_selected_party_idx)
+
+
+func _get_selected_reserve_member() -> CharacterData:
+	if party_manager == null:
+		return null
+	var reserves: Array[CharacterData] = party_manager.get_reserve_members()
+	if _selected_reserve_idx < 0 or _selected_reserve_idx >= reserves.size():
+		return null
+	return reserves[_selected_reserve_idx]
+
+
+func _get_reserve_size() -> int:
+	return party_manager.get_reserve_size() if party_manager != null else 0
+
+
+func _find_first_empty_slot() -> int:
+	if party_manager == null:
+		return 0
+	var first_empty: int = party_manager.get_first_empty_slot()
+	return first_empty if first_empty >= 0 else 0
+
+
+func _get_remaining_pending_bp(ch: CharacterData) -> int:
+	var spent: int = 0
+	for k: Variant in _pending_bp_alloc.keys():
+		spent += maxi(0, int(_pending_bp_alloc[k]))
+	return maxi(0, ch.unspent_bp - spent)
+
+
+func _notify_party_changed() -> void:
+	if party_manager != null:
+		party_manager.party_updated.emit()
+	else:
+		_refresh_all()
+
+
 func _set_feedback(text: String) -> void:
-	if _feedback_label != null:
-		_feedback_label.text = text
+	_last_feedback_text = text
 
 
-func get_feedback_text() -> String:
-	return _feedback_label.text if _feedback_label != null else ""
+func _get_race_display_name(race_id: String, db: DataDB) -> String:
+	if db != null and db.is_loaded():
+		var d: Dictionary = db.get_race(race_id)
+		var k: String = String(d.get("name_key", ""))
+		if not k.is_empty():
+			return LocalizationManager.t(k)
+	return race_id
+
+
+func _get_class_display_name(cls_id: String, db: DataDB) -> String:
+	if db != null and db.is_loaded():
+		var d: Dictionary = db.get_class_def(cls_id)
+		var k: String = String(d.get("name_key", ""))
+		if not k.is_empty():
+			return LocalizationManager.t(k)
+	return cls_id
+
+
+func _get_alignment_display_name(align_id: String, db: DataDB) -> String:
+	if db != null and db.is_loaded():
+		var d: Dictionary = db.get_alignment(align_id)
+		var k: String = String(d.get("name_key", ""))
+		if not k.is_empty():
+			return LocalizationManager.t(k)
+	return align_id
+
+
+func _get_gender_display_name(gender_id: String, db: DataDB) -> String:
+	if db != null and db.is_loaded():
+		var d: Dictionary = db.get_gender(gender_id)
+		var k: String = String(d.get("name_key", ""))
+		if not k.is_empty():
+			return LocalizationManager.t(k)
+	return gender_id
+
+
+func _collect_merged_tags(ch: CharacterData, db: DataDB) -> String:
+	var tag_list: PackedStringArray = PackedStringArray()
+	var seen: Dictionary = {}
+	for t: String in ch.tags:
+		if not t.is_empty() and not seen.has(t):
+			seen[t] = true
+			tag_list.append(t)
+	if db != null and db.is_loaded():
+		var race_def: Dictionary = db.get_race(ch.race_id)
+		var r_tags: Variant = race_def.get("tags", [])
+		if r_tags is Array:
+			for rt: Variant in (r_tags as Array):
+				var rt_s: String = String(rt)
+				if not rt_s.is_empty() and not seen.has(rt_s):
+					seen[rt_s] = true
+					tag_list.append(rt_s)
+	return ", ".join(tag_list) if not tag_list.is_empty() else LocalizationManager.t("UI_PM_NONE")
+
+
+func _format_reasons(reasons: Array) -> String:
+	var parts: PackedStringArray = PackedStringArray()
+	for raw: Variant in reasons:
+		var r: String = String(raw)
+		if r == "same_class":
+			parts.append(LocalizationManager.t("UI_GROWTH_REASON_SAME"))
+		elif r.begins_with("alignment:"):
+			parts.append(LocalizationManager.t("UI_GROWTH_REASON_ALIGN"))
+		elif r.begins_with("gender:"):
+			parts.append(LocalizationManager.t("UI_GROWTH_REASON_GENDER"))
+		elif r.begins_with("tag:"):
+			parts.append(LocalizationManager.t("UI_GROWTH_REASON_TAG", {"tag": r.substr(4)}))
+		elif r.begins_with("stat:"):
+			var body: String = r.substr(5)
+			var chunks: PackedStringArray = body.split(":")
+			if chunks.size() >= 2:
+				var nums: PackedStringArray = chunks[1].split("<")
+				if nums.size() >= 2:
+					parts.append(LocalizationManager.t("UI_GROWTH_REASON_STAT", {
+						"stat": chunks[0].to_upper(),
+						"cur": nums[0],
+						"req": nums[1],
+					}))
+					continue
+			parts.append(r)
+		else:
+			parts.append(r)
+	return ", ".join(parts)
+
+
+func _make_fixed_panel(node_name: String, pos: Vector2, sz: Vector2, border_col: Color, bg_col: Color) -> Panel:
+	var p: Panel = Panel.new()
+	p.name = node_name
+	p.position = pos
+	p.custom_minimum_size = sz
+	p.size = sz
+	p.clip_contents = true
+	p.add_theme_stylebox_override("panel", _make_style(border_col, bg_col))
+	return p
+
+
+func _make_clipped_label(pos: Vector2, sz: Vector2, font_size: int, color: Color) -> Label:
+	var lbl: Label = Label.new()
+	lbl.position = pos
+	lbl.custom_minimum_size = sz
+	lbl.size = sz
+	lbl.clip_text = true
+	lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lbl.add_theme_font_size_override("font_size", font_size)
+	lbl.add_theme_color_override("font_color", color)
+	return lbl
+
+
+func _make_style(border_color: Color, bg_color: Color, border_w: int = 2) -> StyleBoxFlat:
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = bg_color
+	style.border_color = border_color
+	style.border_width_left = border_w
+	style.border_width_top = border_w
+	style.border_width_right = border_w
+	style.border_width_bottom = border_w
+	style.corner_radius_top_left = 4
+	style.corner_radius_top_right = 4
+	style.corner_radius_bottom_left = 4
+	style.corner_radius_bottom_right = 4
+	return style

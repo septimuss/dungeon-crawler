@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "skill_phys_mastery",
+      "name_key": "SKILL_PHYS_MASTERY_NAME",
+      "desc_key": "SKILL_PHYS_MASTERY_DESC",
+      "trigger_phase": "passive_stat",
+      "unlock_lv": 1,
+      "modifiers": [
+        {
+          "op": "add_pct",
+          "formula": "linear_lv",
+          "coeff": 2.5,
+          "lv_offset": 0,
+          "cap": 50.0
+        }
+      ]
+    },
+    {
+      "id": "skill_basic_strike",
+      "name_key": "SKILL_BASIC_STRIKE_NAME",
+      "desc_key": "SKILL_BASIC_STRIKE_DESC",
+      "trigger_phase": "active_combat",
+      "unlock_lv": 1,
+      "modifiers": [
+        {
+          "op": "mul_dmg",
+          "formula": "flat",
+          "coeff": 1.25,
+          "lv_offset": 0,
+          "cap": 2.0
+        }
+      ]
+    }
+  ]
+}

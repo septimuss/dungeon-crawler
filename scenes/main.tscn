@@ -123,10 +123,11 @@ party_manager = NodePath("../PartyManager")
 combat_manager = NodePath("../CombatManager")
 message_log = NodePath("../DebugHUD/MessageLogUI")
 
-[node name="CombatManager" type="Node" parent="." unique_id=401540284 node_paths=PackedStringArray("game_state", "party_manager", "message_log", "dungeon_builder", "player_controller", "screen_transition")]
+[node name="CombatManager" type="Node" parent="." unique_id=401540284 node_paths=PackedStringArray("game_state", "party_manager", "save_manager", "message_log", "dungeon_builder", "player_controller", "screen_transition")]
 script = ExtResource("8_combat")
 game_state = NodePath("../GameState")
 party_manager = NodePath("../PartyManager")
+save_manager = NodePath("../SaveManager")
 message_log = NodePath("../DebugHUD/MessageLogUI")
 dungeon_builder = NodePath("../DungeonBuilder")
 player_controller = NodePath("../PlayerController")
