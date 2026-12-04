@@ -10,11 +10,13 @@ extends Control
 @export var game_state: GameState
 @export var party_manager: PartyManager
 @export var save_manager: SaveManager
+@export var audio_manager: AudioManager
 @export var dungeon_builder: DungeonBuilder
 @export var player_controller: PlayerController
 @export var message_log: MessageLogUI
 @export var screen_transition: ScreenTransitionManager
 @export var current_town_name_key: String = "TOWN_TREBOR_NAME"
+@export var current_town_bgm_id: String = ""
 @export var inn_cost: int = 30
 @export var background_texture: Texture2D
 
@@ -32,6 +34,8 @@ enum ScreenState {
 	TAVERN_JOB_CHANGE,
 	TAVERN_GROWTH_SELECT,
 	TAVERN_GROWTH_ALLOC,
+	TAVERN_STATUS_SPELLS,
+	TAVERN_STATUS_EQUIP,
 }
 
 const DEBUG_ACTIONS_ENABLED: bool = true
@@ -78,11 +82,17 @@ const HP_FILL_LOW: Color = Color(0.88, 0.28, 0.26, 1.0)
 const HP_BG_COLOR: Color = Color(0.10, 0.11, 0.15, 0.95)
 
 const MAX_LEFT_MENU_ROWS: int = 5
+const MAX_CONFIG_MENU_ROWS: int = 6
+const CONFIG_PANEL_SIZE: Vector2 = Vector2(560.0, 380.0)
 const ADD_LIST_VISIBLE_ROWS: int = 8
 const JOB_LIST_VISIBLE_ROWS: int = 5
 
 var _growth_system: GrowthSystem = GrowthSystem.new()
 var _class_change_system: ClassChangeSystem = ClassChangeSystem.new()
+var _camp_auto_heal_system: CampAutoHealSystem = CampAutoHealSystem.new()
+var _equipment_system: EquipmentSystem = EquipmentSystem.new()
+var _identify_service: IdentifyService = IdentifyService.new()
+var _skill_engine: SkillModifierEngine = SkillModifierEngine.new()
 
 var _screen_state: ScreenState = ScreenState.TOWN_MAIN
 var _selected_menu_idx: int = 0
@@ -94,6 +104,13 @@ var _selected_job_idx: int = 0
 var _job_scroll_offset: int = 0
 var _selected_growth_stat_idx: int = 0
 var _pending_bp_alloc: Dictionary = {}
+var _status_sub_menu_idx: int = 0 # 0: [스펠], 1: [장비]
+var _selected_equip_slot_idx: int = 0
+var _selected_equip_cand_idx: int = 0
+var _equip_cand_scroll: int = 0
+var _equip_focus_pane: int = 0 # 0: 8부위 슬롯, 1: 인벤토리 후보 목록
+var _equip_candidates: Array[Dictionary] = []
+var _last_town_identify_count: int = 0
 
 var _menu_entries: Array[Dictionary] = []
 var _job_classes: Array[Dictionary] = []
@@ -116,6 +133,8 @@ var _save_status_label: Label
 
 var _left_menu_panel: Panel
 var _left_menu_buttons: Array[Button] = []
+var _config_panel: Panel
+var _config_buttons: Array[Button] = []
 
 var _standing_ui: StandingPortraitUI
 var _party_bar_ui: PartyBarUI
@@ -148,6 +167,18 @@ var _status_stats_header_lbl: Label
 var _status_stat_labels: Array[Label] = []
 var _status_spells_header_lbl: Label
 var _status_spells_lbl: Label
+var _status_spells_panel: Panel
+var _status_spells_panel_title: Label
+var _status_spells_slots_lbl: Label
+var _status_spells_list_lbl: Label
+var _status_spells_hint_lbl: Label
+var _status_equip_panel: Panel
+var _status_equip_title_lbl: Label
+var _status_equip_slot_rows: Array[Dictionary] = []
+var _status_equip_cand_rows: Array[Dictionary] = []
+var _status_equip_cand_header_lbl: Label
+var _status_equip_preview_lbl: Label
+var _status_equip_hint_lbl: Label
 
 var _stat_pip_panel: StatPipPanel
 
@@ -164,12 +195,14 @@ var _growth_stat_rows: Array[Dictionary] = []
 var _growth_bp_hint: Label
 
 # P 키 디버그 액션 바
+var _debug_bar_allowed_override: Variant = null
 var _debug_bar: Panel
 var _debug_title_lbl: Label
 var _debug_target_lbl: Label
 var _debug_exp_btn: Button
 var _debug_drain_btn: Button
 var _debug_life_btn: Button
+var _debug_auto_heal_btn: Button
 
 # 공용 모달 팝업
 var _modal_popup: ModalPopup
@@ -193,6 +226,10 @@ func _ready() -> void:
 	_set_feedback(LocalizationManager.t("UI_TOWN_WELCOME", {"town": _get_current_town_name()}))
 	_refresh_localized_texts()
 	_set_screen_state(ScreenState.TOWN_MAIN)
+	if in_town:
+		var am: AudioManager = _resolve_audio_manager()
+		if am != null:
+			am.play_town_bgm(current_town_bgm_id)
 
 
 func _input(event: InputEvent) -> void:
@@ -221,8 +258,10 @@ func _input(event: InputEvent) -> void:
 
 	var code: int = key_ev.physical_keycode
 
-	# P 키: 디버그 액션 바 토글 (즉시 소비 및 return으로 WASD 충돌 방지)
+	# P 키: 디버그 액션 바 토글 (디버그 빌드 전용, 즉시 소비 및 return으로 WASD 충돌 방지)
 	if code == KEY_P:
+		if not is_debug_bar_enabled():
+			return
 		toggle_debug_bar()
 		get_viewport().set_input_as_handled()
 		return
@@ -240,6 +279,10 @@ func _input(event: InputEvent) -> void:
 			_handle_party_select_key(code, ScreenState.TAVERN_STATUS_SELECT)
 		ScreenState.TAVERN_STATUS_RESULT:
 			_handle_status_result_key(code)
+		ScreenState.TAVERN_STATUS_SPELLS:
+			_handle_status_spells_key(code)
+		ScreenState.TAVERN_STATUS_EQUIP:
+			_handle_status_equip_key(code)
 		ScreenState.TAVERN_JOB_SELECT:
 			_handle_party_select_key(code, ScreenState.TAVERN_JOB_SELECT)
 		ScreenState.TAVERN_JOB_CHANGE:
@@ -313,24 +356,34 @@ func get_standing_portrait_ui() -> StandingPortraitUI:
 	return _standing_ui
 
 
+func is_debug_bar_enabled() -> bool:
+	if _debug_bar_allowed_override != null:
+		return bool(_debug_bar_allowed_override)
+	return OS.is_debug_build()
+
+
 func is_debug_bar_visible() -> bool:
 	return _debug_bar != null and _debug_bar.visible
 
 
 func toggle_debug_bar() -> void:
-	if not DEBUG_ACTIONS_ENABLED:
+	if not DEBUG_ACTIONS_ENABLED or not is_debug_bar_enabled():
+		if _debug_bar != null:
+			_debug_bar.visible = false
+			_debug_bar.process_mode = Node.PROCESS_MODE_DISABLED
 		return
 	if game_state != null and game_state.is_transitioning:
 		return
 	if _modal_popup != null and _modal_popup.is_open():
 		return
 	if _debug_bar != null:
+		_debug_bar.process_mode = Node.PROCESS_MODE_INHERIT
 		_debug_bar.visible = not _debug_bar.visible
 		_refresh_debug_bar()
 
 
 func debug_add_exp(amount: int = 1000) -> bool:
-	if not DEBUG_ACTIONS_ENABLED or (game_state != null and game_state.is_transitioning):
+	if not DEBUG_ACTIONS_ENABLED or not is_debug_bar_enabled() or (game_state != null and game_state.is_transitioning):
 		return false
 	var ch: CharacterData = _get_focused_party_member()
 	if ch == null or amount <= 0:
@@ -342,7 +395,7 @@ func debug_add_exp(amount: int = 1000) -> bool:
 
 
 func debug_drain_level(levels: int = 1) -> Dictionary:
-	if not DEBUG_ACTIONS_ENABLED or (game_state != null and game_state.is_transitioning):
+	if not DEBUG_ACTIONS_ENABLED or not is_debug_bar_enabled() or (game_state != null and game_state.is_transitioning):
 		return {"changed": false}
 	var ch: CharacterData = _get_focused_party_member()
 	if ch == null:
@@ -359,7 +412,7 @@ func debug_drain_level(levels: int = 1) -> Dictionary:
 
 
 func debug_toggle_life_state() -> bool:
-	if not DEBUG_ACTIONS_ENABLED or (game_state != null and game_state.is_transitioning):
+	if not DEBUG_ACTIONS_ENABLED or not is_debug_bar_enabled() or (game_state != null and game_state.is_transitioning):
 		return false
 	var ch: CharacterData = _get_focused_party_member()
 	if ch == null:
@@ -393,6 +446,45 @@ func get_status_detail_text() -> String:
 	return "\n".join(parts)
 
 
+## SPEC-12: 주점 [스펠] 열람 패널 본문 조회
+func get_status_spells_text() -> String:
+	var parts: PackedStringArray = PackedStringArray()
+	for lbl: Label in [
+		_status_spells_panel_title,
+		_status_spells_slots_lbl,
+		_status_spells_list_lbl,
+	]:
+		if lbl != null and not lbl.text.is_empty():
+			parts.append(lbl.text)
+	return "\n".join(parts)
+
+
+## SPEC-12: 캠프/마을 원버튼 자동 회복 트리거 + 공용 ModalPopup(Notice) 결과 표시
+func on_camp_auto_heal_pressed() -> Dictionary:
+	if game_state != null and game_state.is_transitioning:
+		return {"casts": 0, "total_healed": 0, "logs": []}
+	if party_manager == null:
+		return {"casts": 0, "total_healed": 0, "logs": []}
+	var db: DataDB = _get_data_db()
+	var res: Dictionary = _camp_auto_heal_system.execute_auto_heal(
+		party_manager.get_slots(),
+		party_manager.camp_auto_heal_rule,
+		db
+	)
+	var casts: int = int(res.get("casts", 0))
+	var healed: int = int(res.get("total_healed", 0))
+	var msg: String = (
+		LocalizationManager.t("UI_CAMP_AUTO_HEAL_DONE", {"casts": casts, "healed": healed})
+		if casts > 0
+		else LocalizationManager.t("UI_CAMP_AUTO_HEAL_NONE")
+	)
+	_set_feedback(msg)
+	_notify_party_changed()
+	if _modal_popup != null:
+		_modal_popup.show_notice(msg)
+	return res
+
+
 func get_fixed_panel_sizes() -> Dictionary:
 	return {
 		"location_box": _location_panel.size if _location_panel != null else Vector2.ZERO,
@@ -416,6 +508,60 @@ func has_background_texture() -> bool:
 
 func get_feedback_text() -> String:
 	return _last_feedback_text
+
+
+func get_status_equip_panel() -> Panel:
+	return _status_equip_panel
+
+
+func get_config_panel() -> Panel:
+	return _config_panel
+
+
+func get_config_buttons() -> Array[Button]:
+	return _config_buttons
+
+
+func adjust_config_volume(channel: String, delta: int) -> int:
+	var am: AudioManager = _resolve_audio_manager()
+	if am == null:
+		return AudioConfig.DEFAULT_VOLUME_STEP
+	var next_step: int = AudioConfig.DEFAULT_VOLUME_STEP
+	if channel == "bgm":
+		next_step = AudioConfig.clamp_volume_step(am.get_bgm_volume_step() + delta)
+		am.set_bgm_volume_step(next_step)
+	elif channel == "sfx":
+		next_step = AudioConfig.clamp_volume_step(am.get_sfx_volume_step() + delta)
+		am.set_sfx_volume_step(next_step, true)
+	_refresh_left_menu()
+	return next_step
+
+
+func get_selected_equip_slot_index() -> int:
+	return _selected_equip_slot_idx
+
+
+func get_equip_focus_pane() -> int:
+	return _equip_focus_pane
+
+
+func get_last_town_identify_count() -> int:
+	return _last_town_identify_count
+
+
+func get_status_equip_text() -> String:
+	var parts: PackedStringArray = PackedStringArray()
+	if _status_equip_title_lbl != null:
+		parts.append(_status_equip_title_lbl.text)
+	for row: Dictionary in _status_equip_slot_rows:
+		parts.append("%s %s" % [(row["slot_lbl"] as Label).text, (row["item_lbl"] as Label).text])
+	for crow: Dictionary in _status_equip_cand_rows:
+		var p: Panel = crow["panel"] as Panel
+		if p != null and p.visible:
+			parts.append((crow["label"] as Label).text)
+	if _status_equip_preview_lbl != null:
+		parts.append(_status_equip_preview_lbl.text)
+	return "\n".join(parts)
 
 
 ## =========================================================
@@ -515,8 +661,9 @@ func _build_layout() -> void:
 	_save_status_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_gold_panel.add_child(_save_status_label)
 
-	# 4. 좌측 메뉴 패널 (260 x 360, 행당 높이 48px 고정)
+	# 4. 좌측 메뉴 패널 (260 x 360, 행당 높이 48px 고정) 및 설정 전용 패널 (560 x 380 고정)
 	_build_left_menu_panel()
+	_build_config_panel()
 
 	# 5. 주점 하위 작업 영역 패널들 (스탠딩 상위 레이어 — 반투명 배경으로 스탠딩 비쳐 보임)
 	_build_select_prompt_panel()
@@ -583,6 +730,50 @@ func _build_left_menu_panel() -> void:
 		)
 		_left_menu_panel.add_child(btn)
 		_left_menu_buttons.append(btn)
+
+
+func _build_config_panel() -> void:
+	_config_panel = _make_fixed_panel("TownConfigPanel", Vector2(20.0, 84.0), CONFIG_PANEL_SIZE, BORDER_NORMAL, PANEL_BG)
+	_config_panel.visible = false
+	_stage_frame.add_child(_config_panel)
+
+	_config_buttons.clear()
+	for i: int in range(MAX_CONFIG_MENU_ROWS):
+		var btn: Button = Button.new()
+		btn.name = "ConfigRow_%d" % i
+		btn.position = Vector2(12.0, 16.0 + float(i) * (LEFT_MENU_ROW_HEIGHT + 10.0))
+		btn.custom_minimum_size = Vector2(CONFIG_PANEL_SIZE.x - 24.0, LEFT_MENU_ROW_HEIGHT)
+		btn.size = Vector2(CONFIG_PANEL_SIZE.x - 24.0, LEFT_MENU_ROW_HEIGHT)
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.clip_text = true
+		btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.add_theme_font_size_override("font_size", 16)
+		var idx_capture: int = i
+		btn.mouse_entered.connect(func() -> void:
+			if idx_capture < _menu_entries.size() and not bool(_menu_entries[idx_capture].get("disabled", false)):
+				_selected_menu_idx = idx_capture
+				_refresh_left_menu_styles()
+		)
+		btn.pressed.connect(func() -> void:
+			if game_state != null and game_state.is_transitioning:
+				return
+			if _modal_popup != null and _modal_popup.is_open():
+				return
+			if idx_capture < _menu_entries.size() and not bool(_menu_entries[idx_capture].get("disabled", false)):
+				_selected_menu_idx = idx_capture
+				var act_id: String = String(_menu_entries[idx_capture].get("id", ""))
+				if act_id == "bgm_volume":
+					var cur_b: int = _get_audio_bgm_step()
+					adjust_config_volume("bgm", 1 if cur_b < AudioConfig.MAX_VOLUME_STEP else -AudioConfig.MAX_VOLUME_STEP)
+				elif act_id == "sfx_volume":
+					var cur_s: int = _get_audio_sfx_step()
+					adjust_config_volume("sfx", 1 if cur_s < AudioConfig.MAX_VOLUME_STEP else -AudioConfig.MAX_VOLUME_STEP)
+				else:
+					_activate_left_menu_item()
+		)
+		_config_panel.add_child(btn)
+		_config_buttons.append(btn)
 
 
 func _build_select_prompt_panel() -> void:
@@ -670,14 +861,35 @@ func _build_status_view_panels() -> void:
 	_status_view_root.visible = false
 	_stage_frame.add_child(_status_view_root)
 
-	# 좌측 고정 더미 메뉴 (200 x 240): 스펠 / 장비 비활성 자리 유지
+	# 좌측 고정 메뉴 (200 x 240): SPEC-12 스펠 활성화 / 장비 비활성 자리 유지
 	_status_dummy_panel = _make_fixed_panel("StatusDummyMenu", Vector2(20.0, 84.0), STATUS_DUMMY_SIZE, BORDER_NORMAL, PANEL_BG)
 	_status_view_root.add_child(_status_dummy_panel)
 
 	_status_dummy_spells_btn = _make_dummy_status_button(Vector2(14.0, 20.0), Vector2(172.0, 44.0))
+	_status_dummy_spells_btn.disabled = false
+	_status_dummy_spells_btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	_status_dummy_spells_btn.pressed.connect(func() -> void:
+		if game_state != null and game_state.is_transitioning:
+			return
+		if _modal_popup != null and _modal_popup.is_open():
+			return
+		if _screen_state == ScreenState.TAVERN_STATUS_RESULT:
+			_set_screen_state(ScreenState.TAVERN_STATUS_SPELLS)
+	)
 	_status_dummy_panel.add_child(_status_dummy_spells_btn)
 
 	_status_dummy_equip_btn = _make_dummy_status_button(Vector2(14.0, 76.0), Vector2(172.0, 44.0))
+	_status_dummy_equip_btn.disabled = false
+	_status_dummy_equip_btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	_status_dummy_equip_btn.pressed.connect(func() -> void:
+		if game_state != null and game_state.is_transitioning:
+			return
+		if _modal_popup != null and _modal_popup.is_open():
+			return
+		if _screen_state == ScreenState.TAVERN_STATUS_RESULT:
+			_status_sub_menu_idx = 1
+			_set_screen_state(ScreenState.TAVERN_STATUS_EQUIP)
+	)
 	_status_dummy_panel.add_child(_status_dummy_equip_btn)
 
 	# 중앙 고정 상태창 (760 x 450)
@@ -736,6 +948,113 @@ func _build_status_view_panels() -> void:
 	_status_spells_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status_spells_lbl.max_lines_visible = 4
 	_status_detail_panel.add_child(_status_spells_lbl)
+
+	# SPEC-12: 중앙 고정 [스펠] 열람 패널 (760 x 450, 스탠딩 상위 반투명 레이어)
+	_status_spells_panel = _make_fixed_panel("StatusSpellsPanel", Vector2(240.0, 84.0), STATUS_DETAIL_SIZE, BORDER_ACTIVE, PANEL_BG)
+	_status_spells_panel.visible = false
+	_status_view_root.add_child(_status_spells_panel)
+
+	_status_spells_panel_title = _make_clipped_label(Vector2(20.0, 14.0), Vector2(720.0, 30.0), 20, Color(1.0, 0.94, 0.74))
+	_status_spells_panel.add_child(_status_spells_panel_title)
+
+	var sp_div1: ColorRect = ColorRect.new()
+	sp_div1.position = Vector2(20.0, 50.0)
+	sp_div1.size = Vector2(720.0, 2.0)
+	sp_div1.color = Color(0.36, 0.42, 0.54, 0.85)
+	_status_spells_panel.add_child(sp_div1)
+
+	_status_spells_slots_lbl = _make_clipped_label(Vector2(20.0, 62.0), Vector2(720.0, 96.0), 14, Color(0.76, 0.90, 1.0))
+	_status_spells_slots_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status_spells_slots_lbl.max_lines_visible = 4
+	_status_spells_panel.add_child(_status_spells_slots_lbl)
+
+	var sp_div2: ColorRect = ColorRect.new()
+	sp_div2.position = Vector2(20.0, 166.0)
+	sp_div2.size = Vector2(720.0, 2.0)
+	sp_div2.color = Color(0.36, 0.42, 0.54, 0.85)
+	_status_spells_panel.add_child(sp_div2)
+
+	_status_spells_list_lbl = _make_clipped_label(Vector2(20.0, 178.0), Vector2(720.0, 224.0), 14, Color(0.92, 0.94, 0.98))
+	_status_spells_list_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status_spells_list_lbl.max_lines_visible = 10
+	_status_spells_panel.add_child(_status_spells_list_lbl)
+
+	_status_spells_hint_lbl = _make_clipped_label(Vector2(20.0, 412.0), Vector2(720.0, 26.0), 13, Color(0.74, 0.84, 0.96))
+	_status_spells_panel.add_child(_status_spells_hint_lbl)
+
+	# SPEC-13: 중앙 고정 [장비] 관리 패널 (760 x 450, 스탠딩 상위 반투명 레이어)
+	_status_equip_panel = _make_fixed_panel("StatusEquipPanel", Vector2(240.0, 84.0), STATUS_DETAIL_SIZE, BORDER_ACTIVE, PANEL_BG)
+	_status_equip_panel.visible = false
+	_status_view_root.add_child(_status_equip_panel)
+
+	_status_equip_title_lbl = _make_clipped_label(Vector2(20.0, 12.0), Vector2(720.0, 28.0), 19, Color(1.0, 0.94, 0.74))
+	_status_equip_panel.add_child(_status_equip_title_lbl)
+
+	var eq_div1: ColorRect = ColorRect.new()
+	eq_div1.position = Vector2(20.0, 44.0)
+	eq_div1.size = Vector2(720.0, 2.0)
+	eq_div1.color = Color(0.36, 0.42, 0.54, 0.85)
+	_status_equip_panel.add_child(eq_div1)
+
+	# 좌측: 8부위 고정 슬롯 (x=20..356)
+	_status_equip_slot_rows.clear()
+	for i: int in range(EquipmentSystem.SLOT_KEYS.size()):
+		var row_y: float = 54.0 + float(i) * 38.0
+		var s_panel: Panel = _make_fixed_panel(
+			"EquipSlotRow_%d" % i,
+			Vector2(20.0, row_y),
+			Vector2(336.0, 34.0),
+			BORDER_NORMAL,
+			ROW_BG_NORMAL
+		)
+		_status_equip_panel.add_child(s_panel)
+		var slot_lbl: Label = _make_clipped_label(Vector2(10.0, 5.0), Vector2(108.0, 24.0), 13, Color(0.76, 0.86, 0.98))
+		slot_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		s_panel.add_child(slot_lbl)
+		var item_lbl: Label = _make_clipped_label(Vector2(120.0, 5.0), Vector2(208.0, 24.0), 13, Color(0.94, 0.95, 0.98))
+		item_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		s_panel.add_child(item_lbl)
+		_status_equip_slot_rows.append({
+			"panel": s_panel,
+			"slot_lbl": slot_lbl,
+			"item_lbl": item_lbl,
+		})
+
+	# 우측: 선택 슬롯 장착 후보 인벤토리 목록 (x=372..740)
+	_status_equip_cand_header_lbl = _make_clipped_label(Vector2(372.0, 52.0), Vector2(368.0, 24.0), 14, Color(0.68, 0.92, 1.0))
+	_status_equip_panel.add_child(_status_equip_cand_header_lbl)
+
+	_status_equip_cand_rows.clear()
+	for j: int in range(7):
+		var cy: float = 82.0 + float(j) * 39.0
+		var c_panel: Panel = _make_fixed_panel(
+			"EquipCandRow_%d" % j,
+			Vector2(372.0, cy),
+			Vector2(368.0, 35.0),
+			BORDER_NORMAL,
+			ROW_BG_NORMAL
+		)
+		_status_equip_panel.add_child(c_panel)
+		var c_lbl: Label = _make_clipped_label(Vector2(10.0, 5.0), Vector2(348.0, 25.0), 13, Color(0.92, 0.94, 0.98))
+		c_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		c_panel.add_child(c_lbl)
+		_status_equip_cand_rows.append({
+			"panel": c_panel,
+			"label": c_lbl,
+		})
+
+	var eq_div2: ColorRect = ColorRect.new()
+	eq_div2.position = Vector2(20.0, 366.0)
+	eq_div2.size = Vector2(720.0, 2.0)
+	eq_div2.color = Color(0.36, 0.42, 0.54, 0.85)
+	_status_equip_panel.add_child(eq_div2)
+
+	_status_equip_preview_lbl = _make_clipped_label(Vector2(20.0, 374.0), Vector2(720.0, 32.0), 14, Color(1.0, 0.90, 0.58))
+	_status_equip_preview_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_status_equip_panel.add_child(_status_equip_preview_lbl)
+
+	_status_equip_hint_lbl = _make_clipped_label(Vector2(20.0, 412.0), Vector2(720.0, 26.0), 13, Color(0.74, 0.84, 0.96))
+	_status_equip_panel.add_child(_status_equip_hint_lbl)
 
 
 func _make_dummy_status_button(pos: Vector2, sz: Vector2) -> Button:
@@ -893,6 +1212,8 @@ func _build_growth_alloc_panels() -> void:
 func _build_debug_bar() -> void:
 	_debug_bar = _make_fixed_panel("DebugActionBar", Vector2(20.0, 538.0), DEBUG_BAR_SIZE, BORDER_DEBUG, DEBUG_BG)
 	_debug_bar.visible = false
+	if not is_debug_bar_enabled():
+		_debug_bar.process_mode = Node.PROCESS_MODE_DISABLED
 	_stage_frame.add_child(_debug_bar)
 
 	_debug_title_lbl = _make_clipped_label(Vector2(14.0, 8.0), Vector2(90.0, 26.0), 14, Color(1.0, 0.56, 0.56))
@@ -914,6 +1235,10 @@ func _build_debug_bar() -> void:
 	_debug_life_btn = _make_debug_button(Vector2(788.0, 6.0), Vector2(220.0, 30.0))
 	_debug_life_btn.pressed.connect(func() -> void: debug_toggle_life_state())
 	_debug_bar.add_child(_debug_life_btn)
+
+	_debug_auto_heal_btn = _make_debug_button(Vector2(1022.0, 6.0), Vector2(204.0, 30.0))
+	_debug_auto_heal_btn.pressed.connect(func() -> void: on_camp_auto_heal_pressed())
+	_debug_bar.add_child(_debug_auto_heal_btn)
 
 
 func _make_debug_button(pos: Vector2, sz: Vector2) -> Button:
@@ -983,6 +1308,13 @@ func _set_screen_state(new_state: ScreenState) -> void:
 	elif _screen_state == ScreenState.TAVERN_GROWTH_ALLOC:
 		_selected_growth_stat_idx = 0
 		_pending_bp_alloc.clear()
+	elif _screen_state == ScreenState.TAVERN_STATUS_RESULT:
+		_status_sub_menu_idx = 0
+	elif _screen_state == ScreenState.TAVERN_STATUS_EQUIP:
+		_selected_equip_slot_idx = 0
+		_selected_equip_cand_idx = 0
+		_equip_cand_scroll = 0
+		_equip_focus_pane = 0
 
 	_refresh_all()
 
@@ -1005,6 +1337,12 @@ func _refresh_all() -> void:
 			_refresh_select_prompt()
 		ScreenState.TAVERN_STATUS_RESULT:
 			_refresh_status_result_view()
+		ScreenState.TAVERN_STATUS_SPELLS:
+			_refresh_status_result_view()
+			_refresh_status_spells_view()
+		ScreenState.TAVERN_STATUS_EQUIP:
+			_refresh_status_result_view()
+			_refresh_status_equip_view()
 		ScreenState.TAVERN_JOB_CHANGE:
 			_refresh_job_change_view()
 		ScreenState.TAVERN_GROWTH_ALLOC:
@@ -1030,10 +1368,10 @@ func _refresh_header() -> void:
 func _refresh_visibility() -> void:
 	var show_left_menu: bool = _screen_state in [
 		ScreenState.TOWN_MAIN,
-		ScreenState.TOWN_CONFIG,
 		ScreenState.TOWN_WORLD_MAP,
 		ScreenState.TAVERN_MAIN,
 	]
+	var show_config_panel: bool = (_screen_state == ScreenState.TOWN_CONFIG)
 	var show_select_prompt: bool = _screen_state in [
 		ScreenState.TAVERN_REMOVE_SELECT,
 		ScreenState.TAVERN_STATUS_SELECT,
@@ -1041,10 +1379,10 @@ func _refresh_visibility() -> void:
 		ScreenState.TAVERN_GROWTH_SELECT,
 	]
 	var show_add_list: bool = _screen_state in [ScreenState.TAVERN_ADD_LIST, ScreenState.TAVERN_ADD_SLOT]
-	var show_status_result: bool = (_screen_state == ScreenState.TAVERN_STATUS_RESULT)
+	var show_status_result: bool = _screen_state in [ScreenState.TAVERN_STATUS_RESULT, ScreenState.TAVERN_STATUS_SPELLS, ScreenState.TAVERN_STATUS_EQUIP]
 	var show_job_change: bool = (_screen_state == ScreenState.TAVERN_JOB_CHANGE)
 	var show_growth_alloc: bool = (_screen_state == ScreenState.TAVERN_GROWTH_ALLOC)
-	# 주점 선택·상태·전직·성장 하위 화면에서는 스탠딩을 항상 하위 레이어에 표시
+	# 주점 선택·상태·스펠·전직·성장 하위 화면에서는 스탠딩을 항상 하위 레이어에 표시
 	var show_standing: bool = (
 		show_select_prompt
 		or show_add_list
@@ -1056,10 +1394,18 @@ func _refresh_visibility() -> void:
 	_location_panel.visible = true
 	_party_bar_ui.visible = true
 	_left_menu_panel.visible = show_left_menu
+	if _config_panel != null:
+		_config_panel.visible = show_config_panel
 	_select_prompt_panel.visible = show_select_prompt
 	_standing_ui.visible = show_standing
 	_add_list_panel.visible = show_add_list
 	_status_view_root.visible = show_status_result
+	if _status_detail_panel != null:
+		_status_detail_panel.visible = (_screen_state == ScreenState.TAVERN_STATUS_RESULT)
+	if _status_spells_panel != null:
+		_status_spells_panel.visible = (_screen_state == ScreenState.TAVERN_STATUS_SPELLS)
+	if _status_equip_panel != null:
+		_status_equip_panel.visible = (_screen_state == ScreenState.TAVERN_STATUS_EQUIP)
 	_stat_pip_panel.visible = show_job_change or show_growth_alloc
 	_job_change_root.visible = show_job_change
 	_growth_alloc_root.visible = show_growth_alloc
@@ -1083,6 +1429,8 @@ func _refresh_left_menu() -> void:
 				{"id": "load", "label": LocalizationManager.t("UI_TOWN_LOAD"), "disabled": not has_save},
 				{"id": "reset", "label": LocalizationManager.t("UI_TOWN_RESET"), "disabled": false},
 				{"id": "language", "label": _format_language_button_text(), "disabled": false},
+				{"id": "bgm_volume", "label": _format_volume_row_text("UI_SETTINGS_BGM_VOLUME", _get_audio_bgm_step()), "disabled": false},
+				{"id": "sfx_volume", "label": _format_volume_row_text("UI_SETTINGS_SFX_VOLUME", _get_audio_sfx_step()), "disabled": false},
 			]
 		ScreenState.TOWN_WORLD_MAP:
 			_menu_entries = [
@@ -1110,8 +1458,9 @@ func _refresh_left_menu() -> void:
 
 
 func _refresh_left_menu_styles() -> void:
-	for i: int in range(_left_menu_buttons.size()):
-		var btn: Button = _left_menu_buttons[i]
+	var target_buttons: Array[Button] = _config_buttons if _screen_state == ScreenState.TOWN_CONFIG else _left_menu_buttons
+	for i: int in range(target_buttons.size()):
+		var btn: Button = target_buttons[i]
 		if i >= _menu_entries.size():
 			btn.visible = false
 			continue
@@ -1150,6 +1499,8 @@ func _refresh_party_cards() -> void:
 	var in_add_slot: bool = (_screen_state == ScreenState.TAVERN_ADD_SLOT)
 	var highlight_member: bool = in_party_select or _screen_state in [
 		ScreenState.TAVERN_STATUS_RESULT,
+		ScreenState.TAVERN_STATUS_SPELLS,
+		ScreenState.TAVERN_STATUS_EQUIP,
 		ScreenState.TAVERN_JOB_CHANGE,
 		ScreenState.TAVERN_GROWTH_ALLOC,
 	] or is_debug_bar_visible()
@@ -1227,8 +1578,18 @@ func _refresh_add_list_view() -> void:
 
 
 func _refresh_status_result_view() -> void:
-	_status_dummy_spells_btn.text = LocalizationManager.t("UI_TAVERN_STATUS_SPELLS")
-	_status_dummy_equip_btn.text = LocalizationManager.t("UI_TAVERN_STATUS_EQUIP")
+	MenuStyleHelper.apply_menu_button_style(
+		_status_dummy_spells_btn,
+		LocalizationManager.t("UI_TAVERN_STATUS_SPELLS"),
+		_status_sub_menu_idx == 0,
+		false
+	)
+	MenuStyleHelper.apply_menu_button_style(
+		_status_dummy_equip_btn,
+		LocalizationManager.t("UI_TAVERN_STATUS_EQUIP"),
+		_status_sub_menu_idx == 1,
+		false
+	)
 	_status_stats_header_lbl.text = LocalizationManager.t("UI_PM_STATUS_STATS_HEADER")
 	_status_spells_header_lbl.text = LocalizationManager.t("UI_PM_STATUS_SPELLS_HEADER")
 
@@ -1292,6 +1653,291 @@ func _refresh_status_result_view() -> void:
 				tier_parts.append("T%d:%d/%d" % [tier, int(slot.get("current", 0)), int(slot.get("max", 0))])
 			school_lines.append("[%s] %s" % [sk.to_upper(), "  ".join(tier_parts)])
 		_status_spells_lbl.text = "\n".join(school_lines)
+
+
+## SPEC-12: 주점 상태창 [스펠] 열람 패널 갱신 (보유 계통 1~7단계 슬롯 + 습득 주문 목록)
+func _refresh_status_spells_view() -> void:
+	if _status_spells_panel == null:
+		return
+	var ch: CharacterData = _get_focused_party_member()
+	if ch == null:
+		return
+	var db: DataDB = _get_data_db()
+
+	_status_spells_panel_title.text = LocalizationManager.t("UI_SPELL_PANEL_TITLE", {"name": ch.display_name})
+	_status_spells_hint_lbl.text = LocalizationManager.t("UI_SPELL_PANEL_HINT")
+
+	if ch.spell_slots.is_empty():
+		_status_spells_slots_lbl.text = LocalizationManager.t("UI_PM_NONE")
+	else:
+		var slot_lines: PackedStringArray = PackedStringArray()
+		var keys: Array = ch.spell_slots.keys()
+		keys.sort()
+		for sk_raw: Variant in keys:
+			var sc_id: String = String(sk_raw)
+			var sc_name: String = sc_id.to_upper()
+			if db != null and db.is_loaded():
+				var sc_def: Dictionary = db.get_spell_school(sc_id)
+				var nk: String = String(sc_def.get("name_key", ""))
+				if not nk.is_empty():
+					sc_name = LocalizationManager.t(nk)
+			var tier_parts: PackedStringArray = PackedStringArray()
+			for tier: int in range(1, CharacterData.MAX_SPELL_TIER + 1):
+				var sl: Dictionary = ch.get_spell_slot(sc_id, tier)
+				tier_parts.append("T%d:%d/%d" % [tier, int(sl.get("current", 0)), int(sl.get("max", 0))])
+			slot_lines.append("%s  %s" % [LocalizationManager.t("UI_SPELL_SCHOOL_HEADER", {"school": sc_name}), "  ".join(tier_parts)])
+		_status_spells_slots_lbl.text = "\n".join(slot_lines)
+
+	var list_lines: PackedStringArray = PackedStringArray()
+	list_lines.append(LocalizationManager.t("UI_SPELL_LEARNED_HEADER"))
+	if ch.learned_spells.is_empty():
+		list_lines.append("  " + LocalizationManager.t("UI_SPELL_NONE_LEARNED"))
+	else:
+		for sp_id: String in ch.learned_spells:
+			if db != null and db.is_loaded():
+				var sp_def: Dictionary = db.get_spell(sp_id)
+				if not sp_def.is_empty():
+					var sp_name: String = LocalizationManager.t(String(sp_def.get("name_key", sp_id)))
+					var sp_desc: String = LocalizationManager.t(String(sp_def.get("desc_key", "")))
+					var t_num: int = int(sp_def.get("tier", 1))
+					var forget_tag: String = " " + LocalizationManager.t("UI_SPELL_FORGETS_TAG") if bool(sp_def.get("forgets_on_use", false)) else ""
+					list_lines.append("  [T%d] %s%s — %s" % [t_num, sp_name, forget_tag, sp_desc])
+					continue
+			list_lines.append("  - %s" % sp_id)
+	_status_spells_list_lbl.text = "\n".join(list_lines)
+
+
+## SPEC-13 I09: 주점 상태창 [장비] 관리 패널 갱신 (8부위 슬롯 + 후보 목록 + 스탯 변화/불가 사유 미리보기)
+func _refresh_status_equip_view() -> void:
+	if _status_equip_panel == null or party_manager == null:
+		return
+	var ch: CharacterData = _get_focused_party_member()
+	if ch == null:
+		return
+	var db: DataDB = _get_data_db()
+	_status_equip_title_lbl.text = LocalizationManager.t("UI_EQUIP_PANEL_TITLE", {"name": ch.display_name})
+	_status_equip_hint_lbl.text = LocalizationManager.t(
+		"UI_EQUIP_HINT_CAND" if _equip_focus_pane == 1 else "UI_EQUIP_HINT_SLOTS"
+	)
+
+	# 1. 좌측 8부위 슬롯 렌더링
+	_selected_equip_slot_idx = clampi(_selected_equip_slot_idx, 0, EquipmentSystem.SLOT_KEYS.size() - 1)
+	for i: int in range(EquipmentSystem.SLOT_KEYS.size()):
+		var sk: String = EquipmentSystem.SLOT_KEYS[i]
+		var row: Dictionary = _status_equip_slot_rows[i]
+		var pnl: Panel = row["panel"] as Panel
+		var slot_lbl: Label = row["slot_lbl"] as Label
+		var item_lbl: Label = row["item_lbl"] as Label
+		var is_sel: bool = (i == _selected_equip_slot_idx)
+		var active_pane: bool = (_equip_focus_pane == 0)
+		var prefix: String = MenuStyleHelper.ARROW_PREFIX if is_sel else MenuStyleHelper.IDLE_PREFIX
+		slot_lbl.text = prefix + LocalizationManager.t(EquipmentSystem.get_slot_name_key(sk))
+
+		var slot_token: String = String(ch.equipped_slots.get(sk, ""))
+		var inst: Dictionary = ch.get_equipped_instance(sk)
+		if sk == "sub_hand" and slot_token == EquipmentSystem.OCCUPIED_BY_MAIN:
+			item_lbl.text = LocalizationManager.t("UI_EQUIP_OCCUPIED_BY_MAIN")
+			item_lbl.add_theme_color_override("font_color", Color(0.62, 0.66, 0.76))
+		elif inst.is_empty():
+			item_lbl.text = LocalizationManager.t("UI_EQUIP_EMPTY_SLOT")
+			item_lbl.add_theme_color_override("font_color", Color(0.56, 0.60, 0.70))
+		else:
+			var disp: String = LocalizationManager.t(_identify_service.get_display_name_key(inst, db))
+			var cursed_locked: bool = _equipment_system.is_slot_cursed_locked(ch, sk, _skill_engine, db)
+			if cursed_locked:
+				item_lbl.text = "%s %s" % [disp, LocalizationManager.t("UI_EQUIP_CURSED_TAG")]
+				item_lbl.add_theme_color_override("font_color", Color(1.0, 0.44, 0.44))
+			else:
+				item_lbl.text = disp
+				item_lbl.add_theme_color_override("font_color", Color(0.96, 0.96, 0.98))
+
+		pnl.add_theme_stylebox_override(
+			"panel",
+			_make_style(
+				BORDER_ACTIVE if (is_sel and active_pane) else (BORDER_SLOT_TARGET if is_sel else BORDER_NORMAL),
+				ROW_BG_SELECTED if is_sel else ROW_BG_NORMAL,
+				2 if is_sel else 1
+			)
+		)
+
+	# 2. 선택 슬롯의 후보 목록 구성
+	var cur_slot: String = EquipmentSystem.SLOT_KEYS[_selected_equip_slot_idx]
+	_status_equip_cand_header_lbl.text = LocalizationManager.t("UI_EQUIP_CAND_HEADER", {
+		"slot": LocalizationManager.t(EquipmentSystem.get_slot_name_key(cur_slot)),
+	})
+	_equip_candidates.clear()
+
+	var cur_inst: Dictionary = ch.get_equipped_instance(cur_slot)
+	if not cur_inst.is_empty():
+		var is_cursed: bool = _equipment_system.is_slot_cursed_locked(ch, cur_slot, _skill_engine, db)
+		_equip_candidates.append({
+			"kind": "unequip",
+			"cursed_locked": is_cursed,
+			"ok": true,
+			"reason_key": "",
+			"instance": {},
+		})
+
+	if db != null and db.is_loaded():
+		var dual_ok: bool = _equipment_system.has_dual_wield(ch, _skill_engine, db)
+		for inv_entry: Dictionary in party_manager.party_inventory.items:
+			var it_id: String = String(inv_entry.get("item_id", ""))
+			if it_id.is_empty() or not db.has_item(it_id):
+				continue
+			var it_def: Dictionary = db.get_item(it_id)
+			if String(it_def.get("category", "")) != "equipment":
+				continue
+			# 해당 슬롯 타입과 일치하거나 sub_hand 한손무기(이도류 안내 포함) 후보로 노출
+			var stype: String = String(it_def.get("slot_type", ""))
+			var slot_match: bool = _equipment_system.is_slot_compatible(cur_slot, it_def, true)
+			if not slot_match:
+				continue
+			var check: Dictionary = _equipment_system.can_equip(ch, it_def, _skill_engine, db, cur_slot)
+			# 이도류 미보유 시 sub_hand 한손무기도 비활성(사유 안내)로 표시
+			if cur_slot == "sub_hand" and stype == "main_hand" and not dual_ok and bool(check.get("ok", false)):
+				check = {"ok": false, "reason_key": "ERR_EQUIP_NEED_DUAL_WIELD"}
+			_equip_candidates.append({
+				"kind": "equip",
+				"instance": inv_entry,
+				"item_def": it_def,
+				"ok": bool(check.get("ok", false)),
+				"reason_key": String(check.get("reason_key", "")),
+			})
+
+	var cand_count: int = _equip_candidates.size()
+	if cand_count == 0:
+		_selected_equip_cand_idx = 0
+		_equip_cand_scroll = 0
+	else:
+		_selected_equip_cand_idx = clampi(_selected_equip_cand_idx, 0, cand_count - 1)
+		if _selected_equip_cand_idx < _equip_cand_scroll:
+			_equip_cand_scroll = _selected_equip_cand_idx
+		elif _selected_equip_cand_idx >= _equip_cand_scroll + _status_equip_cand_rows.size():
+			_equip_cand_scroll = _selected_equip_cand_idx - _status_equip_cand_rows.size() + 1
+
+	for j: int in range(_status_equip_cand_rows.size()):
+		var crow: Dictionary = _status_equip_cand_rows[j]
+		var cpnl: Panel = crow["panel"] as Panel
+		var clbl: Label = crow["label"] as Label
+		var abs_j: int = _equip_cand_scroll + j
+		if abs_j >= cand_count:
+			cpnl.visible = false
+			continue
+		cpnl.visible = true
+		var cand: Dictionary = _equip_candidates[abs_j]
+		var is_sel_c: bool = (_equip_focus_pane == 1 and abs_j == _selected_equip_cand_idx)
+		var is_ok: bool = bool(cand.get("ok", false))
+		var prefix_c: String = MenuStyleHelper.ARROW_PREFIX if is_sel_c else MenuStyleHelper.IDLE_PREFIX
+		if String(cand.get("kind", "")) == "unequip":
+			var key_u: String = "UI_EQUIP_ACTION_UNCURSE" if bool(cand.get("cursed_locked", false)) else "UI_EQUIP_ACTION_UNEQUIP"
+			clbl.text = prefix_c + LocalizationManager.t(key_u)
+			clbl.add_theme_color_override("font_color", Color(1.0, 0.54, 0.48) if bool(cand.get("cursed_locked", false)) else Color(0.86, 0.94, 1.0))
+		else:
+			var c_inst: Dictionary = cand["instance"] as Dictionary
+			var c_name: String = LocalizationManager.t(_identify_service.get_display_name_key(c_inst, db))
+			if not is_ok:
+				clbl.text = "%s%s [%s]" % [prefix_c, c_name, LocalizationManager.t(String(cand.get("reason_key", "ERR_EQUIP_INVALID")))]
+				clbl.add_theme_color_override("font_color", Color(0.56, 0.58, 0.66))
+			else:
+				clbl.text = prefix_c + c_name
+				clbl.add_theme_color_override("font_color", Color(1.0, 0.94, 0.72) if is_sel_c else Color(0.92, 0.94, 0.98))
+
+		cpnl.add_theme_stylebox_override(
+			"panel",
+			_make_style(
+				BORDER_ACTIVE if is_sel_c else BORDER_NORMAL,
+				ROW_BG_SELECTED if is_sel_c else (ROW_BG_NORMAL if is_ok else ROW_BG_DISABLED),
+				2 if is_sel_c else 1
+			)
+		)
+
+	# 3. 하단 스탯 변화 미리보기 / 불가 사유 안내
+	if cand_count == 0:
+		_status_equip_preview_lbl.text = LocalizationManager.t("UI_EQUIP_NO_CANDIDATES")
+	else:
+		var sel_cand: Dictionary = _equip_candidates[_selected_equip_cand_idx]
+		if not bool(sel_cand.get("ok", false)):
+			_status_equip_preview_lbl.text = LocalizationManager.t(String(sel_cand.get("reason_key", "ERR_EQUIP_INVALID")))
+		else:
+			var preview_inst: Dictionary = sel_cand.get("instance", {}) as Dictionary if String(sel_cand.get("kind", "")) == "equip" else {}
+			var deltas: Dictionary = _equipment_system.preview_equip_deltas(ch, preview_inst, cur_slot, db, _skill_engine)
+			_status_equip_preview_lbl.text = LocalizationManager.t("UI_EQUIP_PREVIEW_FMT", {
+				"ac": _fmt_signed(int(deltas["ac_delta"])),
+				"dmin": _fmt_signed(int(deltas["dmg_min_delta"])),
+				"dmax": _fmt_signed(int(deltas["dmg_max_delta"])),
+				"hit": _fmt_signed(int(deltas["hit_delta"])),
+				"hits": _fmt_signed(int(deltas["hits_delta"])),
+			})
+
+
+func _fmt_signed(v: int) -> String:
+	return "+%d" % v if v > 0 else str(v)
+
+
+func _execute_selected_equip_candidate() -> void:
+	if party_manager == null or _equip_candidates.is_empty():
+		return
+	var ch: CharacterData = _get_focused_party_member()
+	var db: DataDB = _get_data_db()
+	if ch == null or db == null or not db.is_loaded():
+		return
+	var cur_slot: String = EquipmentSystem.SLOT_KEYS[_selected_equip_slot_idx]
+	var cand: Dictionary = _equip_candidates[clampi(_selected_equip_cand_idx, 0, _equip_candidates.size() - 1)]
+
+	if String(cand.get("kind", "")) == "unequip":
+		if bool(cand.get("cursed_locked", false)):
+			var slot_capture: String = cur_slot
+			var ch_capture: CharacterData = ch
+			_modal_popup.show_confirm(
+				LocalizationManager.t("UI_EQUIP_CURSE_CONFIRM"),
+				func() -> void:
+					var u_res: Dictionary = _equipment_system.uncurse_and_destroy(
+						ch_capture,
+						slot_capture,
+						_skill_engine,
+						_get_data_db(),
+						party_manager.party_inventory
+					)
+					if bool(u_res.get("ok", false)):
+						party_manager.party_updated.emit()
+						_equip_focus_pane = 0
+						_refresh_all()
+			)
+			return
+		var un_res: Dictionary = _equipment_system.unequip_to_inventory(
+			ch,
+			party_manager.party_inventory,
+			cur_slot,
+			_skill_engine,
+			db
+		)
+		if bool(un_res.get("ok", false)):
+			party_manager.party_updated.emit()
+			_equip_focus_pane = 0
+			_refresh_all()
+		else:
+			_modal_popup.show_notice(LocalizationManager.t(String(un_res.get("reason_key", "ERR_EQUIP_INVALID"))))
+		return
+
+	if not bool(cand.get("ok", false)):
+		_modal_popup.show_notice(LocalizationManager.t(String(cand.get("reason_key", "ERR_EQUIP_INVALID"))))
+		return
+
+	var inst: Dictionary = cand["instance"] as Dictionary
+	var eq_res: Dictionary = _equipment_system.equip_from_inventory(
+		ch,
+		party_manager.party_inventory,
+		String(inst.get("instance_id", "")),
+		cur_slot,
+		_skill_engine,
+		db
+	)
+	if bool(eq_res.get("ok", false)):
+		party_manager.party_updated.emit()
+		_equip_focus_pane = 0
+		_refresh_all()
+	else:
+		_modal_popup.show_notice(LocalizationManager.t(String(eq_res.get("reason_key", "ERR_EQUIP_INVALID"))))
 
 
 func _reload_job_classes() -> void:
@@ -1420,6 +2066,8 @@ func _refresh_debug_bar() -> void:
 	_debug_exp_btn.text = LocalizationManager.t("UI_PM_DEBUG_EXP")
 	_debug_drain_btn.text = LocalizationManager.t("UI_PM_DEBUG_DRAIN")
 	_debug_life_btn.text = LocalizationManager.t("UI_PM_DEBUG_LIFE")
+	if _debug_auto_heal_btn != null:
+		_debug_auto_heal_btn.text = LocalizationManager.t("UI_CAMP_AUTO_HEAL_BTN")
 	var ch: CharacterData = _get_focused_party_member()
 	var target_name: String = ch.display_name if ch != null else "-"
 	_debug_target_lbl.text = LocalizationManager.t("UI_DEBUG_TARGET", {"name": target_name})
@@ -1438,9 +2086,15 @@ func _handle_left_menu_key(code: int) -> void:
 			_move_left_menu_cursor(1)
 			get_viewport().set_input_as_handled()
 		KEY_LEFT, KEY_A:
+			if _screen_state == ScreenState.TOWN_CONFIG and _try_adjust_selected_config_volume(-1):
+				get_viewport().set_input_as_handled()
+				return
 			_move_party_cursor(-1)
 			get_viewport().set_input_as_handled()
 		KEY_RIGHT, KEY_D:
+			if _screen_state == ScreenState.TOWN_CONFIG and _try_adjust_selected_config_volume(1):
+				get_viewport().set_input_as_handled()
+				return
 			_move_party_cursor(1)
 			get_viewport().set_input_as_handled()
 		KEY_ENTER, KEY_KP_ENTER:
@@ -1644,13 +2298,78 @@ func _confirm_party_select(state: ScreenState) -> void:
 
 
 func _handle_status_result_key(code: int) -> void:
-	# 좌측 스펠/장비 더미 항목은 비활성이므로 Enter 등 무반응, Space로 직전 선택 화면 복귀
+	# SPEC-12/13: 좌측 [스펠](0) / [장비](1) W/S 전환 + Enter 진입, Space -> TAVERN_STATUS_SELECT
 	match code:
+		KEY_UP, KEY_W, KEY_DOWN, KEY_S:
+			_status_sub_menu_idx = posmod(_status_sub_menu_idx + 1, 2)
+			_refresh_status_result_view()
+			get_viewport().set_input_as_handled()
+		KEY_ENTER, KEY_KP_ENTER:
+			if _status_sub_menu_idx == 1:
+				_set_screen_state(ScreenState.TAVERN_STATUS_EQUIP)
+			else:
+				_set_screen_state(ScreenState.TAVERN_STATUS_SPELLS)
+			get_viewport().set_input_as_handled()
 		KEY_SPACE, KEY_ESCAPE:
 			_set_screen_state(ScreenState.TAVERN_STATUS_SELECT)
 			get_viewport().set_input_as_handled()
+		KEY_LEFT, KEY_RIGHT, KEY_A, KEY_D:
+			get_viewport().set_input_as_handled()
+
+
+func _handle_status_spells_key(code: int) -> void:
+	match code:
+		KEY_SPACE, KEY_ESCAPE:
+			_set_screen_state(ScreenState.TAVERN_STATUS_RESULT)
+			get_viewport().set_input_as_handled()
 		KEY_ENTER, KEY_KP_ENTER, KEY_UP, KEY_DOWN, KEY_W, KEY_S, KEY_LEFT, KEY_RIGHT, KEY_A, KEY_D:
 			get_viewport().set_input_as_handled()
+
+
+func _handle_status_equip_key(code: int) -> void:
+	if _equip_focus_pane == 0:
+		match code:
+			KEY_UP, KEY_W:
+				_selected_equip_slot_idx = posmod(_selected_equip_slot_idx - 1, EquipmentSystem.SLOT_KEYS.size())
+				_selected_equip_cand_idx = 0
+				_equip_cand_scroll = 0
+				_refresh_status_equip_view()
+				get_viewport().set_input_as_handled()
+			KEY_DOWN, KEY_S:
+				_selected_equip_slot_idx = posmod(_selected_equip_slot_idx + 1, EquipmentSystem.SLOT_KEYS.size())
+				_selected_equip_cand_idx = 0
+				_equip_cand_scroll = 0
+				_refresh_status_equip_view()
+				get_viewport().set_input_as_handled()
+			KEY_ENTER, KEY_KP_ENTER, KEY_RIGHT, KEY_D:
+				if not _equip_candidates.is_empty():
+					_equip_focus_pane = 1
+					_selected_equip_cand_idx = 0
+					_equip_cand_scroll = 0
+					_refresh_status_equip_view()
+				get_viewport().set_input_as_handled()
+			KEY_SPACE, KEY_ESCAPE:
+				_set_screen_state(ScreenState.TAVERN_STATUS_RESULT)
+				get_viewport().set_input_as_handled()
+	else:
+		match code:
+			KEY_UP, KEY_W:
+				if not _equip_candidates.is_empty():
+					_selected_equip_cand_idx = posmod(_selected_equip_cand_idx - 1, _equip_candidates.size())
+					_refresh_status_equip_view()
+				get_viewport().set_input_as_handled()
+			KEY_DOWN, KEY_S:
+				if not _equip_candidates.is_empty():
+					_selected_equip_cand_idx = posmod(_selected_equip_cand_idx + 1, _equip_candidates.size())
+					_refresh_status_equip_view()
+				get_viewport().set_input_as_handled()
+			KEY_ENTER, KEY_KP_ENTER:
+				_execute_selected_equip_candidate()
+				get_viewport().set_input_as_handled()
+			KEY_SPACE, KEY_ESCAPE, KEY_LEFT, KEY_A:
+				_equip_focus_pane = 0
+				_refresh_status_equip_view()
+				get_viewport().set_input_as_handled()
 
 
 func _handle_job_change_key(code: int) -> void:
@@ -1930,13 +2649,10 @@ func on_inn_pressed() -> void:
 					bp_gain,
 				])
 			else:
-				var mmp_gain: int = int(info.get("mmp_gain", 0))
-				var mmp_part: String = ", MMP +%d" % mmp_gain if mmp_gain > 0 else ""
-				lu_parts.append("%s Lv.%d (MHP +%d%s, ATK +%d, DEX +%d)" % [
+				lu_parts.append("%s Lv.%d (MHP +%d, ATK +%d, DEX +%d)" % [
 					String(info["display_name"]),
 					int(info["new_level"]),
 					int(info["mhp_gain"]),
-					mmp_part,
 					int(info["atk_gain"]),
 					int(info["dex_gain"]),
 				])
@@ -2018,12 +2734,27 @@ func _on_mode_changed(new_mode: GameState.Mode) -> void:
 		if _modal_popup != null and _modal_popup.is_open():
 			_modal_popup.close_popup()
 	else:
+		# SPEC-13 I04: 던전 귀환(마을 복귀) 시 미감정 아이템 일괄 자동 감정
+		_last_town_identify_count = 0
+		if party_manager != null:
+			_last_town_identify_count = _identify_service.identify_all_on_town_return(
+				party_manager.party_inventory,
+				party_manager.get_slots()
+			)
+			if _last_town_identify_count > 0 and message_log != null:
+				message_log.add_message(
+					LocalizationManager.t("UI_ITEM_AUTO_IDENTIFIED", {"count": _last_town_identify_count}),
+					Color(0.68, 0.92, 1.0)
+				)
 		if party_manager != null and party_manager.is_wiped_out():
 			_set_feedback(LocalizationManager.t("UI_TOWN_WIPED_RETURN"))
 		else:
 			_set_feedback(LocalizationManager.t("UI_TOWN_RETURNED", {"town": _get_current_town_name()}))
 		_refresh_localized_texts()
 		_set_screen_state(ScreenState.TOWN_MAIN)
+		var am: AudioManager = _resolve_audio_manager()
+		if am != null:
+			am.play_town_bgm(current_town_bgm_id)
 
 
 func _on_locale_changed(_new_locale: String) -> void:
@@ -2103,6 +2834,54 @@ func _format_depart_button_text(dungeon_name_key: String) -> String:
 
 func _format_language_button_text() -> String:
 	return "[%s]" % LocalizationManager.t("UI_LANG_LABEL", {"lang": LocalizationManager.get_locale_display_name()})
+
+
+func _format_volume_row_text(label_key: String, step: int) -> String:
+	var clamped: int = AudioConfig.clamp_volume_step(step)
+	var filled: String = "■".repeat(clamped)
+	var empty: String = "□".repeat(AudioConfig.MAX_VOLUME_STEP - clamped)
+	var val_str: String = (
+		LocalizationManager.t("UI_SETTINGS_VOLUME_MUTE")
+		if clamped <= 0
+		else "%d/%d" % [clamped, AudioConfig.MAX_VOLUME_STEP]
+	)
+	return "%s   ◀ %s%s %s ▶" % [LocalizationManager.t(label_key), filled, empty, val_str]
+
+
+func _try_adjust_selected_config_volume(delta: int) -> bool:
+	if _selected_menu_idx < 0 or _selected_menu_idx >= _menu_entries.size():
+		return false
+	var act_id: String = String(_menu_entries[_selected_menu_idx].get("id", ""))
+	if act_id == "bgm_volume":
+		adjust_config_volume("bgm", delta)
+		return true
+	if act_id == "sfx_volume":
+		adjust_config_volume("sfx", delta)
+		return true
+	return false
+
+
+func _get_audio_bgm_step() -> int:
+	var am: AudioManager = _resolve_audio_manager()
+	return am.get_bgm_volume_step() if am != null else AudioConfig.DEFAULT_VOLUME_STEP
+
+
+func _get_audio_sfx_step() -> int:
+	var am: AudioManager = _resolve_audio_manager()
+	return am.get_sfx_volume_step() if am != null else AudioConfig.DEFAULT_VOLUME_STEP
+
+
+func _resolve_audio_manager() -> AudioManager:
+	if audio_manager != null:
+		return audio_manager
+	var p: Node = get_parent()
+	if p != null:
+		var grand: Node = p.get_parent()
+		if grand != null:
+			var found: Node = grand.get_node_or_null("AudioManager")
+			if found is AudioManager:
+				return found as AudioManager
+	return null
 
 
 func _get_data_db() -> DataDB:

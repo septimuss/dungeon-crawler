@@ -36,6 +36,8 @@ var damage_calc: DamageCalculator = DamageCalculator.new()
 var status_sys: StatusSystem = StatusSystem.new()
 var steal_sys: StealSystem = StealSystem.new()
 var skill_engine: SkillModifierEngine = SkillModifierEngine.new()
+var spell_sys: SpellSystem = SpellSystem.new()
+var equip_sys: EquipmentSystem = EquipmentSystem.new()
 
 var ally_units: Array[CombatUnit] = []
 var summon_unit: CombatUnit = null
@@ -353,6 +355,20 @@ func queue_command(unit_id: String, command: Dictionary, record_history: bool = 
 				var sk_def: Dictionary = data_db.get_skill(sk_id)
 				if not sk_def.is_empty():
 					resolved_tier = SkillModifierEngine.priority_tier_from_string(String(sk_def.get("priority_tier", "NORMAL")))
+		elif action == "spell" and data_db != null and data_db.is_loaded():
+			var sp_id: String = String(cmd_copy.get("spell_id", ""))
+			if not sp_id.is_empty():
+				var sp_def: Dictionary = data_db.get_spell(sp_id)
+				if not sp_def.is_empty():
+					resolved_tier = SkillModifierEngine.priority_tier_from_string(String(sp_def.get("priority_tier", "NORMAL")))
+		elif action == "item" and data_db != null and data_db.is_loaded():
+			var item_id_q: String = String(cmd_copy.get("item_id", ""))
+			if not item_id_q.is_empty() and data_db.has_item(item_id_q):
+				var use_sp_q: String = String(data_db.get_item(item_id_q).get("use_spell_id", ""))
+				if not use_sp_q.is_empty():
+					var sp_def_q: Dictionary = data_db.get_spell(use_sp_q)
+					if not sp_def_q.is_empty():
+						resolved_tier = SkillModifierEngine.priority_tier_from_string(String(sp_def_q.get("priority_tier", "NORMAL")))
 		cmd_copy["priority_tier"] = resolved_tier
 	_queued_commands[unit_id] = cmd_copy
 
@@ -374,7 +390,7 @@ func apply_repeat_commands() -> Array[Dictionary]:
 			continue
 		var prev_cmd: Dictionary = (_last_player_commands[u.unit_id] as Dictionary).duplicate(true)
 		var action: String = String(prev_cmd.get("action", "attack"))
-		if action in ["attack", "ambush", "disarm", "steal", "skill"]:
+		if action in ["attack", "ambush", "disarm", "steal", "skill", "spell"]:
 			var tid: String = String(prev_cmd.get("target_id", ""))
 			var t_unit: CombatUnit = get_unit_by_id(tid)
 			if t_unit == null or not t_unit.is_alive():
@@ -639,9 +655,9 @@ func _execute_unit_command(actor: CombatUnit, cmd: Dictionary) -> Dictionary:
 			return {"actor_id": actor.unit_id, "action": "fear_hesitate", "success": false}
 
 	# 침묵(SILENCE) 상태: 주문/스킬 차단
-	if action == "skill" and status_sys.has_status(actor, StatusSystem.StatusId.SILENCE):
-		_emit_log("silenced", {"actor_id": actor.unit_id})
-		return {"actor_id": actor.unit_id, "action": "silenced", "success": false}
+	if action in ["skill", "spell"] and status_sys.has_status(actor, StatusSystem.StatusId.SILENCE):
+		_emit_log("silenced", {"actor_id": actor.unit_id, "action": action})
+		return {"actor_id": actor.unit_id, "action": action, "success": false, "reason": "silenced"}
 
 	match action:
 		"attack", "ambush":
@@ -665,6 +681,10 @@ func _execute_unit_command(actor: CombatUnit, cmd: Dictionary) -> Dictionary:
 			return {"actor_id": actor.unit_id, "action": "barrier", "target_id": target.unit_id, "barrier_type": b_type, "stacks": total_stacks, "success": true}
 		"skill":
 			return _exec_skill(actor, cmd)
+		"spell":
+			return _exec_spell(actor, cmd)
+		"item":
+			return _exec_item(actor, cmd)
 		"flee":
 			var fled: bool = attempt_flee(false)
 			return {"actor_id": actor.unit_id, "action": "flee", "success": fled}
@@ -788,7 +808,14 @@ func _exec_physical_attack(
 		var after_mods: Dictionary = skill_engine.evaluate_phase(actor, "on_after_hit", data_db, atk_ctx, extra_defs)
 		var after_scalars: Dictionary = after_mods.get("scalars", {}) as Dictionary
 		if target.is_alive():
-			inflicted_effects = _apply_inflict_modifiers(actor, target, after_mods.get("status_inflict_add", {}) as Dictionary)
+			var merged_inflict: Dictionary = (after_mods.get("status_inflict_add", {}) as Dictionary).duplicate(true)
+			for eq_st_k: Variant in actor.equip_status_inflict.keys():
+				var k_s: String = String(eq_st_k).to_lower()
+				merged_inflict[k_s] = float(merged_inflict.get(k_s, 0.0)) + float(actor.equip_status_inflict[eq_st_k])
+			for eq_sp_k: Variant in actor.equip_special_inflict.keys():
+				var sp_s: String = String(eq_sp_k).to_lower()
+				merged_inflict[sp_s] = float(merged_inflict.get(sp_s, 0.0)) + float(actor.equip_special_inflict[eq_sp_k])
+			inflicted_effects = _apply_inflict_modifiers(actor, target, merged_inflict)
 
 		# 연격(extra_attack_chance): 반격 중 제외 & 라운드당 MAX_EXTRA_ATTACKS 상한 엄수
 		if not is_counter and target.is_alive() and actor.is_alive():
@@ -828,6 +855,14 @@ func _exec_physical_attack(
 					0
 				)
 
+	var action_display_name: String = TranslationServer.translate("UI_CMD_ATTACK")
+	if not active_skill_def.is_empty():
+		var sk_nk: String = String(active_skill_def.get("name_key", active_skill_def.get("id", "")))
+		var sk_tr: String = TranslationServer.translate(sk_nk)
+		action_display_name = sk_tr if not sk_tr.is_empty() else sk_nk
+	elif used_ambush:
+		action_display_name = TranslationServer.translate("UI_CMD_AMBUSH")
+
 	var res: Dictionary = {
 		"actor_id": actor.unit_id,
 		"target_id": target.unit_id,
@@ -846,10 +881,37 @@ func _exec_physical_attack(
 		"extra_attacks": extra_attacks,
 		"counter_attack": counter_result,
 		"target_alive": target.is_alive(),
+		"log_text": format_attack_log(actor.display_name, action_display_name, hits_landed, final_dmg),
 		"success": hits_landed > 0,
 	}
 	_emit_log("physical_attack", res)
 	return res
+
+
+## SPEC-13.1: 물리/다단 공격 로그 통일 포맷 ("{actor} / {action} / {hits} HIT / {damage}" 또는 "0 HIT / MISS")
+static func format_attack_log(
+	actor_name: String,
+	action_name: String,
+	hits_landed: int,
+	total_damage: int
+) -> String:
+	if hits_landed <= 0:
+		var miss_tmpl: String = TranslationServer.translate("COMBAT_LOG_ATTACK_MISS")
+		if miss_tmpl == "COMBAT_LOG_ATTACK_MISS" or miss_tmpl.is_empty():
+			miss_tmpl = "{actor} / {action} / 0 HIT / MISS"
+		return miss_tmpl.format({
+			"actor": actor_name,
+			"action": action_name,
+		})
+	var hit_tmpl: String = TranslationServer.translate("COMBAT_LOG_ATTACK_HIT")
+	if hit_tmpl == "COMBAT_LOG_ATTACK_HIT" or hit_tmpl.is_empty():
+		hit_tmpl = "{actor} / {action} / {hits} HIT / {damage}"
+	return hit_tmpl.format({
+		"actor": actor_name,
+		"action": action_name,
+		"hits": hits_landed,
+		"damage": total_damage,
+	})
 
 
 func _exec_hide(actor: CombatUnit, cmd: Dictionary) -> Dictionary:
@@ -880,7 +942,7 @@ func _exec_disarm(actor: CombatUnit, cmd: Dictionary) -> Dictionary:
 
 func _exec_steal(actor: CombatUnit, cmd: Dictionary) -> Dictionary:
 	var target: CombatUnit = _resolve_hostile_target(actor, String(cmd.get("target_id", "")))
-	var res: Dictionary = steal_sys.attempt_steal(actor, target, party_inventory, rng)
+	var res: Dictionary = steal_sys.attempt_steal(actor, target, party_inventory, rng, data_db)
 	res["actor_id"] = actor.unit_id
 	res["target_id"] = target.unit_id if target != null else ""
 	res["action"] = "steal"
@@ -943,6 +1005,144 @@ func _exec_skill(actor: CombatUnit, cmd: Dictionary) -> Dictionary:
 ## SPEC-11: skills.json 기반 ACTIVE 스킬 범용 실행기 (고유명사 하드코딩 없음)
 func execute_active_skill_for_unit(actor: CombatUnit, skill_id: String, preferred_target_id: String = "") -> Dictionary:
 	return _exec_data_skill(actor, skill_id, {"action": "skill", "skill_id": skill_id, "target_id": preferred_target_id})
+
+
+## SPEC-12: spells.json 기반 전투 주문 범용 실행기
+func cast_combat_spell_for_unit(actor: CombatUnit, spell_id: String, preferred_target_id: String = "") -> Dictionary:
+	return _exec_spell(actor, {"action": "spell", "spell_id": spell_id, "target_id": preferred_target_id})
+
+
+## SPEC-13 I06: 전투 중 소모품 또는 장착 장비 특수 사용(use_spell_id) 실행기 (소환수 제외).
+func use_combat_item_for_unit(
+	actor: CombatUnit,
+	instance: Dictionary,
+	preferred_target_id: String = "",
+	slot_key: String = ""
+) -> Dictionary:
+	return _exec_item(actor, {
+		"action": "item",
+		"instance": instance,
+		"instance_id": String(instance.get("instance_id", "")),
+		"slot_key": slot_key,
+		"target_id": preferred_target_id,
+	})
+
+
+func _exec_item(actor: CombatUnit, cmd: Dictionary) -> Dictionary:
+	if actor == null or data_db == null or not data_db.is_loaded():
+		return {"actor_id": actor.unit_id if actor != null else "", "action": "item", "success": false, "reason": "invalid_context"}
+	if actor.kind == CombatUnit.UnitKind.SUMMON:
+		return {"actor_id": actor.unit_id, "action": "item", "success": false, "reason": "summon_item_forbidden"}
+
+	var slot_key: String = String(cmd.get("slot_key", ""))
+	var inst: Dictionary = {}
+	if cmd.get("instance", null) is Dictionary and not (cmd["instance"] as Dictionary).is_empty():
+		inst = cmd["instance"] as Dictionary
+	elif not slot_key.is_empty() and actor.source_character != null:
+		inst = actor.source_character.get_equipped_instance(slot_key)
+	elif party_inventory != null:
+		var inst_id: String = String(cmd.get("instance_id", ""))
+		if not inst_id.is_empty():
+			inst = party_inventory.get_instance(inst_id)
+		else:
+			var item_id_fb: String = String(cmd.get("item_id", ""))
+			if not item_id_fb.is_empty():
+				var found: Array[Dictionary] = party_inventory.find_items_by_id(item_id_fb)
+				if not found.is_empty():
+					inst = found[0]
+
+	if inst.is_empty():
+		return {"actor_id": actor.unit_id, "action": "item", "success": false, "reason": "item_not_found"}
+
+	var item_id: String = String(inst.get("item_id", ""))
+	if item_id.is_empty() or not data_db.has_item(item_id):
+		return {"actor_id": actor.unit_id, "action": "item", "item_id": item_id, "success": false, "reason": "unknown_item"}
+
+	var item_def: Dictionary = data_db.get_item(item_id)
+	var sp_id: String = String(item_def.get("use_spell_id", ""))
+	if sp_id.is_empty():
+		return {"actor_id": actor.unit_id, "action": "item", "item_id": item_id, "success": false, "reason": "no_use_effect"}
+
+	var sp_def: Dictionary = data_db.get_spell(sp_id)
+	if sp_def.is_empty():
+		return {"actor_id": actor.unit_id, "action": "item", "item_id": item_id, "success": false, "reason": "unknown_spell"}
+
+	var scope: String = String(sp_def.get("target_scope", "self"))
+	var eff_type: String = String(sp_def.get("effect_type", ""))
+	var preferred_tid: String = String(cmd.get("target_id", ""))
+	var targets: Array[CombatUnit] = _resolve_spell_targets(actor, scope, eff_type, preferred_tid)
+
+	var res: Dictionary = equip_sys.use_item_effect(
+		actor,
+		targets,
+		inst,
+		self,
+		spell_sys,
+		party_inventory,
+		data_db,
+		rng,
+		slot_key,
+		"combat"
+	)
+	_emit_log("item_used", res)
+	return res
+
+
+func _exec_spell(actor: CombatUnit, cmd: Dictionary) -> Dictionary:
+	var spell_id: String = String(cmd.get("spell_id", ""))
+	if actor == null or spell_id.is_empty() or data_db == null or not data_db.is_loaded():
+		return {"actor_id": actor.unit_id if actor != null else "", "action": "spell", "spell_id": spell_id, "success": false, "reason": "invalid_context"}
+
+	var sp_def: Dictionary = data_db.get_spell(spell_id)
+	if sp_def.is_empty():
+		return {"actor_id": actor.unit_id, "action": "spell", "spell_id": spell_id, "success": false, "reason": "unknown_spell"}
+
+	var scope: String = String(sp_def.get("target_scope", "self"))
+	var eff_type: String = String(sp_def.get("effect_type", ""))
+	var preferred_tid: String = String(cmd.get("target_id", ""))
+	var targets: Array[CombatUnit] = _resolve_spell_targets(actor, scope, eff_type, preferred_tid)
+
+	var res: Dictionary = spell_sys.cast_combat_spell(actor, targets, spell_id, self, data_db, rng)
+	_emit_log("spell_cast", res)
+	return res
+
+
+func _resolve_spell_targets(actor: CombatUnit, scope: String, effect_type: String, preferred_tid: String) -> Array[CombatUnit]:
+	var out: Array[CombatUnit] = []
+	match scope:
+		"self":
+			out.append(actor)
+		"single_ally":
+			if effect_type == "revive":
+				var pref_dead: CombatUnit = get_unit_by_id(preferred_tid)
+				if pref_dead != null and pref_dead.side == actor.side and not pref_dead.is_alive() and pref_dead.kind != CombatUnit.UnitKind.SUMMON:
+					out.append(pref_dead)
+				else:
+					var pool: Array[CombatUnit] = ally_units if actor.side == CombatUnit.Side.ALLY else enemy_units
+					for u: CombatUnit in pool:
+						if not u.is_alive() and u.kind != CombatUnit.UnitKind.SUMMON:
+							out.append(u)
+							break
+			else:
+				out.append(_resolve_ally_target(actor, preferred_tid))
+		"all_allies":
+			out = get_living_allies() if actor.side == CombatUnit.Side.ALLY else get_living_enemies()
+		"single_enemy":
+			var t: CombatUnit = _resolve_hostile_target(actor, preferred_tid)
+			if t != null:
+				out.append(t)
+		"all_enemies":
+			out = get_living_enemies() if actor.side == CombatUnit.Side.ALLY else get_living_allies()
+		"enemy_group":
+			var t_grp: CombatUnit = _resolve_hostile_target(actor, preferred_tid)
+			if t_grp != null:
+				var pool: Array[CombatUnit] = get_living_enemies() if actor.side == CombatUnit.Side.ALLY else get_living_allies()
+				for u: CombatUnit in pool:
+					if u.group_index == t_grp.group_index:
+						out.append(u)
+		_:
+			out.append(actor)
+	return out
 
 
 func _exec_data_skill(actor: CombatUnit, skill_id: String, cmd: Dictionary) -> Dictionary:
@@ -1044,8 +1244,15 @@ func _exec_data_skill(actor: CombatUnit, skill_id: String, cmd: Dictionary) -> D
 		res["damage"] = total_dmg
 		res["attack_results"] = attack_results
 		if not attack_results.is_empty():
-			res["hits_landed"] = int(attack_results[0].get("hits_landed", 0))
+			var total_hits: int = 0
+			for ar: Dictionary in attack_results:
+				total_hits += int(ar.get("hits_landed", 0))
+			res["hits_landed"] = total_hits
 			res["inflicted_effects"] = attack_results[0].get("inflicted_effects", [])
+			var sk_nk_s: String = String(sk_def.get("name_key", skill_id))
+			var sk_tr_s: String = TranslationServer.translate(sk_nk_s)
+			var sk_disp_s: String = sk_tr_s if not sk_tr_s.is_empty() else sk_nk_s
+			res["log_text"] = format_attack_log(actor.display_name, sk_disp_s, total_hits, total_dmg)
 	elif is_hostile_scope and (scalars.has("spell_dmg_mult_pct") or not (sk_mods.get("element_atk_add", {}) as Dictionary).is_empty()):
 		# 주문 피해형 액티브 스킬
 		var targets: Array[CombatUnit] = _resolve_scope_targets(actor, target_scope, preferred_tid)

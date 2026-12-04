@@ -17,6 +17,12 @@ var gold: int = STARTING_GOLD
 var party_slots: Array = [null, null, null, null, null, null] # 고정 길이 6 (CharacterData 또는 null)
 var reserve_members: Array[CharacterData] = []
 var party_inventory: PartyInventory = PartyInventory.new()
+var camp_auto_heal_rule: Dictionary = {
+	"hp_threshold_pct": 80,
+	"priority_mode": "low_tier_first",
+	"preferred_spell_ids": [],
+	"reserve_slots_by_tier": {1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0},
+}
 
 ## 하위 호환 프로퍼티 (기존 party_manager.party_members / .members 참조 지원)
 ## 읽기 시 비어 있지 않은 활성 멤버 배열 반환, 쓰기 시 슬롯 0..N-1에 순서대로 배치하고 나머지는 null 패딩
@@ -56,16 +62,58 @@ func clear_party() -> void:
 func init_default_party(data_db: DataDB = null) -> void:
 	gold = STARTING_GOLD
 	_reset_empty_slots()
-	party_slots[0] = _create_member("fighter_1", "전사1", 42, 6, 10, 9, ["power_strike"])
-	party_slots[1] = _create_member("fighter_2", "전사2", 38, 6, 9, 11, ["power_strike"])
-	party_slots[2] = _create_member("paladin", "성기사", 48, 10, 8, 7, ["power_strike", "heal"])
-	party_slots[3] = _create_member("rogue", "도적", 30, 6, 9, 15, ["power_strike"])
-	party_slots[4] = _create_member("mage", "마법사", 24, 16, 11, 10, ["fireball"])
-	party_slots[5] = _create_member("priest", "승려", 32, 16, 6, 8, ["heal", "party_heal"])
+	party_slots[0] = _create_member("fighter_1", "전사1", 42, 10, 9)
+	party_slots[1] = _create_member("fighter_2", "전사2", 38, 9, 11)
+	party_slots[2] = _create_member("paladin", "성기사", 48, 8, 7)
+	party_slots[3] = _create_member("rogue", "도적", 30, 9, 15)
+	party_slots[4] = _create_member("mage", "마법사", 24, 11, 10)
+	(party_slots[4] as CharacterData).class_id = "class_03"
+	(party_slots[4] as CharacterData).stats["int"] = 13
+	(party_slots[4] as CharacterData).set_spell_slot("school_a", 1, 3, 3)
+	(party_slots[4] as CharacterData).learn_spell("spell_fire_bolt")
+	(party_slots[4] as CharacterData).learn_spell("spell_sleep_mist")
+	party_slots[5] = _create_member("priest", "승려", 32, 6, 8)
+	(party_slots[5] as CharacterData).stats["pie"] = 13
+	(party_slots[5] as CharacterData).set_spell_slot("school_b", 1, 3, 3)
+	(party_slots[5] as CharacterData).learn_spell("spell_minor_heal")
+	(party_slots[5] as CharacterData).learn_spell("spell_iron_ward")
 	_init_default_reserve_members(data_db)
 	party_inventory.clear()
+	_equip_starter_gear(data_db)
+	camp_auto_heal_rule = _make_default_auto_heal_rule()
 	gold_changed.emit(gold)
 	party_updated.emit()
+
+
+## SPEC-13.1: 초기 파티원 6명에게 직업별 기본 무기·갑옷을 감정 완료(is_identified=true) 상태로 장착한다.
+func _equip_starter_gear(data_db: DataDB = null) -> void:
+	var db: DataDB = _resolve_data_db(data_db)
+	if db == null or not db.is_loaded():
+		return
+	var eq_sys: EquipmentSystem = EquipmentSystem.new()
+	var sk_eng: SkillModifierEngine = SkillModifierEngine.new()
+	var loadouts: Dictionary = {
+		"fighter_1": {"main_hand": "eq_wpn_001", "body": "eq_arm_250"},
+		"fighter_2": {"main_hand": "eq_wpn_001", "body": "eq_arm_250"},
+		"paladin": {"main_hand": "eq_wpn_001", "body": "eq_arm_250"},
+		"rogue": {"main_hand": "eq_wpn_033", "body": "eq_arm_250"},
+		"mage": {"main_hand": "eq_wpn_116", "body": "eq_arm_233"},
+		"priest": {"main_hand": "eq_wpn_081", "body": "eq_arm_233"},
+	}
+	for entry: Variant in party_slots:
+		if not (entry is CharacterData):
+			continue
+		var ch: CharacterData = entry as CharacterData
+		if not loadouts.has(ch.id):
+			continue
+		var gear: Dictionary = loadouts[ch.id] as Dictionary
+		for slot_key: String in ["main_hand", "body"]:
+			var item_id: String = String(gear.get(slot_key, ""))
+			if item_id.is_empty() or not db.has_item(item_id):
+				continue
+			var inst: Dictionary = party_inventory.add_item_instance(item_id, db, 1, true)
+			if not inst.is_empty():
+				eq_sys.equip_from_inventory(ch, party_inventory, String(inst["instance_id"]), slot_key, sk_eng, db)
 
 
 func _init_default_reserve_members(data_db: DataDB = null) -> void:
@@ -335,13 +383,13 @@ func grant_exp_to_alive(total_exp: int) -> int:
 	return per_member
 
 
-## 생존 파티원 HP·MP 전액 회복
+## 생존 파티원 HP·주문 슬롯 전액 회복
 func heal_alive_members() -> int:
 	var count: int = 0
 	for entry: Variant in party_slots:
 		if entry is CharacterData:
 			var member: CharacterData = entry as CharacterData
-			if member.is_alive() and (member.chp < member.mhp or member.cmp < member.mmp):
+			if member.is_alive() and (member.chp < member.mhp or member.has_spent_spell_slots()):
 				member.heal_full()
 				count += 1
 	if count > 0:
@@ -390,7 +438,6 @@ func try_level_up_all(data_db: DataDB = null) -> Array[Dictionary]:
 					"levels_gained": int(res.get("levels_gained", 0)),
 					"new_level": int(res.get("new_level", member.level)),
 					"mhp_gain": int(res.get("mhp_gained", 0)),
-					"mmp_gain": 0,
 					"atk_gain": 0,
 					"dex_gain": 0,
 					"bp_gain": int(res.get("bp_gained", 0)),
@@ -398,14 +445,12 @@ func try_level_up_all(data_db: DataDB = null) -> Array[Dictionary]:
 		else:
 			var levels_gained: int = 0
 			var total_mhp: int = 0
-			var total_mmp: int = 0
 			var total_atk: int = 0
 			var total_dex: int = 0
 			while member.can_level_up():
 				var gain: Dictionary = member.apply_level_up()
 				levels_gained += 1
 				total_mhp += int(gain.get("mhp_gain", 0))
-				total_mmp += int(gain.get("mmp_gain", 0))
 				total_atk += int(gain.get("atk_gain", 0))
 				total_dex += int(gain.get("dex_gain", 0))
 			if levels_gained > 0:
@@ -415,7 +460,6 @@ func try_level_up_all(data_db: DataDB = null) -> Array[Dictionary]:
 					"levels_gained": levels_gained,
 					"new_level": member.level,
 					"mhp_gain": total_mhp,
-					"mmp_gain": total_mmp,
 					"atk_gain": total_atk,
 					"dex_gain": total_dex,
 					"bp_gain": 0,
@@ -438,11 +482,29 @@ func to_dict() -> Dictionary:
 		if reserve_ch != null:
 			reserve_arr.append(reserve_ch.to_dict())
 
+	var reserve_slots_out: Dictionary = {}
+	var raw_res_map: Variant = camp_auto_heal_rule.get("reserve_slots_by_tier", {})
+	if raw_res_map is Dictionary:
+		for t: int in range(1, CharacterData.MAX_SPELL_TIER + 1):
+			var v: Variant = (raw_res_map as Dictionary).get(t, (raw_res_map as Dictionary).get(str(t), 0))
+			reserve_slots_out[str(t)] = maxi(0, int(v))
+	else:
+		for t: int in range(1, CharacterData.MAX_SPELL_TIER + 1):
+			reserve_slots_out[str(t)] = 0
+
+	var rule_out: Dictionary = {
+		"hp_threshold_pct": clampi(int(camp_auto_heal_rule.get("hp_threshold_pct", 80)), 1, 100),
+		"priority_mode": String(camp_auto_heal_rule.get("priority_mode", "low_tier_first")),
+		"preferred_spell_ids": (camp_auto_heal_rule.get("preferred_spell_ids", []) as Array).duplicate() if camp_auto_heal_rule.get("preferred_spell_ids", null) is Array else [],
+		"reserve_slots_by_tier": reserve_slots_out,
+	}
+
 	return {
 		"gold": gold,
 		"party": party_arr,
 		"reserve_members": reserve_arr,
 		"party_inventory": party_inventory.to_dict(),
+		"camp_auto_heal_rule": rule_out,
 	}
 
 
@@ -486,19 +548,61 @@ func from_dict(data: Dictionary) -> bool:
 	else:
 		party_inventory.clear()
 
+	# SPEC-12: camp_auto_heal_rule 복원 (구버전 세이브 누락 시 안전 기본값 초기화)
+	camp_auto_heal_rule = _normalize_auto_heal_rule(data.get("camp_auto_heal_rule", null))
+
 	gold_changed.emit(gold)
 	party_updated.emit()
 	return true
+
+
+static func _make_default_auto_heal_rule() -> Dictionary:
+	return {
+		"hp_threshold_pct": 80,
+		"priority_mode": "low_tier_first",
+		"preferred_spell_ids": [],
+		"reserve_slots_by_tier": {1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0},
+	}
+
+
+static func _normalize_auto_heal_rule(raw_rule: Variant) -> Dictionary:
+	var out: Dictionary = _make_default_auto_heal_rule()
+	if not (raw_rule is Dictionary):
+		return out
+	var src: Dictionary = raw_rule as Dictionary
+	out["hp_threshold_pct"] = clampi(int(src.get("hp_threshold_pct", 80)), 1, 100)
+	var mode_str: String = String(src.get("priority_mode", "low_tier_first"))
+	if mode_str in ["low_tier_first", "high_tier_first", "preferred_ids"]:
+		out["priority_mode"] = mode_str
+	var pref_out: Array[String] = []
+	var pref_raw: Variant = src.get("preferred_spell_ids", [])
+	if pref_raw is Array:
+		for item: Variant in (pref_raw as Array):
+			var sp_s: String = String(item).strip_edges()
+			if not sp_s.is_empty():
+				pref_out.append(sp_s)
+	out["preferred_spell_ids"] = pref_out
+	var res_out: Dictionary = {}
+	var res_raw: Variant = src.get("reserve_slots_by_tier", {})
+	for t: int in range(1, CharacterData.MAX_SPELL_TIER + 1):
+		var val: int = 0
+		if res_raw is Dictionary:
+			var rd: Dictionary = res_raw as Dictionary
+			if rd.has(t):
+				val = int(rd[t])
+			elif rd.has(str(t)):
+				val = int(rd[str(t)])
+		res_out[t] = maxi(0, val)
+	out["reserve_slots_by_tier"] = res_out
+	return out
 
 
 func _create_member(
 	id_val: String,
 	name_val: String,
 	mhp_val: int,
-	mmp_val: int,
 	atk_val: int,
-	dex_val: int,
-	skill_ids: Array[String] = []
+	dex_val: int
 ) -> CharacterData:
 	var ch: CharacterData = CharacterData.new()
 	ch.id = id_val
@@ -507,11 +611,8 @@ func _create_member(
 	ch.exp = 0
 	ch.mhp = mhp_val
 	ch.chp = mhp_val
-	ch.mmp = mmp_val
-	ch.cmp = mmp_val
 	ch.atk = atk_val
 	ch.dex = dex_val
-	ch.skills = CharacterData.load_skills_by_ids(skill_ids)
 	ch.standing_texture_path = ch.get_default_standing_path()
 	ch.face_texture_path = ch.get_default_face_path()
 	return ch

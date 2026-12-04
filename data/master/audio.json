@@ -1,0 +1,23 @@
+{
+  "defaults": {
+    "town_bgm_id": "bgm_town_default",
+    "battle_bgm_id": "bgm_battle_default",
+    "attack_vfx_id": "vfx_slash",
+    "attack_cast_sfx_id": "sfx_attack_swing",
+    "attack_hit_sfx_id": "sfx_attack_hit"
+  },
+  "bgm": {
+    "bgm_town_default": "res://assets/audio/bgm/town_default.ogg",
+    "bgm_dungeon_crypt_f1": "res://assets/audio/bgm/crypt_f1.ogg",
+    "bgm_dungeon_crypt_f2": "res://assets/audio/bgm/crypt_f2.ogg",
+    "bgm_dungeon_forest_f3": "res://assets/audio/bgm/forest_f3.ogg",
+    "bgm_battle_default": "res://assets/audio/bgm/battle_default.ogg"
+  },
+  "sfx": {
+    "sfx_attack_swing": "res://assets/audio/sfx/attack_swing.wav",
+    "sfx_attack_hit": "res://assets/audio/sfx/attack_hit.wav",
+    "sfx_spell_cast": "res://assets/audio/sfx/spell_cast.wav",
+    "sfx_fireball_hit": "res://assets/audio/sfx/fireball_hit.wav",
+    "sfx_heal_hit": "res://assets/audio/sfx/heal_hit.wav"
+  }
+}

@@ -106,4 +106,7 @@ func change_class(
 	character.class_change_count += 1
 	character.atk = maxi(1, character.get_stat("str"))
 	character.dex = maxi(1, character.get_stat("agi"))
+	# SPEC-12 M03: 습득 주문 전부 유지 + 타 계통 슬롯 압축 승계
+	var sp_sys: SpellSystem = SpellSystem.new()
+	sp_sys.apply_class_change_inheritance(character, target_class_id, data_db)
 	return true

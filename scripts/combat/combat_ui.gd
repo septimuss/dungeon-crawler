@@ -55,6 +55,7 @@ const CMD_TEXT_KEYS: Array[String] = [
 	"UI_CMD_STEAL",
 	"UI_CMD_REPEAT",
 	"UI_CMD_AUTO_ATTACK",
+	"UI_CMD_ITEM",
 ]
 
 enum InputSubMode {
@@ -62,6 +63,7 @@ enum InputSubMode {
 	SKILL_SELECT,
 	ENEMY_TARGETING,
 	ALLY_TARGETING,
+	ITEM_SELECT,
 }
 
 var _input_sub_mode: InputSubMode = InputSubMode.COMMAND
@@ -70,9 +72,11 @@ var _selected_target_index: int = -1
 var _selected_ally_target_index: int = -1
 var _selected_cmd_index: int = 0
 var _selected_skill_index: int = 0
-var _pending_skill: SkillData = null
 var _pending_data_skill: Dictionary = {}
+var _pending_spell: Dictionary = {}
+var _pending_item_entry: Dictionary = {}
 var _pending_enemy_action: CombatManager.ActionType = CombatManager.ActionType.ATTACK
+var _identify_service: IdentifyService = IdentifyService.new()
 
 # 전체 전투 무대 (배경 + 적 + 커맨드/타겟/배틀로그, ENCOUNTER_INTRO 중에는 숨김)
 var _battle_stage: Control
@@ -103,15 +107,15 @@ var _hide_ambush_btn: Button
 var _steal_btn: Button
 var _repeat_btn: Button
 var _auto_attack_btn: Button
+var _item_btn: Button
 var _command_buttons: Array[Button] = []
 
 # 좌측 스킬 선택 서브 메뉴 (SKILL_SELECT 전용)
 var _skill_panel: PanelContainer
-var _skill_mp_label: Label
+var _skill_header_label: Label
 var _skill_buttons_vbox: VBoxContainer
 var _skill_desc_label: Label
 var _skill_buttons: Array[Button] = []
-var _skill_list_items: Array[SkillData] = []
 var _skill_entries: Array[Dictionary] = []
 
 # 상단 우측 대상 이름 (ENEMY_TARGETING / ALLY_TARGETING 전용)
@@ -143,6 +147,7 @@ var _combat_hud_root: Control
 
 var _ui_shake_tween: Tween
 var _cursor_bounce_tween: Tween
+var _vfx_spawn_history: Array[Dictionary] = []
 
 
 func _ready() -> void:
@@ -206,6 +211,14 @@ func get_skill_entries() -> Array[Dictionary]:
 	return _skill_entries
 
 
+func get_item_button() -> Button:
+	return _item_btn
+
+
+func get_input_sub_mode() -> InputSubMode:
+	return _input_sub_mode
+
+
 func _input(event: InputEvent) -> void:
 	if not visible or combat_manager == null:
 		return
@@ -239,7 +252,9 @@ func _input(event: InputEvent) -> void:
 					_try_select_enemy_target(_selected_target_index)
 					get_viewport().set_input_as_handled()
 				KEY_SPACE, KEY_ESCAPE:
-					if _pending_skill != null or not _pending_data_skill.is_empty():
+					if not _pending_item_entry.is_empty():
+						_set_input_sub_mode(InputSubMode.ITEM_SELECT)
+					elif not _pending_data_skill.is_empty() or not _pending_spell.is_empty():
 						_set_input_sub_mode(InputSubMode.SKILL_SELECT)
 					else:
 						_set_input_sub_mode(InputSubMode.COMMAND)
@@ -265,7 +280,10 @@ func _input(event: InputEvent) -> void:
 					_try_select_ally_target(_selected_ally_target_index)
 					get_viewport().set_input_as_handled()
 				KEY_SPACE, KEY_ESCAPE:
-					_set_input_sub_mode(InputSubMode.SKILL_SELECT)
+					if not _pending_item_entry.is_empty():
+						_set_input_sub_mode(InputSubMode.ITEM_SELECT)
+					else:
+						_set_input_sub_mode(InputSubMode.SKILL_SELECT)
 					get_viewport().set_input_as_handled()
 				KEY_1, KEY_KP_1:
 					_try_select_ally_target(0)
@@ -285,7 +303,7 @@ func _input(event: InputEvent) -> void:
 				KEY_6, KEY_KP_6:
 					_try_select_ally_target(5)
 					get_viewport().set_input_as_handled()
-		InputSubMode.SKILL_SELECT:
+		InputSubMode.SKILL_SELECT, InputSubMode.ITEM_SELECT:
 			match key_ev.physical_keycode:
 				KEY_UP, KEY_LEFT, KEY_W, KEY_A:
 					_move_skill_cursor(-1)
@@ -297,8 +315,9 @@ func _input(event: InputEvent) -> void:
 					_activate_selected_skill()
 					get_viewport().set_input_as_handled()
 				KEY_SPACE, KEY_ESCAPE:
-					_pending_skill = null
 					_pending_data_skill = {}
+					_pending_spell = {}
+					_pending_item_entry = {}
 					_set_input_sub_mode(InputSubMode.COMMAND)
 					get_viewport().set_input_as_handled()
 		_:
@@ -364,8 +383,12 @@ func _connect_signals() -> void:
 			combat_manager.ally_damaged.connect(_on_ally_damaged)
 		if not combat_manager.ally_healed.is_connected(_on_ally_healed):
 			combat_manager.ally_healed.connect(_on_ally_healed)
-		if not combat_manager.skill_vfx_requested.is_connected(_on_skill_vfx_requested):
-			combat_manager.skill_vfx_requested.connect(_on_skill_vfx_requested)
+		if not combat_manager.vfx_requested.is_connected(_on_vfx_requested):
+			combat_manager.vfx_requested.connect(_on_vfx_requested)
+		if not combat_manager.spell_vfx_requested.is_connected(_on_spell_vfx_requested):
+			combat_manager.spell_vfx_requested.connect(_on_spell_vfx_requested)
+		if not combat_manager.direct_vfx_requested.is_connected(_on_direct_vfx_requested):
+			combat_manager.direct_vfx_requested.connect(_on_direct_vfx_requested)
 		if not combat_manager.combat_ended.is_connected(_on_combat_ended):
 			combat_manager.combat_ended.connect(_on_combat_ended)
 
@@ -486,7 +509,7 @@ func _build_layout() -> void:
 	_command_panel.offset_left = 20.0
 	_command_panel.offset_top = 72.0
 	_command_panel.offset_right = 236.0
-	_command_panel.offset_bottom = 446.0
+	_command_panel.offset_bottom = 486.0
 	_command_panel.add_theme_stylebox_override("panel", _make_panel_style(PANEL_BORDER_NORMAL, PANEL_BG))
 	_command_panel.visible = false
 	_combat_hud_root.add_child(_command_panel)
@@ -538,6 +561,10 @@ func _build_layout() -> void:
 	_auto_attack_btn.pressed.connect(_on_auto_attack_pressed)
 	cmd_vbox.add_child(_auto_attack_btn)
 
+	_item_btn = _create_cmd_button(LocalizationManager.t("UI_CMD_ITEM"), 9)
+	_item_btn.pressed.connect(_on_item_pressed)
+	cmd_vbox.add_child(_item_btn)
+
 	_command_buttons = [
 		_attack_btn,
 		_skill_btn,
@@ -548,6 +575,7 @@ func _build_layout() -> void:
 		_steal_btn,
 		_repeat_btn,
 		_auto_attack_btn,
+		_item_btn,
 	]
 
 	# 1-E2. 좌측 스킬 선택 서브 메뉴 (SKILL_SELECT 전용, 커맨드 영역 대체)
@@ -575,11 +603,11 @@ func _build_layout() -> void:
 	skill_outer_vbox.add_theme_constant_override("separation", 8)
 	skill_margin.add_child(skill_outer_vbox)
 
-	_skill_mp_label = Label.new()
-	_skill_mp_label.name = "SkillMPLabel"
-	_skill_mp_label.add_theme_font_size_override("font_size", 15)
-	_skill_mp_label.add_theme_color_override("font_color", Color(0.56, 0.86, 1.0))
-	skill_outer_vbox.add_child(_skill_mp_label)
+	_skill_header_label = Label.new()
+	_skill_header_label.name = "SkillHeaderLabel"
+	_skill_header_label.add_theme_font_size_override("font_size", 15)
+	_skill_header_label.add_theme_color_override("font_color", Color(0.56, 0.86, 1.0))
+	skill_outer_vbox.add_child(_skill_header_label)
 
 	var skill_sep: HSeparator = HSeparator.new()
 	skill_outer_vbox.add_child(skill_sep)
@@ -632,9 +660,9 @@ func _build_layout() -> void:
 	_battle_log_panel.anchor_top = 0.0
 	_battle_log_panel.offset_left = 20.0
 	_battle_log_panel.offset_top = 18.0
-	_battle_log_panel.offset_right = 392.0
+	_battle_log_panel.offset_right = 460.0
 	_battle_log_panel.offset_bottom = 166.0
-	_battle_log_panel.custom_minimum_size = Vector2(360.0, 128.0)
+	_battle_log_panel.custom_minimum_size = Vector2(440.0, 128.0)
 	_battle_log_panel.add_theme_stylebox_override("panel", _make_panel_style(PANEL_BORDER_NORMAL, PANEL_BG))
 	_battle_log_panel.visible = false
 	_combat_hud_root.add_child(_battle_log_panel)
@@ -1086,8 +1114,9 @@ func _reset_input_state() -> void:
 	_selected_ally_target_index = -1
 	_selected_cmd_index = 0
 	_selected_skill_index = 0
-	_pending_skill = null
 	_pending_data_skill = {}
+	_pending_spell = {}
+	_pending_item_entry = {}
 
 
 func _on_mode_changed(new_mode: GameState.Mode) -> void:
@@ -1108,7 +1137,7 @@ func _on_transition_state_changed(active: bool) -> void:
 		return
 	if _input_sub_mode == InputSubMode.COMMAND:
 		call_deferred("_focus_attack_command")
-	elif _input_sub_mode == InputSubMode.SKILL_SELECT:
+	elif _input_sub_mode == InputSubMode.SKILL_SELECT or _input_sub_mode == InputSubMode.ITEM_SELECT:
 		call_deferred("_focus_first_enabled_skill")
 
 
@@ -1126,6 +1155,8 @@ func _on_locale_changed(_new_locale: String) -> void:
 	_refresh_localized_texts()
 	if _input_sub_mode == InputSubMode.SKILL_SELECT:
 		_rebuild_skill_menu(_get_active_character())
+	elif _input_sub_mode == InputSubMode.ITEM_SELECT:
+		_rebuild_item_menu()
 	_refresh_target_header()
 
 
@@ -1212,7 +1243,6 @@ func _on_attack_pressed() -> void:
 	var alive_enemies: Array[int] = combat_manager.get_alive_enemy_indices()
 	if alive_enemies.is_empty():
 		return
-	_pending_skill = null
 	_pending_enemy_action = CombatManager.ActionType.ATTACK
 	_selected_target_index = alive_enemies[0]
 	_set_input_sub_mode(InputSubMode.ENEMY_TARGETING)
@@ -1226,12 +1256,29 @@ func _on_skill_pressed() -> void:
 	var ch: CharacterData = _get_active_character()
 	var active_idx: int = combat_manager.get_current_input_member_index()
 	var has_data_skills: bool = active_idx >= 0 and not combat_manager.get_active_data_skills_for_slot(active_idx).is_empty()
-	if ch == null or (not ch.has_skills() and not has_data_skills):
+	var has_combat_spells: bool = active_idx >= 0 and not combat_manager.get_combat_spells_for_slot(active_idx).is_empty()
+	if ch == null or (not has_data_skills and not has_combat_spells):
 		return
-	_pending_skill = null
 	_pending_data_skill = {}
+	_pending_spell = {}
+	_pending_item_entry = {}
 	_rebuild_skill_menu(ch)
 	_set_input_sub_mode(InputSubMode.SKILL_SELECT)
+
+
+func _on_item_pressed() -> void:
+	if _is_transition_locked():
+		return
+	if combat_manager == null or combat_manager.phase != CombatManager.Phase.INPUT_PHASE:
+		return
+	var active_idx: int = combat_manager.get_current_input_member_index()
+	if active_idx < 0 or not combat_manager.can_slot_use_items(active_idx):
+		return
+	_pending_data_skill = {}
+	_pending_spell = {}
+	_pending_item_entry = {}
+	_rebuild_item_menu()
+	_set_input_sub_mode(InputSubMode.ITEM_SELECT)
 
 
 func _on_skill_item_pressed(skill_idx: int) -> void:
@@ -1246,7 +1293,116 @@ func _on_skill_item_pressed(skill_idx: int) -> void:
 		return
 
 	var entry: Dictionary = _skill_entries[skill_idx]
-	if String(entry.get("kind", "resource")) == "data":
+	var entry_kind: String = String(entry.get("kind", "data"))
+	if entry_kind == "item":
+		var sp_def_it: Dictionary = entry.get("spell_def", {}) as Dictionary
+		var item_def_it: Dictionary = entry.get("item_def", {}) as Dictionary
+		var inst_it: Dictionary = entry.get("instance", {}) as Dictionary
+		var it_scope: String = String(sp_def_it.get("target_scope", "self"))
+		var it_eff: String = String(sp_def_it.get("effect_type", ""))
+		var db_it: DataDB = game_state.data_db if game_state != null else null
+		var it_label: String = LocalizationManager.t(_identify_service.get_display_name_key(inst_it, db_it)) if db_it != null else String(item_def_it.get("id", ""))
+		match it_scope:
+			"single_enemy", "enemy_group":
+				var alive_enemies_it: Array[int] = combat_manager.get_alive_enemy_indices()
+				if alive_enemies_it.is_empty():
+					return
+				_pending_data_skill = {}
+				_pending_spell = {}
+				_pending_item_entry = entry
+				_selected_target_index = alive_enemies_it[0]
+				_set_input_sub_mode(InputSubMode.ENEMY_TARGETING)
+			"single_ally":
+				if party_manager == null:
+					return
+				var target_slot_it: int = -1
+				if it_eff == "revive":
+					for s_i: int in range(PartyManager.MAX_PARTY_SIZE):
+						var m_it: CharacterData = party_manager.get_member_at(s_i)
+						if m_it != null and not m_it.is_alive():
+							target_slot_it = s_i
+							break
+					if target_slot_it < 0:
+						var occ_it: Array[int] = party_manager.get_occupied_slot_indices()
+						target_slot_it = occ_it[0] if not occ_it.is_empty() else 0
+				else:
+					var alive_allies_it: Array[int] = party_manager.get_alive_indices()
+					if alive_allies_it.is_empty():
+						return
+					target_slot_it = alive_allies_it[0]
+				_pending_data_skill = {}
+				_pending_spell = {}
+				_pending_item_entry = entry
+				_selected_ally_target_index = target_slot_it
+				_set_input_sub_mode(InputSubMode.ALLY_TARGETING)
+			_:
+				_pending_data_skill = {}
+				_pending_spell = {}
+				_pending_item_entry = {}
+				_set_input_sub_mode(InputSubMode.COMMAND)
+				combat_manager.submit_command(
+					CombatManager.ActionType.ITEM,
+					-1,
+					it_label,
+					"",
+					"",
+					String(entry.get("instance_id", "")),
+					String(entry.get("slot_key", ""))
+				)
+		return
+
+	if entry_kind == "spell":
+		var sp_def: Dictionary = entry.get("spell_def", {}) as Dictionary
+		var active_idx_sp: int = combat_manager.get_current_input_member_index()
+		if sp_def.is_empty() or not combat_manager.can_cast_combat_spell(active_idx_sp, sp_def):
+			return
+		var sp_scope: String = String(sp_def.get("target_scope", "self"))
+		var sp_eff: String = String(sp_def.get("effect_type", ""))
+		match sp_scope:
+			"single_enemy", "enemy_group":
+				var alive_enemies_sp: Array[int] = combat_manager.get_alive_enemy_indices()
+				if alive_enemies_sp.is_empty():
+					return
+				_pending_data_skill = {}
+				_pending_spell = sp_def
+				_selected_target_index = alive_enemies_sp[0]
+				_set_input_sub_mode(InputSubMode.ENEMY_TARGETING)
+			"single_ally":
+				if party_manager == null:
+					return
+				var target_slot: int = -1
+				if sp_eff == "revive":
+					for s_i: int in range(PartyManager.MAX_PARTY_SIZE):
+						var m: CharacterData = party_manager.get_member_at(s_i)
+						if m != null and not m.is_alive():
+							target_slot = s_i
+							break
+					if target_slot < 0:
+						var occ: Array[int] = party_manager.get_occupied_slot_indices()
+						target_slot = occ[0] if not occ.is_empty() else 0
+				else:
+					var alive_allies_sp: Array[int] = party_manager.get_alive_indices()
+					if alive_allies_sp.is_empty():
+						return
+					target_slot = alive_allies_sp[0]
+				_pending_data_skill = {}
+				_pending_spell = sp_def
+				_selected_ally_target_index = target_slot
+				_set_input_sub_mode(InputSubMode.ALLY_TARGETING)
+			_:
+				_pending_data_skill = {}
+				_pending_spell = {}
+				_set_input_sub_mode(InputSubMode.COMMAND)
+				combat_manager.submit_command(
+					CombatManager.ActionType.SPELL,
+					-1,
+					LocalizationManager.t(String(sp_def.get("name_key", String(sp_def.get("id", ""))))),
+					"",
+					String(sp_def.get("id", ""))
+				)
+		return
+
+	if entry_kind == "data":
 		var sk_def: Dictionary = entry.get("skill_def", {}) as Dictionary
 		var active_idx: int = combat_manager.get_current_input_member_index()
 		if sk_def.is_empty() or not combat_manager.can_use_data_skill(active_idx, sk_def):
@@ -1257,7 +1413,6 @@ func _on_skill_item_pressed(skill_idx: int) -> void:
 				var alive_enemies: Array[int] = combat_manager.get_alive_enemy_indices()
 				if alive_enemies.is_empty():
 					return
-				_pending_skill = null
 				_pending_data_skill = sk_def
 				_selected_target_index = alive_enemies[0]
 				_set_input_sub_mode(InputSubMode.ENEMY_TARGETING)
@@ -1267,62 +1422,24 @@ func _on_skill_item_pressed(skill_idx: int) -> void:
 				var alive_allies: Array[int] = party_manager.get_alive_indices()
 				if alive_allies.is_empty():
 					return
-				_pending_skill = null
 				_pending_data_skill = sk_def
 				_selected_ally_target_index = alive_allies[0]
 				_set_input_sub_mode(InputSubMode.ALLY_TARGETING)
 			_:
-				_pending_skill = null
 				_pending_data_skill = {}
 				_set_input_sub_mode(InputSubMode.COMMAND)
 				combat_manager.submit_command(
 					CombatManager.ActionType.SKILL,
 					-1,
 					LocalizationManager.t(String(sk_def.get("name_key", String(sk_def.get("id", ""))))),
-					null,
 					String(sk_def.get("id", ""))
 				)
 		return
-
-	var skill: SkillData = entry.get("skill_data", null) as SkillData
-	if skill == null or not ch.has_mp(skill.mp_cost):
-		return
-
-	match skill.target_type:
-		SkillData.TargetType.ENEMY_SINGLE:
-			var alive_enemies: Array[int] = combat_manager.get_alive_enemy_indices()
-			if alive_enemies.is_empty():
-				return
-			_pending_skill = skill
-			_pending_data_skill = {}
-			_selected_target_index = alive_enemies[0]
-			_set_input_sub_mode(InputSubMode.ENEMY_TARGETING)
-		SkillData.TargetType.ALLY_SINGLE:
-			if party_manager == null:
-				return
-			var alive_allies: Array[int] = party_manager.get_alive_indices()
-			if alive_allies.is_empty():
-				return
-			_pending_skill = skill
-			_pending_data_skill = {}
-			_selected_ally_target_index = alive_allies[0]
-			_set_input_sub_mode(InputSubMode.ALLY_TARGETING)
-		SkillData.TargetType.ENEMY_ALL, SkillData.TargetType.ALLY_ALL:
-			_pending_skill = null
-			_pending_data_skill = {}
-			_set_input_sub_mode(InputSubMode.COMMAND)
-			combat_manager.submit_command(
-				CombatManager.ActionType.SKILL,
-				-1,
-				skill.display_name,
-				skill
-			)
 
 
 func _on_defend_pressed() -> void:
 	if _is_transition_locked() or combat_manager == null:
 		return
-	_pending_skill = null
 	_set_input_sub_mode(InputSubMode.COMMAND)
 	combat_manager.submit_command(CombatManager.ActionType.DEFEND)
 
@@ -1330,7 +1447,6 @@ func _on_defend_pressed() -> void:
 func _on_flee_pressed() -> void:
 	if _is_transition_locked() or combat_manager == null:
 		return
-	_pending_skill = null
 	_set_input_sub_mode(InputSubMode.COMMAND)
 	combat_manager.submit_command(CombatManager.ActionType.FLEE)
 
@@ -1339,17 +1455,20 @@ func _on_cancel_pressed() -> void:
 	if _is_transition_locked():
 		return
 	if _input_sub_mode == InputSubMode.ALLY_TARGETING:
-		_set_input_sub_mode(InputSubMode.SKILL_SELECT)
+		_set_input_sub_mode(InputSubMode.ITEM_SELECT if not _pending_item_entry.is_empty() else InputSubMode.SKILL_SELECT)
 		return
 	if _input_sub_mode == InputSubMode.ENEMY_TARGETING:
-		if _pending_skill != null or not _pending_data_skill.is_empty():
+		if not _pending_item_entry.is_empty():
+			_set_input_sub_mode(InputSubMode.ITEM_SELECT)
+		elif not _pending_data_skill.is_empty() or not _pending_spell.is_empty():
 			_set_input_sub_mode(InputSubMode.SKILL_SELECT)
 		else:
 			_set_input_sub_mode(InputSubMode.COMMAND)
 		return
-	if _input_sub_mode == InputSubMode.SKILL_SELECT:
-		_pending_skill = null
+	if _input_sub_mode == InputSubMode.SKILL_SELECT or _input_sub_mode == InputSubMode.ITEM_SELECT:
 		_pending_data_skill = {}
+		_pending_spell = {}
+		_pending_item_entry = {}
 		_set_input_sub_mode(InputSubMode.COMMAND)
 		return
 	if combat_manager != null and combat_manager.can_cancel_command():
@@ -1364,12 +1483,10 @@ func _on_hide_or_ambush_pressed() -> void:
 		var alive_enemies: Array[int] = combat_manager.get_alive_enemy_indices()
 		if alive_enemies.is_empty():
 			return
-		_pending_skill = null
 		_pending_enemy_action = CombatManager.ActionType.AMBUSH
 		_selected_target_index = alive_enemies[0]
 		_set_input_sub_mode(InputSubMode.ENEMY_TARGETING)
 	else:
-		_pending_skill = null
 		_set_input_sub_mode(InputSubMode.COMMAND)
 		combat_manager.submit_command(CombatManager.ActionType.HIDE)
 
@@ -1380,7 +1497,6 @@ func _on_steal_pressed() -> void:
 	var alive_enemies: Array[int] = combat_manager.get_alive_enemy_indices()
 	if alive_enemies.is_empty():
 		return
-	_pending_skill = null
 	_pending_enemy_action = CombatManager.ActionType.STEAL
 	_selected_target_index = alive_enemies[0]
 	_set_input_sub_mode(InputSubMode.ENEMY_TARGETING)
@@ -1389,7 +1505,6 @@ func _on_steal_pressed() -> void:
 func _on_repeat_pressed() -> void:
 	if _is_transition_locked() or combat_manager == null or combat_manager.phase != CombatManager.Phase.INPUT_PHASE:
 		return
-	_pending_skill = null
 	_set_input_sub_mode(InputSubMode.COMMAND)
 	combat_manager.submit_repeat_commands()
 
@@ -1397,7 +1512,6 @@ func _on_repeat_pressed() -> void:
 func _on_auto_attack_pressed() -> void:
 	if _is_transition_locked() or combat_manager == null or combat_manager.phase != CombatManager.Phase.INPUT_PHASE:
 		return
-	_pending_skill = null
 	_set_input_sub_mode(InputSubMode.COMMAND)
 	combat_manager.submit_auto_attack_commands()
 
@@ -1444,28 +1558,44 @@ func _try_select_enemy_target(slot_idx: int) -> void:
 	if not combat_manager.enemies[slot_idx].is_alive():
 		return
 
-	var chosen_skill: SkillData = _pending_skill
 	var chosen_data_skill: Dictionary = _pending_data_skill.duplicate(true)
+	var chosen_spell: Dictionary = _pending_spell.duplicate(true)
+	var chosen_item: Dictionary = _pending_item_entry.duplicate(true)
 	var chosen_action: CombatManager.ActionType = _pending_enemy_action
 	_pending_enemy_action = CombatManager.ActionType.ATTACK
 	_pending_data_skill = {}
+	_pending_spell = {}
+	_pending_item_entry = {}
 	_reset_input_state()
 	_stop_cursor_bounce()
 
-	if chosen_skill != null:
+	if not chosen_item.is_empty():
+		var db_e: DataDB = game_state.data_db if game_state != null else null
+		var inst_e: Dictionary = chosen_item.get("instance", {}) as Dictionary
+		var label_e: String = LocalizationManager.t(_identify_service.get_display_name_key(inst_e, db_e)) if db_e != null else ""
 		combat_manager.submit_command(
-			CombatManager.ActionType.SKILL,
+			CombatManager.ActionType.ITEM,
 			slot_idx,
-			chosen_skill.display_name,
-			chosen_skill
+			label_e,
+			"",
+			"",
+			String(chosen_item.get("instance_id", "")),
+			String(chosen_item.get("slot_key", ""))
 		)
 	elif not chosen_data_skill.is_empty():
 		combat_manager.submit_command(
 			CombatManager.ActionType.SKILL,
 			slot_idx,
 			LocalizationManager.t(String(chosen_data_skill.get("name_key", String(chosen_data_skill.get("id", ""))))),
-			null,
 			String(chosen_data_skill.get("id", ""))
+		)
+	elif not chosen_spell.is_empty():
+		combat_manager.submit_command(
+			CombatManager.ActionType.SPELL,
+			slot_idx,
+			LocalizationManager.t(String(chosen_spell.get("name_key", String(chosen_spell.get("id", ""))))),
+			"",
+			String(chosen_spell.get("id", ""))
 		)
 	else:
 		combat_manager.submit_command(chosen_action, slot_idx)
@@ -1475,29 +1605,49 @@ func _try_select_ally_target(slot_idx: int) -> void:
 	if combat_manager == null or party_manager == null or _input_sub_mode != InputSubMode.ALLY_TARGETING:
 		return
 	var target_ch: CharacterData = party_manager.get_member_at(slot_idx)
-	if target_ch == null or not target_ch.is_alive():
+	var is_revive_spell: bool = (
+		(not _pending_spell.is_empty() and String(_pending_spell.get("effect_type", "")) == "revive")
+		or (not _pending_item_entry.is_empty() and String((_pending_item_entry.get("spell_def", {}) as Dictionary).get("effect_type", "")) == "revive")
+	)
+	if target_ch == null or (not is_revive_spell and not target_ch.is_alive()):
 		return
-	if _pending_skill == null and _pending_data_skill.is_empty():
+	if _pending_data_skill.is_empty() and _pending_spell.is_empty() and _pending_item_entry.is_empty():
 		return
 
-	var chosen_skill: SkillData = _pending_skill
 	var chosen_data_skill: Dictionary = _pending_data_skill.duplicate(true)
+	var chosen_spell: Dictionary = _pending_spell.duplicate(true)
+	var chosen_item: Dictionary = _pending_item_entry.duplicate(true)
 	_pending_data_skill = {}
+	_pending_spell = {}
+	_pending_item_entry = {}
 	_reset_input_state()
-	if chosen_skill != null:
+	if not chosen_item.is_empty():
+		var db_a: DataDB = game_state.data_db if game_state != null else null
+		var inst_a: Dictionary = chosen_item.get("instance", {}) as Dictionary
+		var label_a: String = LocalizationManager.t(_identify_service.get_display_name_key(inst_a, db_a)) if db_a != null else ""
 		combat_manager.submit_command(
-			CombatManager.ActionType.SKILL,
+			CombatManager.ActionType.ITEM,
 			slot_idx,
-			chosen_skill.display_name,
-			chosen_skill
+			label_a,
+			"",
+			"",
+			String(chosen_item.get("instance_id", "")),
+			String(chosen_item.get("slot_key", ""))
 		)
-	else:
+	elif not chosen_data_skill.is_empty():
 		combat_manager.submit_command(
 			CombatManager.ActionType.SKILL,
 			slot_idx,
 			LocalizationManager.t(String(chosen_data_skill.get("name_key", String(chosen_data_skill.get("id", ""))))),
-			null,
 			String(chosen_data_skill.get("id", ""))
+		)
+	else:
+		combat_manager.submit_command(
+			CombatManager.ActionType.SPELL,
+			slot_idx,
+			LocalizationManager.t(String(chosen_spell.get("name_key", String(chosen_spell.get("id", ""))))),
+			"",
+			String(chosen_spell.get("id", ""))
 		)
 
 
@@ -1518,7 +1668,7 @@ func _set_input_sub_mode(new_mode: InputSubMode) -> void:
 		_selected_ally_target_index = -1
 		_selected_cmd_index = 0
 		_stop_cursor_bounce()
-	elif new_mode == InputSubMode.SKILL_SELECT:
+	elif new_mode == InputSubMode.SKILL_SELECT or new_mode == InputSubMode.ITEM_SELECT:
 		_selected_target_index = -1
 		_selected_ally_target_index = -1
 		_stop_cursor_bounce()
@@ -1527,7 +1677,7 @@ func _set_input_sub_mode(new_mode: InputSubMode) -> void:
 
 	if new_mode == InputSubMode.COMMAND:
 		call_deferred("_focus_attack_command")
-	elif new_mode == InputSubMode.SKILL_SELECT:
+	elif new_mode == InputSubMode.SKILL_SELECT or new_mode == InputSubMode.ITEM_SELECT:
 		call_deferred("_focus_first_enabled_skill")
 
 
@@ -1536,27 +1686,15 @@ func _rebuild_skill_menu(ch: CharacterData) -> void:
 		_skill_buttons_vbox.remove_child(child)
 		child.queue_free()
 	_skill_buttons.clear()
-	_skill_list_items.clear()
 	_skill_entries.clear()
 	_selected_skill_index = -1
 
+	if _skill_header_label != null:
+		_skill_header_label.text = LocalizationManager.t("UI_COMBAT_SKILL_MENU_HEADER")
+
 	if ch == null:
-		_skill_mp_label.text = "MP: 0 / 0"
 		_skill_desc_label.text = ""
 		return
-
-	_skill_mp_label.text = "MP: %d / %d" % [ch.cmp, ch.mmp]
-	var valid_skills: Array[SkillData] = ch.get_valid_skills()
-	for sk: SkillData in valid_skills:
-		var idx_capture: int = _skill_entries.size()
-		var btn: Button = _create_skill_entry_button(idx_capture, not ch.has_mp(sk.mp_cost))
-		_skill_buttons_vbox.add_child(btn)
-		_skill_buttons.append(btn)
-		_skill_list_items.append(sk)
-		_skill_entries.append({
-			"kind": "resource",
-			"skill_data": sk,
-		})
 
 	# SPEC-11: skills.json 기반 보유 ACTIVE 스킬(비용/잔여 횟수 + 사용 불가 시 비활성) 표시
 	if combat_manager != null:
@@ -1574,6 +1712,47 @@ func _rebuild_skill_menu(ch: CharacterData) -> void:
 				"slot_idx": active_idx,
 			})
 
+		# SPEC-12: 습득 전투 주문 목록 (계통·티어·잔여 슬롯 current/max, forgets_on_use [1회], 침묵/슬롯0 비활성)
+		var combat_spells: Array[Dictionary] = combat_manager.get_combat_spells_for_slot(active_idx)
+		for sp_def: Dictionary in combat_spells:
+			var idx_sp: int = _skill_entries.size()
+			var castable: bool = combat_manager.can_cast_combat_spell(active_idx, sp_def)
+			var sp_btn: Button = _create_skill_entry_button(idx_sp, not castable)
+			_skill_buttons_vbox.add_child(sp_btn)
+			_skill_buttons.append(sp_btn)
+			_skill_entries.append({
+				"kind": "spell",
+				"spell_def": sp_def,
+				"slot_idx": active_idx,
+			})
+
+	_refresh_skill_button_styles()
+	_update_skill_description()
+
+
+func _rebuild_item_menu() -> void:
+	for child: Node in _skill_buttons_vbox.get_children():
+		_skill_buttons_vbox.remove_child(child)
+		child.queue_free()
+	_skill_buttons.clear()
+	_skill_entries.clear()
+	_selected_skill_index = -1
+
+	if _skill_header_label != null:
+		_skill_header_label.text = LocalizationManager.t("UI_CMD_ITEM")
+
+	if combat_manager != null:
+		var active_idx: int = combat_manager.get_current_input_member_index()
+		var usable_items: Array[Dictionary] = combat_manager.get_usable_combat_items_for_slot(active_idx)
+		for it_entry: Dictionary in usable_items:
+			var idx_it: int = _skill_entries.size()
+			var btn: Button = _create_skill_entry_button(idx_it, false)
+			_skill_buttons_vbox.add_child(btn)
+			_skill_buttons.append(btn)
+			var copy_entry: Dictionary = it_entry.duplicate(true)
+			copy_entry["kind"] = "item"
+			_skill_entries.append(copy_entry)
+
 	_refresh_skill_button_styles()
 	_update_skill_description()
 
@@ -1587,7 +1766,7 @@ func _create_skill_entry_button(idx_capture: int, is_disabled: bool) -> Button:
 	btn.disabled = is_disabled
 	btn.pressed.connect(func() -> void: _on_skill_item_pressed(idx_capture))
 	btn.mouse_entered.connect(func() -> void:
-		if not btn.disabled and _input_sub_mode == InputSubMode.SKILL_SELECT:
+		if not btn.disabled and (_input_sub_mode == InputSubMode.SKILL_SELECT or _input_sub_mode == InputSubMode.ITEM_SELECT):
 			_selected_skill_index = idx_capture
 			_refresh_skill_button_styles()
 			_update_skill_description()
@@ -1620,16 +1799,30 @@ func _refresh_skill_button_styles() -> void:
 	for i: int in range(mini(_skill_buttons.size(), _skill_entries.size())):
 		var entry: Dictionary = _skill_entries[i]
 		var label_str: String = ""
-		if String(entry.get("kind", "resource")) == "data":
+		var e_kind: String = String(entry.get("kind", "data"))
+		if e_kind == "item":
+			var inst_i: Dictionary = entry.get("instance", {}) as Dictionary
+			var db_i: DataDB = game_state.data_db if game_state != null else null
+			var it_name: String = LocalizationManager.t(_identify_service.get_display_name_key(inst_i, db_i)) if db_i != null else String(inst_i.get("item_id", ""))
+			if String(entry.get("source", "")) == "equipped":
+				label_str = "%s %s" % [it_name, LocalizationManager.t("UI_ITEM_EQUIPPED_TAG")]
+			else:
+				label_str = "%s x%d" % [it_name, maxi(1, int(inst_i.get("quantity", 1)))]
+		elif e_kind == "spell":
+			var sp_def: Dictionary = entry.get("spell_def", {}) as Dictionary
+			var slot_idx_sp: int = int(entry.get("slot_idx", -1))
+			var sp_name: String = LocalizationManager.t(String(sp_def.get("name_key", String(sp_def.get("id", "")))))
+			var sc_id: String = String(sp_def.get("school_id", ""))
+			var tier_v: int = int(sp_def.get("tier", 1))
+			var slot_info: Dictionary = combat_manager.get_spell_slot_for_slot(slot_idx_sp, sc_id, tier_v) if combat_manager != null else {"current": 0, "max": 0}
+			var forget_suffix: String = " " + LocalizationManager.t("UI_SPELL_FORGETS_TAG") if bool(sp_def.get("forgets_on_use", false)) else ""
+			label_str = "%s (T%d %d/%d)%s" % [sp_name, tier_v, int(slot_info.get("current", 0)), int(slot_info.get("max", 0)), forget_suffix]
+		elif e_kind == "data":
 			var sk_def: Dictionary = entry.get("skill_def", {}) as Dictionary
 			var slot_idx: int = int(entry.get("slot_idx", -1))
 			var sk_name: String = LocalizationManager.t(String(sk_def.get("name_key", String(sk_def.get("id", "")))))
 			var cost_tag: String = _format_data_skill_cost_tag(slot_idx, sk_def)
 			label_str = "%s (%s)" % [sk_name, cost_tag]
-		else:
-			var sk: SkillData = entry.get("skill_data", null) as SkillData
-			if sk != null:
-				label_str = "%s (MP %d)" % [LocalizationManager.t(sk.display_name), sk.mp_cost]
 		MenuStyleHelper.apply_menu_button_style(
 			_skill_buttons[i],
 			label_str,
@@ -1643,12 +1836,20 @@ func _update_skill_description() -> void:
 		return
 	if _selected_skill_index >= 0 and _selected_skill_index < _skill_entries.size():
 		var entry: Dictionary = _skill_entries[_selected_skill_index]
-		if String(entry.get("kind", "resource")) == "data":
+		var e_kind: String = String(entry.get("kind", "data"))
+		if e_kind == "item":
+			var it_def_d: Dictionary = entry.get("item_def", {}) as Dictionary
+			var inst_d: Dictionary = entry.get("instance", {}) as Dictionary
+			if _identify_service.is_instance_identified(inst_d):
+				_skill_desc_label.text = LocalizationManager.t(String(it_def_d.get("desc_key", "")))
+			else:
+				_skill_desc_label.text = LocalizationManager.t("UI_ITEM_UNIDENTIFIED_DESC")
+		elif e_kind == "spell":
+			var sp_def: Dictionary = entry.get("spell_def", {}) as Dictionary
+			_skill_desc_label.text = LocalizationManager.t(String(sp_def.get("desc_key", "")))
+		elif e_kind == "data":
 			var sk_def: Dictionary = entry.get("skill_def", {}) as Dictionary
 			_skill_desc_label.text = LocalizationManager.t(String(sk_def.get("desc_key", "")))
-		else:
-			var sk: SkillData = entry.get("skill_data", null) as SkillData
-			_skill_desc_label.text = LocalizationManager.t(sk.description) if sk != null else ""
 	elif not _skill_entries.is_empty():
 		_skill_desc_label.text = LocalizationManager.t("UI_SKILL_COST_UNAVAILABLE")
 	else:
@@ -1685,10 +1886,14 @@ func _sync_phase_panels() -> void:
 			_encounter_overlay.visible = false
 			_top_left_actor_panel.visible = true
 			_command_panel.visible = (_input_sub_mode == InputSubMode.COMMAND)
-			_skill_panel.visible = (_input_sub_mode == InputSubMode.SKILL_SELECT)
+			_skill_panel.visible = (
+				_input_sub_mode == InputSubMode.SKILL_SELECT
+				or _input_sub_mode == InputSubMode.ITEM_SELECT
+			)
 			_standing_ui.visible = (
 				_input_sub_mode == InputSubMode.COMMAND
 				or _input_sub_mode == InputSubMode.SKILL_SELECT
+				or _input_sub_mode == InputSubMode.ITEM_SELECT
 			)
 			_top_right_target_panel.visible = (
 				_input_sub_mode == InputSubMode.ENEMY_TARGETING
@@ -1750,7 +1955,8 @@ func _refresh_command_buttons() -> void:
 	var active_idx: int = combat_manager.get_current_input_member_index()
 	var active_ch: CharacterData = _get_active_character()
 	var has_data_skills: bool = active_idx >= 0 and not combat_manager.get_active_data_skills_for_slot(active_idx).is_empty()
-	var can_use_skill_menu: bool = is_command_input and active_ch != null and (active_ch.has_skills() or has_data_skills)
+	var has_combat_spells: bool = active_idx >= 0 and not combat_manager.get_combat_spells_for_slot(active_idx).is_empty()
+	var can_use_skill_menu: bool = is_command_input and active_ch != null and (has_data_skills or has_combat_spells)
 
 	_attack_btn.disabled = not is_command_input
 	_skill_btn.disabled = not can_use_skill_menu
@@ -1767,6 +1973,9 @@ func _refresh_command_buttons() -> void:
 		_repeat_btn.disabled = (not is_command_input) or (not combat_manager.has_repeat_commands())
 	if _auto_attack_btn != null:
 		_auto_attack_btn.disabled = not is_command_input
+	if _item_btn != null:
+		var can_use_items: bool = is_command_input and active_idx >= 0 and combat_manager.can_slot_use_items(active_idx)
+		_item_btn.disabled = not can_use_items
 	_refresh_command_button_styles()
 
 
@@ -1899,10 +2108,14 @@ func _on_ally_healed(member_index: int, _heal_amount: int) -> void:
 		_party_bar_ui.play_slot_flash(member_index, Color(0.60, 1.0, 0.72, 1.0), Color.WHITE, 0.24)
 
 
-func _on_skill_vfx_requested(skill: SkillData, target_is_ally: bool, target_indices: Array[int]) -> void:
-	if skill == null:
-		return
-
+func _on_vfx_requested(
+	preset: VFXPreset,
+	vfx_color: Color,
+	vfx_duration: float,
+	spawn_center: bool,
+	target_is_ally: bool,
+	target_indices: Array[int]
+) -> void:
 	var target_controls: Array[Control] = []
 	if target_is_ally:
 		for idx: int in target_indices:
@@ -1916,27 +2129,176 @@ func _on_skill_vfx_requested(skill: SkillData, target_is_ally: bool, target_indi
 				if is_instance_valid(enemy_ctrl):
 					target_controls.append(enemy_ctrl)
 
-	play_skill_vfx(skill, target_controls)
+	play_vfx(preset, target_controls, vfx_color, vfx_duration, spawn_center, not target_is_ally)
 
 
-## 범용 스킬 VFX 재생기.
-## - skill.vfx_preset != null: BaseVFX.tscn으로 VFXPreset 우선 재생 (공용 셰이더 + HDR Glow + 스파크)
-## - skill.vfx_scene != null: 하위 호환 커스텀 .tscn 자동 재생 및 안전 소멸
-## - 모두 null: skill.vfx_color 기반 코드 섬광 플래시 폴백 재생
-func play_skill_vfx(skill: SkillData, target_controls: Array[Control] = []) -> void:
-	if skill == null or _vfx_layer == null:
+func _on_spell_vfx_requested(vfx_id: String, target_is_ally: bool, target_indices: Array[int]) -> void:
+	var positions: Array[Vector2] = _resolve_target_global_centers(target_is_ally, target_indices)
+	if positions.is_empty():
+		return
+	play_vfx_by_id(vfx_id, positions)
+
+
+func _on_direct_vfx_requested(
+	scene_path: String,
+	preset_path: String,
+	target_is_ally: bool,
+	target_indices: Array[int]
+) -> void:
+	var positions: Array[Vector2] = _resolve_target_global_centers(target_is_ally, target_indices)
+	if positions.is_empty():
+		return
+	play_vfx_direct(scene_path, preset_path, positions)
+
+
+func get_vfx_spawn_history() -> Array[Dictionary]:
+	return _vfx_spawn_history.duplicate(true)
+
+
+func clear_vfx_spawn_history() -> void:
+	_vfx_spawn_history.clear()
+
+
+## SPEC-15: DataDB(vfx.json)의 vfx_id를 해석해 VfxCanvasLayer(layer=2) 위 지정 좌표들에 재생한다.
+func play_vfx_by_id(vfx_id: String, positions: Array[Vector2]) -> int:
+	var clean_id: String = vfx_id.strip_edges()
+	if clean_id.is_empty() or positions.is_empty():
+		return 0
+	if _vfx_layer == null or _is_transition_locked():
+		return 0
+	if game_state != null and game_state.current_mode != GameState.Mode.COMBAT:
+		return 0
+
+	var db: DataDB = game_state.data_db if game_state != null else null
+	if db == null or not db.is_loaded() or not db.has_vfx(clean_id):
+		return 0
+	var vfx_def: Dictionary = db.get_vfx(clean_id)
+	var scene_path: String = String(vfx_def.get("scene_path", "")).strip_edges()
+	var preset_path: String = String(vfx_def.get("preset_path", "")).strip_edges()
+	var tint: Color = Color(0.45, 0.98, 0.72, 1.0) if clean_id == "vfx_heal" else Color.WHITE
+	return play_vfx_direct(scene_path, preset_path, positions, tint, clean_id)
+
+
+## SPEC-15: scene_path / optional preset_path로 VfxCanvasLayer(layer=2) 위 지정 좌표들에 직접 스폰한다.
+func play_vfx_direct(
+	scene_path: String,
+	preset_path: String,
+	positions: Array[Vector2],
+	tint_color: Color = Color.WHITE,
+	vfx_id_tag: String = ""
+) -> int:
+	var clean_scene: String = scene_path.strip_edges()
+	var clean_preset: String = preset_path.strip_edges()
+	if clean_scene.is_empty() or positions.is_empty():
+		return 0
+	if _vfx_layer == null or _is_transition_locked():
+		return 0
+	if game_state != null and game_state.current_mode != GameState.Mode.COMBAT:
+		return 0
+
+	var reg: AssetRegistry = game_state.asset_registry if game_state != null else null
+	var packed: PackedScene = reg.load_vfx_scene(clean_scene) if reg != null else (load(clean_scene) as PackedScene if ResourceLoader.exists(clean_scene) else null)
+	if packed == null:
+		return 0
+
+	var preset: VFXPreset = null
+	if not clean_preset.is_empty():
+		preset = reg.load_vfx_preset(clean_preset) if reg != null else (load(clean_preset) as VFXPreset if ResourceLoader.exists(clean_preset) else null)
+		if preset == null:
+			return 0
+
+	var layer_origin: Vector2 = _vfx_layer.global_position
+	var spawned: int = 0
+	for pos: Vector2 in positions:
+		var inst: Node = packed.instantiate()
+		if inst == null:
+			continue
+		_vfx_layer.add_child(inst)
+		var local_pos: Vector2 = pos - layer_origin
+		if inst is Control:
+			var ctrl: Control = inst as Control
+			ctrl.position = local_pos
+			ctrl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		elif inst is Node2D:
+			(inst as Node2D).position = local_pos
+		_set_vfx_mouse_ignore_recursive(inst)
+
+		if preset != null and inst is BaseVFX:
+			(inst as BaseVFX).play_preset(preset, true)
+		elif inst.has_method("play"):
+			inst.call("play", tint_color, 0.45)
+			if not (inst is SkillVfxBase) and is_inside_tree():
+				var safe_t: SceneTreeTimer = get_tree().create_timer(0.60)
+				safe_t.timeout.connect(func() -> void:
+					if is_instance_valid(inst):
+						inst.queue_free()
+				)
+		else:
+			_auto_start_custom_vfx_node(inst, tint_color)
+			if is_inside_tree():
+				var fb_t: SceneTreeTimer = get_tree().create_timer(0.60)
+				fb_t.timeout.connect(func() -> void:
+					if is_instance_valid(inst):
+						inst.queue_free()
+				)
+		spawned += 1
+
+	if spawned > 0:
+		_vfx_spawn_history.append({
+			"vfx_id": vfx_id_tag,
+			"scene_path": clean_scene,
+			"preset_path": clean_preset,
+			"count": spawned,
+		})
+		if _vfx_spawn_history.size() > 32:
+			_vfx_spawn_history.remove_at(0)
+	return spawned
+
+
+func _resolve_target_global_centers(target_is_ally: bool, target_indices: Array[int]) -> Array[Vector2]:
+	var centers: Array[Vector2] = []
+	if target_is_ally:
+		for idx: int in target_indices:
+			if _party_bar_ui == null:
+				continue
+			var card_ctrl: Control = _party_bar_ui.get_slot_control(idx)
+			if card_ctrl == null or not card_ctrl.visible:
+				card_ctrl = _party_bar_ui.get_slot_frame(idx)
+			if is_instance_valid(card_ctrl):
+				centers.append(card_ctrl.get_global_rect().get_center())
+	else:
+		for idx: int in target_indices:
+			if idx >= 0 and idx < _enemy_slots.size():
+				var enemy_ctrl: Control = _enemy_slots[idx]["visual_root"] as Control
+				if is_instance_valid(enemy_ctrl):
+					centers.append(enemy_ctrl.get_global_rect().get_center())
+	return centers
+
+
+## 범용 VFX 재생기 (VFXPreset 우선, 없으면 색상 섬광 폴백).
+func play_vfx(
+	preset: VFXPreset,
+	target_controls: Array[Control] = [],
+	vfx_color: Color = Color.WHITE,
+	vfx_duration: float = 0.45,
+	spawn_center: bool = false,
+	prefer_enemy_stage_center: bool = true
+) -> void:
+	if _vfx_layer == null:
 		return
 
-	var spawn_positions: Array[Vector2] = _resolve_vfx_spawn_positions(skill, target_controls)
-	var duration: float = maxf(0.1, skill.vfx_duration)
+	var spawn_positions: Array[Vector2] = _resolve_vfx_spawn_positions(
+		target_controls,
+		spawn_center,
+		prefer_enemy_stage_center
+	)
+	var duration: float = maxf(0.1, vfx_duration)
 
 	for local_pos: Vector2 in spawn_positions:
-		if skill.vfx_preset != null:
-			_spawn_preset_vfx(skill.vfx_preset, local_pos)
-		elif skill.vfx_scene != null:
-			_spawn_scene_vfx(skill.vfx_scene, local_pos, skill.vfx_color, duration)
+		if preset != null:
+			_spawn_preset_vfx(preset, local_pos)
 		else:
-			_spawn_fallback_vfx(local_pos, skill.vfx_color, duration)
+			_spawn_fallback_vfx(local_pos, vfx_color, duration)
 
 
 func _spawn_preset_vfx(preset: VFXPreset, local_pos: Vector2) -> void:
@@ -1954,13 +2316,17 @@ func _spawn_preset_vfx(preset: VFXPreset, local_pos: Vector2) -> void:
 	base_vfx.play_preset(preset, true)
 
 
-func _resolve_vfx_spawn_positions(skill: SkillData, target_controls: Array[Control]) -> Array[Vector2]:
+func _resolve_vfx_spawn_positions(
+	target_controls: Array[Control],
+	spawn_center: bool,
+	prefer_enemy_stage_center: bool
+) -> Array[Vector2]:
 	var positions: Array[Vector2] = []
 	var layer_origin: Vector2 = _vfx_layer.global_position
 
-	if skill.vfx_spawn_mode == SkillData.SpawnMode.SCREEN_CENTER or target_controls.is_empty():
+	if spawn_center or target_controls.is_empty():
 		var center_global: Vector2
-		if skill.effect_type == SkillData.EffectType.DAMAGE and _enemy_stage != null and _enemy_stage.size.length_squared() > 1.0:
+		if prefer_enemy_stage_center and _enemy_stage != null and _enemy_stage.size.length_squared() > 1.0:
 			center_global = _enemy_stage.get_global_rect().get_center()
 		else:
 			center_global = _vfx_layer.get_global_rect().get_center()

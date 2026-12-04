@@ -25,7 +25,7 @@ func _assert(condition: bool, label: String) -> void:
 
 
 func _run_all_tests() -> void:
-	print("=== SPEC-08 ~ SPEC-11 Headless Unit & Integration Test Runner ===")
+	print("=== SPEC-08 ~ SPEC-15 Headless Unit & Integration Test Runner ===")
 
 	# SPEC-08 suite
 	test_data_db_load_and_validate()
@@ -76,6 +76,45 @@ func _run_all_tests() -> void:
 	test_skill_conditions_and_costs()
 	test_skill_combat_hooks_passive_and_reaction()
 	await test_skill_active_command_and_unlock()
+
+	# SPEC-12 suite
+	test_spell_db_and_level_up_learning()
+	test_spell_class_change_inheritance()
+	await test_spell_combat_effects_and_forgets()
+	test_camp_auto_heal_rule()
+	await test_tavern_status_spell_menu_and_save_compat()
+
+	# SPEC-12.1 suite
+	await test_mp_and_legacy_skill_removed()
+	await test_camp_ui_open_close_and_transition_lock()
+	await test_camp_ui_auto_heal_and_config()
+	await test_camp_ui_status_and_spells_view()
+
+	# SPEC-13 suite
+	test_item_db_and_inventory_instances()
+	test_equipment_slots_conditions_and_dual_wield()
+	test_equipment_curse_and_immunity_hook()
+	test_equipment_combat_stats_and_equip_tag()
+	test_identify_on_town_return_and_item_use()
+	await test_ui_tavern_equip_camp_inv_and_combat_item()
+
+	# SPEC-13.1 suite
+	test_basic_strike_removed()
+	await test_combat_attack_log_hit_format()
+	test_starter_party_equipment_loaded()
+
+	# SPEC-14 suite
+	test_audio_config_volume_and_sfx_resolution()
+	test_audio_miss_suppression_and_db_validation()
+	test_audio_save_manager_and_legacy_compat()
+	await test_town_combat_audio_ui_integration()
+
+	# SPEC-15 suite
+	test_vfx_db_and_asset_registry()
+	await test_spell_and_basic_attack_vfx_combat_integration()
+
+	# Standalone Windows Release Build Pipeline suite
+	await test_windows_release_build_pipeline()
 
 	print("=== TEST SUMMARY: %d passed, %d failed ===" % [_passed, _failed])
 	if _failed > 0:
@@ -1142,7 +1181,7 @@ func test_town_tavern_fixed_ui_flow() -> void:
 	town_ui._input(_make_key_event(KEY_S)) # 2: Config
 	town_ui._input(_make_key_event(KEY_ENTER))
 	_assert(int(town_ui.get_screen_state()) == 1, "[FixedUI] Config switches state to TOWN_CONFIG (1)")
-	_assert(town_ui.get_left_menu_labels().size() == 4, "[FixedUI] TOWN_CONFIG swaps left menu to Save/Load/Reset/Language")
+	_assert(town_ui.get_left_menu_labels().size() == 6, "[FixedUI] TOWN_CONFIG shows 6 config rows (Save/Load/Reset/Language/BGM/SFX)")
 
 	# Reset 선택 -> Confirm 팝업(480x220) -> Space로 취소
 	town_ui._input(_make_key_event(KEY_S)) # Load (disabled if no save -> skips to Reset!)
@@ -1262,9 +1301,11 @@ func test_tavern_add_remove_status_job_growth() -> void:
 	_assert(int(town_ui.get_screen_state()) == 8, "[Tavern] Entered TAVERN_STATUS_RESULT")
 	var st_txt: String = town_ui.get_status_detail_text()
 	_assert(st_txt.contains(ch0.display_name) and st_txt.contains("STR:") and st_txt.contains("T1:3/4"), "[Tavern] Status detail displays SPEC-09 stats and spell slots")
-	_assert(town_ui._status_dummy_spells_btn.disabled and town_ui._status_dummy_equip_btn.disabled, "[Tavern] Status dummy Spells/Equip buttons remain disabled")
+	_assert(not town_ui._status_dummy_spells_btn.disabled and not town_ui._status_dummy_equip_btn.disabled, "[Tavern] Status Spells (SPEC-12) and Equip (SPEC-13) buttons are both active")
 	town_ui._input(_make_key_event(KEY_ENTER))
-	_assert(int(town_ui.get_screen_state()) == 8 and not modal.is_open(), "[Tavern] Enter in status result has zero reaction on dummy menu")
+	_assert(int(town_ui.get_screen_state()) == 13 and not modal.is_open(), "[Tavern] Enter in status result opens TAVERN_STATUS_SPELLS (13)")
+	town_ui._input(_make_key_event(KEY_SPACE)) # -> TAVERN_STATUS_RESULT (8)
+	_assert(int(town_ui.get_screen_state()) == 8, "[Tavern] Space returns from TAVERN_STATUS_SPELLS to TAVERN_STATUS_RESULT")
 	town_ui._input(_make_key_event(KEY_SPACE)) # -> TAVERN_STATUS_SELECT
 	town_ui._input(_make_key_event(KEY_SPACE)) # -> TAVERN_MAIN
 
@@ -2160,7 +2201,7 @@ func test_combat_repeat_preserved_after_enemy_ambush_and_auto() -> void:
 		combat_mgr.start_combat(["slime", "goblin"])
 		await process_frame
 		await process_frame
-		_assert(combat_ui.get_command_buttons().size() == 9, "[C12] CombatUI exposes unified command menu including Hide/Steal/Repeat/Auto-Attack")
+		_assert(combat_ui.get_command_buttons().size() == 10, "[C12] CombatUI exposes unified command menu including Hide/Steal/Repeat/Auto-Attack/Item")
 		_assert(combat_mgr.submit_auto_attack_commands(), "[C12] CombatManager.submit_auto_attack_commands() executes full round cleanly")
 		await process_frame
 		_assert(combat_mgr.has_repeat_commands(), "[C12] CombatManager preserves repeat command history after round")
@@ -2644,9 +2685,11 @@ func test_skill_active_command_and_unlock() -> void:
 		var btns: Array = combat_ui.get_command_buttons()
 		_assert((btns[5] as Button).disabled and (btns[6] as Button).disabled, "[CombatUI/S03] Hide & Steal command buttons disabled without unlock_command")
 
-		# fighter_1 유닛에 skill_shadow_craft 부여 시 즉시 버튼 해금
+		# fighter_1 유닛에 skill_shadow_craft 및 ACTIVE 검증 스킬(skill_blood_slash, skill_aegis_ward) 부여
 		var slot0_unit: CombatUnit = combat_mgr.get_combat_unit_for_slot(0)
 		slot0_unit.skill_ids.append("skill_shadow_craft")
+		slot0_unit.skill_ids.append("skill_blood_slash")
+		slot0_unit.skill_ids.append("skill_aegis_ward")
 		combat_ui._refresh_command_buttons()
 		_assert(not (btns[5] as Button).disabled and not (btns[6] as Button).disabled, "[CombatUI/S03] Hide & Steal command buttons unlock dynamically via skill_shadow_craft")
 
@@ -2655,15 +2698,19 @@ func test_skill_active_command_and_unlock() -> void:
 		combat_ui._input(_make_key_event(KEY_ENTER))
 		var sk_entries: Array = combat_ui.get_skill_entries()
 		var sk_btns: Array = combat_ui.get_skill_buttons()
-		var has_data_entry: bool = false
+		var has_blood_entry: bool = false
+		var has_aegis_uses: bool = false
 		for idx_e: int in range(sk_entries.size()):
 			var ent: Dictionary = sk_entries[idx_e] as Dictionary
 			if String(ent.get("kind", "")) == "data":
 				var sk_def: Dictionary = ent.get("skill_def", {}) as Dictionary
-				if String(sk_def.get("id", "")) == "skill_basic_strike":
-					has_data_entry = true
-					_assert((sk_btns[idx_e] as Button).text.contains("3/3"), "[CombatUI/S07] ACTIVE data skill displays remaining uses (3/3)")
-		_assert(has_data_entry, "[CombatUI/S01] CombatUI skill menu lists character's ACTIVE data skills from skills.json")
+				var sk_id_s: String = String(sk_def.get("id", ""))
+				if sk_id_s == "skill_blood_slash":
+					has_blood_entry = true
+				elif sk_id_s == "skill_aegis_ward":
+					has_aegis_uses = (sk_btns[idx_e] as Button).text.contains("2/2")
+		_assert(has_aegis_uses, "[CombatUI/S07] ACTIVE data skill (skill_aegis_ward) displays remaining uses (2/2)")
+		_assert(has_blood_entry, "[CombatUI/S01] CombatUI skill menu lists character's ACTIVE data skills from skills.json")
 
 		# Space 취소 -> COMMAND 복귀
 		combat_ui._input(_make_key_event(KEY_SPACE))
@@ -2677,6 +2724,2477 @@ func test_skill_active_command_and_unlock() -> void:
 		ctd.enabled = true
 		main.queue_free()
 		await process_frame
+
+
+## =========================================================
+## SPEC-12 데이터 주도 마법 시스템, 전직 승계, 캠프 자동 회복, 주점 스펠 UI 검증
+## =========================================================
+
+## 37. M01/M02 spell_schools.json·spells.json 검증, 오류 탐지, 여관 레벨업 자동 습득 및 슬롯 성장(상한 9)
+func test_spell_db_and_level_up_learning() -> void:
+	print("-- test_spell_db_and_level_up_learning --")
+	var db: DataDB = DataDB.new()
+	_assert(db.load_all() == OK, "[M01] DataDB.load_all() loads spell_schools.json and spells.json")
+	var errs: Array[String] = db.validate_all()
+	_assert(errs.is_empty(), "[M01] DataDB.validate_all() returns 0 errors with spell tables (got %s)" % str(errs))
+	_assert(db.get_all_spell_schools().size() >= 2, "[M01] spell_schools has >= 2 schools (school_a, school_b)")
+	_assert(db.get_all_spells().size() >= 10, "[M04] spells.json has >= 10 representative sample spells")
+
+	# 잘못된 school_id / effect_type / tier / primary_stat / usable_in 오류 탐지
+	var bad_db: DataDB = DataDB.new()
+	bad_db.load_from_dicts({
+		"alignments": [{"id": "neutral", "name_key": "A", "short_key": "S"}],
+		"genders": [{"id": "neutral", "name_key": "G"}],
+		"skills": [],
+		"spell_schools": [
+			{"id": "bad_school", "name_key": "SCHOOL_A_NAME", "primary_stat": "invalid_stat", "resist_key": "bad_school"},
+		],
+		"spells": [
+			{
+				"id": "bad_spell",
+				"name_key": "SPELL_FIRE_BOLT_NAME",
+				"desc_key": "SPELL_FIRE_BOLT_DESC",
+				"school_id": "missing_school",
+				"tier": 9,
+				"usable_in": ["invalid_ctx"],
+				"target_scope": "bad_scope",
+				"priority_tier": "BAD_TIER",
+				"effect_type": "invalid_effect",
+			},
+		],
+		"races": [],
+		"classes": [],
+		"monsters_combat": [],
+		"growth_weights": {},
+	})
+	var bad_errs: Array[String] = bad_db.validate_all()
+	var joined: String = "\n".join(bad_errs)
+	_assert(bad_errs.size() >= 6, "[M01] validate_all() catches all invalid spell/school schema errors (got %d)" % bad_errs.size())
+	_assert(joined.contains("invalid primary_stat 'invalid_stat'"), "[M01] Detects invalid school primary_stat")
+	_assert(joined.contains("unknown spell_school 'missing_school'"), "[M01] Detects unknown spell school_id")
+	_assert(joined.contains("invalid tier 9"), "[M01] Detects out-of-range spell tier")
+	_assert(joined.contains("invalid usable_in value 'invalid_ctx'"), "[M01] Detects invalid usable_in")
+	_assert(joined.contains("invalid effect_type 'invalid_effect'"), "[M04] Detects invalid effect_type")
+
+	# M02: 여관 레벨업 시 직업별 습득 곡선에 따른 자동 습득 및 슬롯 성장(상한 9)
+	var gs: GrowthSystem = GrowthSystem.new()
+	var caster: CharacterData = gs.create_character("Arcanist", "origin_02", "class_03", "neutral", "female", db)
+	_assert(caster != null, "[M02] Created caster character (origin_02, class_03)")
+	_assert(caster.has_learned_spell("spell_fire_bolt") and caster.has_learned_spell("spell_sleep_mist"), "[M02] Lv.1 class_03 automatically learns Tier 1 school_a spells")
+	_assert(not caster.has_learned_spell("spell_cataclysm_wish"), "[M02] Lv.1 caster does not yet know Tier 7 spell")
+
+	# Lv 1 -> Lv 14 여관 레벨업: 모든 1~7단계 주문 습득 & Tier 1 슬롯 상한 9 클램프
+	caster.exp = gs.get_required_exp_for_level(14, caster.race_id, caster.class_id, db)
+	var lu_res: Dictionary = gs.process_inn_level_up(caster, db)
+	_assert(bool(lu_res.get("leveled_up", false)) and caster.level == 14, "[M02] Caster leveled up 1 -> 14 at inn")
+	_assert(
+		caster.has_learned_spell("spell_aegis_screen")
+		and caster.has_learned_spell("spell_summon_imp")
+		and caster.has_learned_spell("spell_cataclysm_wish"),
+		"[M02] Level-up auto-learns unlocked Tier 2, Tier 3, and Tier 7 spells"
+	)
+	var t1_slot: Dictionary = caster.get_spell_slot("school_a", 1)
+	var t7_slot: Dictionary = caster.get_spell_slot("school_a", 7)
+	_assert(int(t1_slot["max"]) == 9 and int(t1_slot["current"]) == 9, "[M02] Tier 1 slot max clamps cleanly at 9 and syncs current == max")
+	_assert(int(t7_slot["max"]) >= 2 and int(t7_slot["current"]) == int(t7_slot["max"]), "[M02] Tier 7 slot unlocked and filled at Lv 14")
+
+
+## 38. M03 전직 시 습득 주문 유지 및 타 계통 슬롯 압축 min(old_max, 3, learned_count) 검증
+func test_spell_class_change_inheritance() -> void:
+	print("-- test_spell_class_change_inheritance --")
+	var db: DataDB = DataDB.new()
+	db.load_all()
+	var gs: GrowthSystem = GrowthSystem.new()
+	var cc: ClassChangeSystem = ClassChangeSystem.new()
+	var sp_sys: SpellSystem = SpellSystem.new()
+
+	var ch: CharacterData = gs.create_character("Sage", "origin_01", "class_03", "lawful", "male", db)
+	ch.exp = gs.get_required_exp_for_level(14, ch.race_id, ch.class_id, db)
+	gs.process_inn_level_up(ch, db)
+	# school_a: Tier 1 (learned=2, max=9), Tier 2 (learned=2, max=9), Tier 3 (learned=2, max=9), Tier 7 (learned=1, max>=2)
+	var learned_before: Array[String] = ch.get_learned_spells()
+	_assert(learned_before.size() == 7, "[M03] Lv 14 class_03 learned all 7 school_a spells")
+
+	# 비술사 기본직(class_01)으로 전직: 습득 주문 전부 유지 + school_a 슬롯 압축 검증
+	_assert(cc.change_class(ch, "class_01", db), "[M03] Class change class_03 -> class_01 succeeds")
+	_assert(ch.get_learned_spells() == learned_before, "[M03] All learned_spells preserved identically after class change")
+	_assert(int(ch.get_spell_slot("school_a", 1)["max"]) == 2, "[M03] Tier 1 compressed to min(9, 3, 2) == 2")
+	_assert(int(ch.get_spell_slot("school_a", 2)["max"]) == 2, "[M03] Tier 2 compressed to min(9, 3, 2) == 2")
+	_assert(int(ch.get_spell_slot("school_a", 7)["max"]) == 1, "[M03] Tier 7 compressed to min(old_max, 3, 1) == 1")
+
+	# 추가 경계 케이스 검증: learned_count=4, old_max=9 -> 3 상한 클램프 / old_max=1, learned_count=2 -> 1 유지
+	var mock_db: DataDB = DataDB.new()
+	mock_db.load_from_dicts({
+		"alignments": db.get_all_alignments(),
+		"genders": db.get_all_genders(),
+		"skills": db.get_all_skills(),
+		"spell_schools": db.get_all_spell_schools(),
+		"spells": [
+			{"id": "sp1", "name_key": "SPELL_FIRE_BOLT_NAME", "desc_key": "SPELL_FIRE_BOLT_DESC", "school_id": "school_a", "tier": 1, "usable_in": ["combat"], "target_scope": "single_enemy", "effect_type": "element_damage"},
+			{"id": "sp2", "name_key": "SPELL_FIRE_BOLT_NAME", "desc_key": "SPELL_FIRE_BOLT_DESC", "school_id": "school_a", "tier": 1, "usable_in": ["combat"], "target_scope": "single_enemy", "effect_type": "element_damage"},
+			{"id": "sp3", "name_key": "SPELL_FIRE_BOLT_NAME", "desc_key": "SPELL_FIRE_BOLT_DESC", "school_id": "school_a", "tier": 1, "usable_in": ["combat"], "target_scope": "single_enemy", "effect_type": "element_damage"},
+			{"id": "sp4", "name_key": "SPELL_FIRE_BOLT_NAME", "desc_key": "SPELL_FIRE_BOLT_DESC", "school_id": "school_a", "tier": 1, "usable_in": ["combat"], "target_scope": "single_enemy", "effect_type": "element_damage"},
+			{"id": "sp5", "name_key": "SPELL_FIRE_BOLT_NAME", "desc_key": "SPELL_FIRE_BOLT_DESC", "school_id": "school_a", "tier": 2, "usable_in": ["combat"], "target_scope": "single_enemy", "effect_type": "element_damage"},
+			{"id": "sp6", "name_key": "SPELL_FIRE_BOLT_NAME", "desc_key": "SPELL_FIRE_BOLT_DESC", "school_id": "school_a", "tier": 2, "usable_in": ["combat"], "target_scope": "single_enemy", "effect_type": "element_damage"},
+		],
+		"races": db.get_all_races(),
+		"classes": db.get_all_classes(),
+		"monsters_combat": db.get_all_monsters_combat(),
+		"growth_weights": db.get_growth_weights(),
+	})
+	var edge_ch: CharacterData = _make_test_char("edge_sage", "경계술사", 50)
+	edge_ch.class_id = "class_03"
+	for sid: String in ["sp1", "sp2", "sp3", "sp4", "sp5", "sp6"]:
+		edge_ch.learn_spell(sid)
+	edge_ch.set_spell_slot("school_a", 1, 9, 9)
+	edge_ch.set_spell_slot("school_a", 2, 1, 1)
+	sp_sys.apply_class_change_inheritance(edge_ch, "class_01", mock_db)
+	_assert(int(edge_ch.get_spell_slot("school_a", 1)["max"]) == 3 and int(edge_ch.get_spell_slot("school_a", 1)["current"]) == 3, "[M03] min(9, 3, 4) compresses Tier 1 to cap 3")
+	_assert(int(edge_ch.get_spell_slot("school_a", 2)["max"]) == 1 and int(edge_ch.get_spell_slot("school_a", 2)["current"]) == 1, "[M03] min(1, 3, 2) preserves old_max 1")
+
+
+## 39. M04/M05/M06 9종 전투 주문 효과, spell_dmg_mult_pct·흡수·저항, forgets_on_use 영구 -1, SILENCE 차단 및 CombatUI 연동
+func test_spell_combat_effects_and_forgets() -> void:
+	print("-- test_spell_combat_effects_and_forgets --")
+	var db: DataDB = DataDB.new()
+	db.load_all()
+	var inv: PartyInventory = PartyInventory.new()
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 4040
+
+	# spell_dmg_mult_pct(+50%) 패시브 스킬 주입용 커스텀 DB
+	var ext_skills: Array[Dictionary] = db.get_all_skills()
+	ext_skills.append({
+		"id": "test_spell_amp_50",
+		"name_key": "SKILL_PHYS_MASTERY_NAME",
+		"desc_key": "SKILL_PHYS_MASTERY_DESC",
+		"kind": "PASSIVE",
+		"trigger_phase": "on_damage_calc",
+		"unlock_lv": 1,
+		"cost": {"type": "none", "value": 0},
+		"conditions": [],
+		"modifiers": [{"op": "spell_dmg_mult_pct", "formula": "flat", "coeff": 50.0, "cap": null, "stack_mode": "add", "params": {}}],
+	})
+	var custom_db: DataDB = DataDB.new()
+	custom_db.load_from_dicts({
+		"alignments": db.get_all_alignments(),
+		"genders": db.get_all_genders(),
+		"skills": ext_skills,
+		"spell_schools": db.get_all_spell_schools(),
+		"spells": db.get_all_spells(),
+		"races": db.get_all_races(),
+		"classes": db.get_all_classes(),
+		"monsters_combat": db.get_all_monsters_combat(),
+		"growth_weights": db.get_growth_weights(),
+	})
+
+	var caster_ch: CharacterData = _make_test_char("m_caster", "시전자", 80)
+	caster_ch.level = 10
+	caster_ch.stats["int"] = 10
+	caster_ch.stats["pie"] = 10
+	for sp: Dictionary in db.get_all_spells():
+		caster_ch.learn_spell(String(sp["id"]))
+	for t: int in range(1, 8):
+		caster_ch.set_spell_slot("school_a", t, 3, 3)
+		caster_ch.set_spell_slot("school_b", t, 3, 3)
+
+	var ally_ch: CharacterData = _make_test_char("m_ally", "동료", 100)
+	ally_ch.chp = 40
+
+	var eng: CombatEngine = CombatEngine.new()
+	eng.start_combat([caster_ch, ally_ch], [[{"id": "sp_dummy", "display_name": "더미", "ac": 10, "hp_range": [300, 300], "agi": 5, "attacks": [{"count": 1, "min_dmg": 2, "max_dmg": 2, "element": "physical"}]}]], custom_db, inv, true, rng, 0.5)
+	var c_u: CombatUnit = eng.get_unit_by_id("m_caster")
+	var a_u: CombatUnit = eng.get_unit_by_id("m_ally")
+	var e_u: CombatUnit = eng.enemy_units[0]
+	e_u.status_resists.clear()
+
+	# 1) element_damage + spell_dmg_mult_pct(+50%) + 150% 흡수 + 100% 계통 주문저항 무효
+	# spell_fire_bolt: base 12 + INT(10)*1.2 + Lv(10)*0.5 = 29.0; with +50% = 43.5 -> 44
+	c_u.skill_ids = ["test_spell_amp_50"]
+	var dmg_res: Dictionary = eng.cast_combat_spell_for_unit(c_u, "spell_fire_bolt", e_u.unit_id)
+	_assert(bool(dmg_res["success"]) and int(dmg_res["damage"]) == 44, "[M04/M06] element_damage applies base+stat+lv and spell_dmg_mult_pct(+50%%) (dmg=%d)" % int(dmg_res["damage"]))
+
+	e_u.element_resists["fire"] = 150.0
+	var hp_before_abs: int = e_u.hp
+	var abs_res: Dictionary = eng.cast_combat_spell_for_unit(c_u, "spell_fire_bolt", e_u.unit_id)
+	_assert(bool(abs_res["absorbed"]) and e_u.hp > hp_before_abs, "[M06] 150% fire resist absorbs fire spell as heal")
+
+	e_u.element_resists["fire"] = 0.0
+	e_u.spell_resists["school_a"] = 100.0
+	var imm_res: Dictionary = eng.cast_combat_spell_for_unit(c_u, "spell_fire_bolt", e_u.unit_id)
+	_assert(bool(imm_res["immune"]) and int(imm_res["damage"]) == 0, "[M06] 100% school_a spell_resist nullifies spell damage")
+	e_u.spell_resists.clear()
+
+	# 2) hp_heal
+	var a_hp_before: int = a_u.hp
+	var heal_res: Dictionary = eng.cast_combat_spell_for_unit(c_u, "spell_minor_heal", a_u.unit_id)
+	_assert(bool(heal_res["success"]) and a_u.hp > a_hp_before, "[M04] hp_heal spell restores living ally HP")
+
+	# 3) status_inflict & 4) status_cure
+	caster_ch.set_spell_slot("school_a", 1, 3, 3)
+	var inf_res: Dictionary = eng.cast_combat_spell_for_unit(c_u, "spell_sleep_mist", e_u.unit_id)
+	_assert(bool(inf_res["success"]) and e_u.has_status("sleep"), "[M04] status_inflict applies SLEEP to target")
+	eng.status_sys.apply_status(a_u, StatusSystem.StatusId.POISON, 100.0, rng)
+	var cure_res: Dictionary = eng.cast_combat_spell_for_unit(c_u, "spell_purify", a_u.unit_id)
+	_assert(bool(cure_res["success"]) and not a_u.has_status("poison"), "[M04] status_cure removes status ailments")
+
+	# 5) revive (확정 부활, 무패널티, DEAD -> ALIVE)
+	var ally_stats_snap: Dictionary = ally_ch.stats.duplicate(true)
+	a_u.take_damage(999)
+	_assert(not a_u.is_alive() and not ally_ch.is_alive(), "[M04] Ally set to DEAD before revive test")
+	var rev_res: Dictionary = eng.cast_combat_spell_for_unit(c_u, "spell_revive_grace", a_u.unit_id)
+	_assert(bool(rev_res["success"]) and a_u.is_alive() and a_u.hp == 50 and ally_ch.stats == ally_stats_snap, "[M04] revive deterministically revives DEAD -> ALIVE at 50% MHP with 0 penalty")
+
+	# 6) buff_debuff (apply + clear_all)
+	var buff_res: Dictionary = eng.cast_combat_spell_for_unit(c_u, "spell_iron_ward", a_u.unit_id)
+	_assert(bool(buff_res["success"]) and is_equal_approx(a_u.get_buff_value("ac"), -3.0), "[M04] buff_debuff(apply) grants -3 AC buff")
+	eng.status_sys.apply_buff(e_u, "atk", 5.0, 20.0)
+	var dispel_res: Dictionary = eng.cast_combat_spell_for_unit(c_u, "spell_dispel_field", e_u.unit_id)
+	_assert(bool(dispel_res["success"]) and e_u.buffs.is_empty(), "[M04] buff_debuff(clear_all) wipes all buffs")
+
+	# 7) barrier_grant
+	var bar_res: Dictionary = eng.cast_combat_spell_for_unit(c_u, "spell_aegis_screen", a_u.unit_id)
+	_assert(bool(bar_res["success"]) and int(a_u.barriers.get("breath", 0)) == 1, "[M04] barrier_grant adds breath barrier stack")
+
+	# 8) summon
+	var sum_res: Dictionary = eng.cast_combat_spell_for_unit(c_u, "spell_summon_imp", c_u.unit_id)
+	_assert(bool(sum_res["success"]) and eng.summon_unit != null and eng.summon_unit.is_alive(), "[M04] summon spell spawns +1 combat-only summon")
+
+	# M05: forgets_on_use == true (Tier 7 max 영구 -1, 휴식 후 미복구)
+	var t7_before: int = int(caster_ch.get_spell_slot("school_a", 7)["max"])
+	var wish_res: Dictionary = eng.cast_combat_spell_for_unit(c_u, "spell_cataclysm_wish", e_u.unit_id)
+	_assert(bool(wish_res["success"]) and bool(wish_res["forgets_on_use"]), "[M05] forgets_on_use spell executes cleanly")
+	_assert(int(caster_ch.get_spell_slot("school_a", 7)["max"]) == t7_before - 1, "[M05] forgets_on_use permanently reduces Tier 7 max slot by 1")
+	caster_ch.restore_all_spell_slots()
+	_assert(int(caster_ch.get_spell_slot("school_a", 7)["max"]) == t7_before - 1, "[M05] Permanent max slot reduction persists after restore_all_spell_slots()")
+
+	# SILENCE 차단 확인 (슬롯 미소모)
+	var cur_before_sil: int = int(caster_ch.get_spell_slot("school_a", 3)["current"])
+	eng.status_sys.apply_status(c_u, StatusSystem.StatusId.SILENCE, 100.0, rng)
+	var sil_res: Dictionary = eng.cast_combat_spell_for_unit(c_u, "spell_escape_warp", c_u.unit_id)
+	_assert(not bool(sil_res["success"]) and String(sil_res.get("reason", "")) == "silenced" and int(caster_ch.get_spell_slot("school_a", 3)["current"]) == cur_before_sil, "[M04] SILENCE blocks spell cast without consuming slot")
+	eng.status_sys.remove_status(c_u, StatusSystem.StatusId.SILENCE)
+
+	# 9) guaranteed_flee
+	var flee_res: Dictionary = eng.cast_combat_spell_for_unit(c_u, "spell_escape_warp", c_u.unit_id)
+	_assert(bool(flee_res["success"]) and not eng.is_active and eng.outcome == "fled", "[M04] guaranteed_flee ends combat immediately with 'fled'")
+
+	# CombatUI 주문 목록 표시·[1회] 태그·슬롯 0 비활성 연동 확인
+	var main_packed: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	if main_packed != null:
+		var main: Node = main_packed.instantiate()
+		root.add_child(main)
+		await process_frame
+		await process_frame
+
+		var pm: Node = main.get_node("PartyManager")
+		var combat_mgr: Node = main.get_node("CombatManager")
+		var combat_ui: Control = main.get_node("DebugHUD/CombatUI") as Control
+		var transition: Node = main.get_node("ScreenTransition")
+		var dtc: Resource = transition.get_preset(&"dungeon_to_combat")
+		var ctd: Resource = transition.get_preset(&"combat_to_dungeon")
+		dtc.enabled = false
+		ctd.enabled = false
+		combat_mgr.encounter_banner_duration = 0.0
+		combat_mgr.action_delay = 0.0
+		combat_mgr.log_line_delay = 0.0
+		combat_mgr.flee_chance = 1.0
+
+		# 슬롯 0에 화염탄(3/3) + 망각 주문(1/1) + 슬롯 0 주문 부여 후 전투 개시
+		var m0: CharacterData = pm.get_member_at(0)
+		m0.learn_spell("spell_fire_bolt")
+		m0.learn_spell("spell_cataclysm_wish")
+		m0.learn_spell("spell_aegis_screen")
+		m0.set_spell_slot("school_a", 1, 3, 3)
+		m0.set_spell_slot("school_a", 2, 2, 0) # 잔여 0 -> 비활성 확인
+		m0.set_spell_slot("school_a", 7, 1, 1)
+
+		combat_mgr.start_combat(["slime"])
+		await process_frame
+		await process_frame
+		combat_ui._input(_make_key_event(KEY_S)) # Skill
+		combat_ui._input(_make_key_event(KEY_ENTER)) # SKILL_SELECT
+
+		var entries: Array = combat_ui.get_skill_entries()
+		var btns: Array = combat_ui.get_skill_buttons()
+		var found_fire: bool = false
+		var found_zero_disabled: bool = false
+		var found_forgets_tag: bool = false
+		for i_e: int in range(entries.size()):
+			var ent: Dictionary = entries[i_e] as Dictionary
+			if String(ent.get("kind", "")) == "spell":
+				var spd: Dictionary = ent.get("spell_def", {}) as Dictionary
+				var sp_id_e: String = String(spd.get("id", ""))
+				var btn_e: Button = btns[i_e] as Button
+				if sp_id_e == "spell_fire_bolt" and not btn_e.disabled and btn_e.text.contains("T1 3/3"):
+					found_fire = true
+				elif sp_id_e == "spell_aegis_screen" and btn_e.disabled:
+					found_zero_disabled = true
+				elif sp_id_e == "spell_cataclysm_wish" and btn_e.text.contains("[1회]"):
+					found_forgets_tag = true
+		_assert(found_fire and found_zero_disabled and found_forgets_tag, "[CombatUI/M04/M05] CombatUI displays learned spells with T/slots, disables 0-slot spells, and marks [1회] forgets_on_use")
+
+		combat_ui._input(_make_key_event(KEY_SPACE))
+		for _i: int in range(6):
+			if combat_mgr.phase == 2:
+				combat_mgr.submit_command(3) # FLEE
+		await process_frame
+		dtc.enabled = true
+		ctd.enabled = true
+		main.queue_free()
+		await process_frame
+
+
+## 40. M07/M08 CampAutoHealSystem 규칙(threshold, low/high/preferred, reserve, forgets_on_use 제외, 식사 훅) 검증
+func test_camp_auto_heal_rule() -> void:
+	print("-- test_camp_auto_heal_rule --")
+	var db: DataDB = DataDB.new()
+	db.load_all()
+	var auto_heal: CampAutoHealSystem = CampAutoHealSystem.new()
+
+	var healer: CharacterData = _make_test_char("camp_healer", "캠프힐러", 100)
+	healer.stats["pie"] = 10
+	healer.level = 1
+	healer.learn_spell("spell_minor_heal")  # T1: 15 + 10 + 0.5 = 26 HP
+	healer.learn_spell("spell_major_heal")  # T3: 45 + 15 + 1 = 61 HP
+	healer.learn_spell("spell_miracle_heal") # T7 forgets_on_use == true (자동 제외 필수)
+
+	var injured_low: CharacterData = _make_test_char("inj_low", "부상자A", 100)
+	var injured_high: CharacterData = _make_test_char("inj_high", "경상자B", 100)
+
+	# 1) low_tier_first + hp_threshold_pct(80%) + reserve_slots_by_tier[1] = 1
+	healer.set_spell_slot("school_b", 1, 3, 2) # 1회만 사용 가능 (보존 하한 1)
+	healer.set_spell_slot("school_b", 3, 3, 2)
+	injured_low.chp = 40  # 40% < 80%
+	injured_high.chp = 85 # 85% >= 80% (회복 대상 제외)
+	var rule_low: Dictionary = {
+		"hp_threshold_pct": 80,
+		"priority_mode": "low_tier_first",
+		"preferred_spell_ids": [],
+		"reserve_slots_by_tier": {1: 1, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0},
+	}
+	var r1: Dictionary = auto_heal.execute_auto_heal([healer, injured_low, injured_high], rule_low, db)
+	var logs1: Array = r1["logs"] as Array
+	_assert(int(r1["casts"]) == 2 and injured_low.chp >= 80 and injured_high.chp == 85, "[M07] Heals below 80% threshold while skipping 85% ally")
+	_assert(String((logs1[0] as Dictionary)["spell_id"]) == "spell_minor_heal" and String((logs1[1] as Dictionary)["spell_id"]) == "spell_major_heal", "[M07] low_tier_first casts T1 first, stops at reserve=1, then falls back to T3")
+	_assert(int(healer.get_spell_slot("school_b", 1)["current"]) == 1, "[M07] reserve_slots_by_tier[1]=1 strictly preserved")
+
+	# 2) high_tier_first
+	healer.set_spell_slot("school_b", 1, 3, 3)
+	healer.set_spell_slot("school_b", 3, 3, 3)
+	injured_low.chp = 30
+	var rule_high: Dictionary = {
+		"hp_threshold_pct": 80,
+		"priority_mode": "high_tier_first",
+		"preferred_spell_ids": [],
+		"reserve_slots_by_tier": {1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0},
+	}
+	var r2: Dictionary = auto_heal.execute_auto_heal([healer, injured_low], rule_high, db)
+	var logs2: Array = r2["logs"] as Array
+	_assert(int(r2["casts"]) == 1 and String((logs2[0] as Dictionary)["spell_id"]) == "spell_major_heal", "[M07] high_tier_first selects Tier 3 spell_major_heal first")
+
+	# 3) preferred_ids
+	healer.set_spell_slot("school_b", 1, 3, 3)
+	healer.set_spell_slot("school_b", 3, 3, 3)
+	injured_low.chp = 30
+	var rule_pref: Dictionary = {
+		"hp_threshold_pct": 80,
+		"priority_mode": "preferred_ids",
+		"preferred_spell_ids": ["spell_major_heal"],
+		"reserve_slots_by_tier": {1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0},
+	}
+	var r3: Dictionary = auto_heal.execute_auto_heal([healer, injured_low], rule_pref, db)
+	var logs3: Array = r3["logs"] as Array
+	_assert(int(r3["casts"]) == 1 and String((logs3[0] as Dictionary)["spell_id"]) == "spell_major_heal", "[M07] preferred_ids prioritizes listed spell ID")
+
+	# 4) forgets_on_use == true 주문 자동 제외 확인 (T7 슬롯만 남아 있어도 0회 시전)
+	healer.set_spell_slot("school_b", 1, 3, 0)
+	healer.set_spell_slot("school_b", 3, 3, 0)
+	healer.set_spell_slot("school_b", 7, 1, 1)
+	injured_low.chp = 10
+	var r_forget: Dictionary = auto_heal.execute_auto_heal([healer, injured_low], CampAutoHealSystem.create_default_rule(), db)
+	_assert(
+		int(r_forget["casts"]) == 0 and int(healer.get_spell_slot("school_b", 7)["current"]) == 1 and int(healer.get_spell_slot("school_b", 7)["max"]) == 1,
+		"[M07] forgets_on_use spell strictly excluded from auto-heal"
+	)
+
+	# 5) M08: 캠프 식사/요리 확장 훅 안전 반환 확인
+	var meal_res: Dictionary = auto_heal.execute_camp_meal_hook([healer], "sample_stew")
+	_assert(bool(meal_res.get("implemented", true)) == false, "[M08] execute_camp_meal_hook reserved safely")
+
+
+## 41. M08 주점 TAVERN_STATUS_RESULT [스펠] 메뉴 열람/복귀, 원버튼 자동 회복 팝업 및 세이브 하위 호환 검증
+func test_tavern_status_spell_menu_and_save_compat() -> void:
+	print("-- test_tavern_status_spell_menu_and_save_compat --")
+	var main_packed: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	if main_packed == null:
+		_assert(false, "main.tscn loaded for SPEC-12 Tavern Spell UI test")
+		return
+
+	var main: Node = main_packed.instantiate()
+	root.add_child(main)
+	await process_frame
+	await process_frame
+
+	var gs: Node = main.get_node("GameState")
+	var pm: Node = main.get_node("PartyManager")
+	var sm: Node = main.get_node("SaveManager")
+	var town_ui: Control = main.get_node("DebugHUD/TownUI") as Control
+	var modal: Control = town_ui.get_modal_popup()
+
+	# 기본 파티 마법사(슬롯 4)의 상태창 -> [스펠] 열람 -> Space 복귀 검증
+	town_ui._input(_make_key_event(KEY_ENTER)) # TAVERN_MAIN (3)
+	town_ui._input(_make_key_event(KEY_S))     # 1
+	town_ui._input(_make_key_event(KEY_S))     # 2: 상태
+	town_ui._input(_make_key_event(KEY_ENTER)) # TAVERN_STATUS_SELECT (7)
+	# 슬롯 4(마법사)로 이동
+	for _k: int in range(4):
+		town_ui._input(_make_key_event(KEY_D))
+	town_ui._input(_make_key_event(KEY_ENTER)) # TAVERN_STATUS_RESULT (8)
+	_assert(int(town_ui.get_screen_state()) == 8, "[M08/TownUI] Entered TAVERN_STATUS_RESULT for mage")
+
+	# is_transitioning 차단 확인
+	gs.set_transitioning(true)
+	town_ui._input(_make_key_event(KEY_ENTER))
+	_assert(int(town_ui.get_screen_state()) == 8, "[M08/TownUI] is_transitioning blocks opening [Spells] panel")
+	gs.set_transitioning(false)
+
+	# Enter -> TAVERN_STATUS_SPELLS (13) 진입, 스탠딩 하위 레이어 유지, 계통 슬롯·습득 주문 표시
+	town_ui._input(_make_key_event(KEY_ENTER))
+	_assert(int(town_ui.get_screen_state()) == 13 and town_ui.get_standing_portrait_ui().visible, "[M08/TownUI] Enter opens TAVERN_STATUS_SPELLS (13) with StandingPortraitUI visible")
+	var sp_txt: String = town_ui.get_status_spells_text()
+	_assert(sp_txt.contains("T1:3/3") and sp_txt.contains("화염탄"), "[M08/TownUI] Status Spells panel shows 1~7 tier slots and localized learned spell names")
+	_assert(town_ui._status_spells_panel.size == Vector2(760.0, 450.0), "[M08/TownUI] Status Spells panel keeps fixed 760x450 size")
+
+	# Space -> TAVERN_STATUS_RESULT (8) 복귀
+	town_ui._input(_make_key_event(KEY_SPACE))
+	_assert(int(town_ui.get_screen_state()) == 8, "[M08/TownUI] Space returns cleanly from TAVERN_STATUS_SPELLS to TAVERN_STATUS_RESULT")
+
+	# 원버튼 캠프 자동 회복 실행 + ModalPopup(Notice) 결과 표시 검증
+	var f0: CharacterData = pm.get_member_at(0)
+	f0.chp = 10 # < 80%
+	var ah_res: Dictionary = town_ui.on_camp_auto_heal_pressed()
+	_assert(int(ah_res["casts"]) >= 1 and f0.chp > 10 and modal.is_open() and int(modal.get_mode()) == 1, "[M07/M08] TownUI one-button Camp Auto-Heal heals injured ally and displays Notice popup")
+	town_ui._input(_make_key_event(KEY_ENTER)) # close Notice
+
+	# 세이브 라운드트립 & 구버전(learned_spells / camp_auto_heal_rule 누락) 하위 호환 검증
+	pm.camp_auto_heal_rule["hp_threshold_pct"] = 75
+	pm.camp_auto_heal_rule["priority_mode"] = "high_tier_first"
+	(pm.camp_auto_heal_rule["reserve_slots_by_tier"] as Dictionary)[1] = 2
+	var saved_v2: Dictionary = sm.to_dict()
+	var reparsed: Dictionary = JSON.parse_string(JSON.stringify(saved_v2)) as Dictionary
+	pm.init_default_party(gs.data_db)
+	_assert(sm.from_dict(reparsed), "[M07/Save] Reloaded SPEC-12 v2 save cleanly")
+	_assert(
+		int(pm.camp_auto_heal_rule["hp_threshold_pct"]) == 75
+		and String(pm.camp_auto_heal_rule["priority_mode"]) == "high_tier_first"
+		and int((pm.camp_auto_heal_rule["reserve_slots_by_tier"] as Dictionary)[1]) == 2
+		and pm.get_member_at(4).has_learned_spell("spell_fire_bolt"),
+		"[M07/Save] Roundtrip preserves learned_spells and camp_auto_heal_rule with int tier keys"
+	)
+
+	var legacy_missing_spec12: Dictionary = {
+		"version": 2,
+		"gold": 120,
+		"party": [
+			{"id": "legacy_hero", "display_name": "구버전영웅", "level": 2, "exp": 100, "mhp": 40, "chp": 40, "atk": 10, "dex": 10}
+		],
+		"explored_tiles": {},
+		"triggered_events": [],
+	}
+	_assert(sm.from_dict(legacy_missing_spec12), "[M07/Save] Legacy save missing learned_spells & camp_auto_heal_rule loads cleanly")
+	_assert(
+		pm.get_member_at(0).learned_spells.is_empty()
+		and int(pm.camp_auto_heal_rule["hp_threshold_pct"]) == 80
+		and String(pm.camp_auto_heal_rule["priority_mode"]) == "low_tier_first",
+		"[M07/Save] Missing SPEC-12 save fields initialize safely to defaults"
+	)
+
+	main.queue_free()
+	await process_frame
+
+
+## 42. SPEC-12.1 레거시 MP·SkillData 완전 제거 및 구버전 세이브 안전 무시 검증
+func test_mp_and_legacy_skill_removed() -> void:
+	print("-- test_mp_and_legacy_skill_removed --")
+	_assert(not FileAccess.file_exists("res://scripts/data/skill_data.gd"), "[12.1] res://scripts/data/skill_data.gd removed")
+	_assert(not FileAccess.file_exists("res://resources/skills/fireball.tres"), "[12.1] resources/skills/fireball.tres removed")
+	_assert(not FileAccess.file_exists("res://resources/skills/heal.tres"), "[12.1] resources/skills/heal.tres removed")
+	_assert(not FileAccess.file_exists("res://resources/skills/party_heal.tres"), "[12.1] resources/skills/party_heal.tres removed")
+	_assert(not FileAccess.file_exists("res://resources/skills/power_strike.tres"), "[12.1] resources/skills/power_strike.tres removed")
+	_assert(not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path("res://resources/skills")), "[12.1] resources/skills directory removed")
+
+	var ch: CharacterData = _make_test_char("clean_hero", "정제영웅", 40)
+	_assert(
+		not ("mp" in ch) and not ("max_mp" in ch) and not ("mmp" in ch) and not ("cmp" in ch) and not ("skills" in ch),
+		"[12.1] CharacterData has zero legacy MP or SkillData properties"
+	)
+
+	var out_dict: Dictionary = ch.to_dict()
+	_assert(
+		not out_dict.has("mp") and not out_dict.has("max_mp") and not out_dict.has("mmp") and not out_dict.has("cmp") and not out_dict.has("skill_ids") and not out_dict.has("skills"),
+		"[12.1] CharacterData.to_dict() emits zero legacy MP/skill keys"
+	)
+
+	# 구버전 세이브의 mp/max_mp/mmp/cmp/skill_ids/skills 키가 존재해도 오류 없이 무시되며 정상 복원
+	var legacy_char_dict: Dictionary = {
+		"id": "legacy_mage",
+		"display_name": "구마법사",
+		"level": 3,
+		"exp": 250,
+		"mhp": 32,
+		"chp": 24,
+		"mp": 12,
+		"max_mp": 20,
+		"mmp": 20,
+		"cmp": 12,
+		"skill_ids": ["fireball", "heal"],
+		"skills": ["power_strike"],
+		"atk": 7,
+		"dex": 9,
+		"spell_slots": {"school_a": {"1": {"current": 2, "max": 3}}},
+		"learned_spells": ["spell_fire_bolt"],
+	}
+	var restored: CharacterData = CharacterData.from_dict(legacy_char_dict)
+	_assert(
+		restored != null
+		and restored.id == "legacy_mage"
+		and restored.chp == 24
+		and restored.mhp == 32
+		and int(restored.get_spell_slot("school_a", 1)["current"]) == 2
+		and restored.has_learned_spell("spell_fire_bolt"),
+		"[12.1] CharacterData.from_dict() safely ignores legacy mp/max_mp/mmp/cmp/skill_ids/skills keys"
+	)
+
+	# PartyManager.heal_alive_members()가 HP 만땅이라도 소비된 주문 슬롯을 감지해 회복하는지 검증
+	var pm: PartyManager = PartyManager.new()
+	pm.init_default_party()
+	var mage: CharacterData = pm.get_member_at(4)
+	mage.consume_spell_slot("school_a", 1)
+	_assert(int(mage.get_spell_slot("school_a", 1)["current"]) == 2 and mage.has_spent_spell_slots(), "[12.1] has_spent_spell_slots detects consumed spell slot")
+	var healed_members: int = pm.heal_alive_members()
+	_assert(healed_members >= 1 and int(mage.get_spell_slot("school_a", 1)["current"]) == 3, "[12.1] heal_alive_members restores spell slots without MP")
+	pm.free()
+
+	# CombatUI 스킬 메뉴에 MP 표기 없음 검증
+	var main_packed: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	if main_packed != null:
+		var main: Node = main_packed.instantiate()
+		root.add_child(main)
+		await process_frame
+		await process_frame
+
+		var dtc: Resource = load("res://resources/transitions/dungeon_to_combat.tres")
+		var ctd: Resource = load("res://resources/transitions/combat_to_dungeon.tres")
+		dtc.enabled = false
+		ctd.enabled = false
+
+		var combat_mgr: Node = main.get_node("CombatManager")
+		var combat_ui: Control = main.get_node("DebugHUD/CombatUI") as Control
+		combat_mgr.encounter_banner_duration = 0.0
+		combat_mgr.action_delay = 0.0
+		combat_mgr.log_line_delay = 0.0
+		combat_mgr.flee_chance = 1.0
+
+		combat_mgr.start_combat(["slime"])
+		await process_frame
+		await process_frame
+		combat_ui._input(_make_key_event(KEY_S)) # Skill
+		combat_ui._input(_make_key_event(KEY_ENTER)) # SKILL_SELECT
+		var header_lbl: Label = combat_ui._skill_header_label as Label
+		var header_txt: String = header_lbl.text if header_lbl != null else ""
+		var any_mp_btn: bool = false
+		for b_raw: Variant in combat_ui.get_skill_buttons():
+			var b: Button = b_raw as Button
+			if b != null and b.text.contains("MP"):
+				any_mp_btn = true
+		_assert(not header_txt.contains("MP") and not any_mp_btn, "[12.1/CombatUI] Skill submenu displays zero MP text")
+
+		combat_ui._input(_make_key_event(KEY_SPACE))
+		for _i: int in range(6):
+			if combat_mgr.phase == 2:
+				combat_mgr.submit_command(3) # FLEE
+		await process_frame
+		dtc.enabled = true
+		ctd.enabled = true
+		main.queue_free()
+		await process_frame
+
+
+## 43. SPEC-12.1 던전 탐험 C 키 캠프 진입/닫기, HUD 힌트, 전환/대사 잠금 및 탐험 입력 차단 검증
+func test_camp_ui_open_close_and_transition_lock() -> void:
+	print("-- test_camp_ui_open_close_and_transition_lock --")
+	var main_packed: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	if main_packed == null:
+		_assert(false, "[12.1] main.tscn loaded for CampUI open/close test")
+		return
+
+	var main: Node = main_packed.instantiate()
+	root.add_child(main)
+	await process_frame
+	await process_frame
+
+	var gs: Node = main.get_node("GameState")
+	var player: Node = main.get_node("PlayerController")
+	var status_lbl: Label = main.get_node("DebugHUD/StatusLabel") as Label
+	var automap: Control = main.get_node("DebugHUD/AutoMapUI") as Control
+	var dialog_ui: Node = main.get_node("DialogUI")
+	var camp_ui: Control = main.get_node("DebugHUD/CampUI") as Control
+
+	_assert(camp_ui != null and not camp_ui.is_camp_open(), "[12.1] CampUI wired in main.tscn and initially closed")
+
+	# Mode.TOWN에서는 C 키 진입 차단
+	camp_ui._input(_make_key_event(KEY_C))
+	_assert(not camp_ui.is_camp_open() and gs.is_in_town(), "[12.1] KEY_C blocked in Mode.TOWN")
+
+	# 던전 탐험 진입 (Mode.EXPLORE) 및 HUD 힌트 확인
+	player.enter_dungeon(MapData.START_FLOOR)
+	await process_frame
+	_assert(gs.is_exploring() and status_lbl.text.contains("C: 캠프"), "[12.1] Explore HUD displays C: 캠프 hint")
+
+	# is_transitioning == true 동안 C 키 진입 차단
+	gs.set_transitioning(true)
+	camp_ui._input(_make_key_event(KEY_C))
+	_assert(not camp_ui.is_camp_open() and gs.is_exploring(), "[12.1] is_transitioning blocks opening CampUI via KEY_C")
+	gs.set_transitioning(false)
+
+	# DialogUI 활성 중 C 키 진입 차단
+	dialog_ui._set_open(true)
+	camp_ui._input(_make_key_event(KEY_C))
+	_assert(not camp_ui.is_camp_open() and gs.is_exploring(), "[12.1] Open DialogUI blocks opening CampUI via KEY_C")
+	dialog_ui._set_open(false)
+
+	# 정상 탐험 상태에서 C 키로 캠프 오픈
+	camp_ui._input(_make_key_event(KEY_C))
+	_assert(
+		camp_ui.is_camp_open() and gs.is_in_camp() and int(camp_ui.get_screen_state()) == 0,
+		"[12.1] KEY_C opens CampUI in Mode.EXPLORE and enters Mode.CAMP / CAMP_MAIN"
+	)
+	_assert(not status_lbl.visible and not automap.visible, "[12.1] Explore HUD and AutoMap hidden while CampUI open")
+
+	# 캠프 열림 중 오토맵 M 토글 차단 및 좌측 메뉴 화살표(▶) 커서 이동 확인
+	automap._unhandled_input(_make_key_event(KEY_M))
+	_assert(not automap.visible, "[12.1] AutoMap M toggle blocked while CampUI open")
+
+	var menu_btns: Array = camp_ui.get_left_menu_buttons()
+	_assert(menu_btns.size() == 5 and (menu_btns[0] as Button).text.begins_with("▶ "), "[12.1] CampUI has 5 fixed left menu buttons with MenuStyleHelper arrow")
+	camp_ui._input(_make_key_event(KEY_S))
+	_assert(camp_ui.get_selected_menu_index() == 1 and (menu_btns[1] as Button).text.begins_with("▶ "), "[12.1] S moves CampUI main cursor to index 1")
+
+	# Space로 즉시 닫기 -> Mode.EXPLORE 복귀
+	camp_ui._input(_make_key_event(KEY_SPACE))
+	_assert(not camp_ui.is_camp_open() and gs.is_exploring() and status_lbl.visible, "[12.1] Space closes CampUI and restores Mode.EXPLORE + HUD")
+
+	# 다시 C 키로 연 뒤 [닫기](index 4) + Enter로 닫기 확인
+	camp_ui._input(_make_key_event(KEY_C))
+	camp_ui._input(_make_key_event(KEY_W)) # wrap 0 -> 4 ([닫기])
+	_assert(camp_ui.get_selected_menu_index() == 4, "[12.1] W wraps cursor from 0 to 4 ([Close])")
+	camp_ui._input(_make_key_event(KEY_ENTER))
+	_assert(not camp_ui.is_camp_open() and gs.is_exploring(), "[12.1] [Close] + Enter closes CampUI and restores Mode.EXPLORE")
+
+	main.queue_free()
+	await process_frame
+
+
+## 44. SPEC-12.1 캠프 원버튼 [자동 회복] 실행 + ModalPopup 결과 + [자동 회복 설정] 즉시 반영/저장 검증
+func test_camp_ui_auto_heal_and_config() -> void:
+	print("-- test_camp_ui_auto_heal_and_config --")
+	var main_packed: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	if main_packed == null:
+		_assert(false, "[12.1] main.tscn loaded for CampUI auto-heal/config test")
+		return
+
+	var main: Node = main_packed.instantiate()
+	root.add_child(main)
+	await process_frame
+	await process_frame
+
+	var gs: Node = main.get_node("GameState")
+	var pm: Node = main.get_node("PartyManager")
+	var sm: Node = main.get_node("SaveManager")
+	var player: Node = main.get_node("PlayerController")
+	var camp_ui: Control = main.get_node("DebugHUD/CampUI") as Control
+	var modal: Control = camp_ui.get_modal_popup()
+
+	player.enter_dungeon(MapData.START_FLOOR)
+	await process_frame
+
+	# 슬롯 0 전사에게 큰 피해 입힌 후 캠프 진입 -> [자동 회복] 실행
+	var f0: CharacterData = pm.get_member_at(0)
+	var priest: CharacterData = pm.get_member_at(5)
+	f0.chp = 10
+	var slots_before: int = int(priest.get_spell_slot("school_b", 1)["current"])
+
+	camp_ui._input(_make_key_event(KEY_C))
+	camp_ui._input(_make_key_event(KEY_ENTER)) # index 0: [자동 회복]
+
+	var ah_res: Dictionary = camp_ui.get_last_auto_heal_result()
+	var slots_after: int = int(priest.get_spell_slot("school_b", 1)["current"])
+	_assert(
+		int(ah_res.get("casts", 0)) >= 1
+		and f0.chp > 10
+		and slots_after < slots_before,
+		"[12.1/CampUI] [Auto-Heal] casts camp heal spell, heals injured ally, and spends spell slot"
+	)
+	_assert(
+		modal.is_open() and int(modal.get_mode()) == 1 and not modal.get_message_text().is_empty(),
+		"[12.1/CampUI] [Auto-Heal] displays ModalPopup(Notice) with localized heal summary"
+	)
+	var bar_txt: String = camp_ui.get_party_bar_ui().get_slot_visible_text(0)
+	_assert(bar_txt.contains(str(f0.chp)), "[12.1/CampUI] Bottom PartyBarUI reflects updated HP immediately")
+
+	# 모달 닫기
+	camp_ui._input(_make_key_event(KEY_ENTER))
+	_assert(not modal.is_open(), "[12.1/CampUI] Enter closes auto-heal Notice modal")
+
+	# [자동 회복 설정](index 1) 진입 및 규칙 즉시 반영 검증
+	camp_ui._input(_make_key_event(KEY_S))
+	camp_ui._input(_make_key_event(KEY_ENTER))
+	_assert(
+		int(camp_ui.get_screen_state()) == 1
+		and camp_ui.get_heal_config_panel().size == Vector2(760.0, 450.0),
+		"[12.1/CampUI] Entered CAMP_HEAL_CONFIG with fixed 760x450 panel"
+	)
+
+	# Row 0: hp_threshold_pct (80 -> A -> 70 -> D -> D -> 90)
+	camp_ui._input(_make_key_event(KEY_A))
+	_assert(int(pm.camp_auto_heal_rule["hp_threshold_pct"]) == 70, "[12.1/CampUI] A decreases hp_threshold_pct by 10% (80->70)")
+	camp_ui._input(_make_key_event(KEY_D))
+	camp_ui._input(_make_key_event(KEY_D))
+	_assert(int(pm.camp_auto_heal_rule["hp_threshold_pct"]) == 90, "[12.1/CampUI] D increases hp_threshold_pct by 10% (70->90)")
+
+	# Row 1: priority_mode (low_tier_first -> high_tier_first -> preferred_ids)
+	camp_ui._input(_make_key_event(KEY_S))
+	camp_ui._input(_make_key_event(KEY_D))
+	_assert(String(pm.camp_auto_heal_rule["priority_mode"]) == "high_tier_first", "[12.1/CampUI] Priority mode toggles low_tier_first -> high_tier_first")
+	camp_ui._input(_make_key_event(KEY_D))
+	_assert(String(pm.camp_auto_heal_rule["priority_mode"]) == "preferred_ids", "[12.1/CampUI] Priority mode toggles high_tier_first -> preferred_ids")
+
+	# Row 2: reserve_slots_by_tier[1] (0 -> 2)
+	camp_ui._input(_make_key_event(KEY_S))
+	camp_ui._input(_make_key_event(KEY_D))
+	camp_ui._input(_make_key_event(KEY_D))
+	_assert(int((pm.camp_auto_heal_rule["reserve_slots_by_tier"] as Dictionary)[1]) == 2, "[12.1/CampUI] Tier 1 reserve slots updated to 2 immediately")
+
+	# SaveManager 직렬화 연동 검증
+	var snap: Dictionary = JSON.parse_string(JSON.stringify(sm.to_dict())) as Dictionary
+	pm.init_default_party(gs.data_db)
+	_assert(sm.from_dict(snap), "[12.1/CampUI] SaveManager reloads CampUI-edited rule")
+	_assert(
+		int(pm.camp_auto_heal_rule["hp_threshold_pct"]) == 90
+		and String(pm.camp_auto_heal_rule["priority_mode"]) == "preferred_ids"
+		and int((pm.camp_auto_heal_rule["reserve_slots_by_tier"] as Dictionary)[1]) == 2,
+		"[12.1/CampUI] SaveManager roundtrip persists CampUI auto-heal rule edits"
+	)
+
+	# Space로 CAMP_MAIN 복귀
+	camp_ui._input(_make_key_event(KEY_SPACE))
+	_assert(int(camp_ui.get_screen_state()) == 0, "[12.1/CampUI] Space returns from CAMP_HEAL_CONFIG to CAMP_MAIN")
+
+	main.queue_free()
+	await process_frame
+
+
+## 45. SPEC-12.1 캠프 [상태 / 스펠] 파티원 선택, StandingPortraitUI 하위 레이어, 1~7단계 슬롯/습득 주문 열람 및 로케일 검증
+func test_camp_ui_status_and_spells_view() -> void:
+	print("-- test_camp_ui_status_and_spells_view --")
+	var main_packed: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	if main_packed == null:
+		_assert(false, "[12.1] main.tscn loaded for CampUI status/spells test")
+		return
+
+	var main: Node = main_packed.instantiate()
+	root.add_child(main)
+	await process_frame
+	await process_frame
+
+	var pm: Node = main.get_node("PartyManager")
+	var player: Node = main.get_node("PlayerController")
+	var status_lbl: Label = main.get_node("DebugHUD/StatusLabel") as Label
+	var camp_ui: Control = main.get_node("DebugHUD/CampUI") as Control
+
+	player.enter_dungeon(MapData.START_FLOOR)
+	await process_frame
+
+	camp_ui._input(_make_key_event(KEY_C))
+	camp_ui._input(_make_key_event(KEY_S)) # 1
+	camp_ui._input(_make_key_event(KEY_S)) # 2: [상태 / 스펠]
+	camp_ui._input(_make_key_event(KEY_ENTER)) # CAMP_STATUS_SELECT (2)
+	_assert(
+		int(camp_ui.get_screen_state()) == 2
+		and camp_ui.get_standing_portrait_ui().visible,
+		"[12.1/CampUI] Entered CAMP_STATUS_SELECT with StandingPortraitUI visible"
+	)
+
+	# A/D로 마법사(슬롯 4) 선택 + 스탠딩 연동 확인
+	for _k: int in range(4):
+		camp_ui._input(_make_key_event(KEY_D))
+	_assert(
+		camp_ui.get_selected_party_index() == 4
+		and camp_ui.get_standing_portrait_ui().get_displayed_character() == pm.get_member_at(4),
+		"[12.1/CampUI] A/D selects party slot 4 (mage) and updates StandingPortraitUI"
+	)
+
+	# Enter -> CAMP_STATUS_VIEW (3), 고정 760x450 및 스탠딩 하위 레이어 보장
+	camp_ui._input(_make_key_event(KEY_ENTER))
+	var standing_ui: Control = camp_ui.get_standing_portrait_ui()
+	var status_panel: Panel = camp_ui.get_status_view_panel()
+	_assert(
+		int(camp_ui.get_screen_state()) == 3
+		and status_panel.visible
+		and status_panel.size == Vector2(760.0, 450.0)
+		and standing_ui.visible
+		and standing_ui.get_index() < status_panel.get_index(),
+		"[12.1/CampUI] CAMP_STATUS_VIEW shows fixed 760x450 panel above StandingPortraitUI"
+	)
+
+	var view_txt: String = camp_ui.get_status_view_text()
+	_assert(
+		view_txt.contains("STR:")
+		and view_txt.contains("INT:")
+		and view_txt.contains("T1:3/3")
+		and view_txt.contains("화염탄")
+		and not view_txt.contains("MP:"),
+		"[12.1/CampUI] Status/Spells view displays stats, 1~7 spell_slots, learned_spells, and zero MP"
+	)
+
+	# Space 복귀 연쇄 확인 (VIEW -> SELECT -> MAIN)
+	camp_ui._input(_make_key_event(KEY_SPACE))
+	_assert(int(camp_ui.get_screen_state()) == 2, "[12.1/CampUI] Space returns from CAMP_STATUS_VIEW to CAMP_STATUS_SELECT")
+	camp_ui._input(_make_key_event(KEY_SPACE))
+	_assert(int(camp_ui.get_screen_state()) == 0, "[12.1/CampUI] Space returns from CAMP_STATUS_SELECT to CAMP_MAIN")
+
+	# 로케일 전환 (ko -> en -> ko) 반영 확인
+	var loc: Node = root.get_node_or_null("LocalizationManager")
+	if loc != null:
+		loc.set_locale("en")
+		await process_frame
+		var en_btn0: String = (camp_ui.get_left_menu_buttons()[0] as Button).text
+		_assert(en_btn0.contains("Auto-Heal") and status_lbl.text.contains("C: Camp"), "[12.1/i18n] EN locale updates CampUI menu and HUD hint")
+		loc.set_locale("ko")
+		await process_frame
+		var ko_btn0: String = (camp_ui.get_left_menu_buttons()[0] as Button).text
+		_assert(ko_btn0.contains("자동 회복") and status_lbl.text.contains("C: 캠프"), "[12.1/i18n] KO locale restores CampUI menu and HUD hint")
+
+	main.queue_free()
+	await process_frame
+
+
+## 46. SPEC-13 items.json 무결성, PartyInventory 독립 인스턴스/스택 합산 및 세이브 호환 검증
+func test_item_db_and_inventory_instances() -> void:
+	print("-- test_item_db_and_inventory_instances --")
+	var db: DataDB = DataDB.new()
+	_assert(db.load_all() == OK, "[13/I08] DataDB.load_all() loads items.json cleanly")
+	var errs: Array[String] = db.validate_all()
+	_assert(errs.is_empty(), "[13/I08] DataDB.validate_all() returns 0 errors with items.json (got: %s)" % str(errs))
+	_assert(db.get_all_items().size() >= 17 and db.has_item("item_iron_sword"), "[13/I08] items.json contains >= 17 representative items")
+
+	# 잘못된 slot_type / use_spell_id / granted_skill_ids / weapon_range 무결성 탐지 검증
+	var bad_db: DataDB = DataDB.new()
+	bad_db.load_from_dicts({
+		"alignments": [{"id": "neutral", "name_key": "A", "short_key": "N"}],
+		"genders": [{"id": "neutral", "name_key": "G"}],
+		"skills": [],
+		"spell_schools": [],
+		"spells": [],
+		"races": [],
+		"classes": [],
+		"monsters_combat": [],
+		"items": [
+			{
+				"id": "bad_equip",
+				"name_key": "ITEM_BAD_NAME",
+				"unidentified_name_key": "ITEM_BAD_UNID",
+				"desc_key": "ITEM_BAD_DESC",
+				"category": "equipment",
+				"stackable": false,
+				"slot_type": "invalid_slot",
+				"use_spell_id": "nonexistent_spell",
+				"granted_skill_ids": ["nonexistent_skill"],
+				"combat_stats": {"weapon_range": "XL"},
+			}
+		],
+	})
+	var bad_errs: Array[String] = bad_db.validate_all()
+	var bad_joined: String = "\n".join(bad_errs)
+	_assert(
+		bad_joined.contains("invalid_slot")
+		and bad_joined.contains("nonexistent_spell")
+		and bad_joined.contains("nonexistent_skill")
+		and bad_joined.contains("XL"),
+		"[13/I08] DataDB.validate_all() catches invalid slot_type, use_spell_id, granted_skill_ids, and weapon_range"
+	)
+
+	# PartyInventory 독립 인스턴스(장비) + 스택 합산(소모품/재료) 검증
+	var inv: PartyInventory = PartyInventory.new()
+	var sw1: Dictionary = inv.add_item_instance("item_iron_sword", db, 1, false)
+	var sw2: Dictionary = inv.add_item_instance("item_iron_sword", db, 1, true)
+	_assert(
+		not sw1.is_empty()
+		and not sw2.is_empty()
+		and String(sw1["instance_id"]) != String(sw2["instance_id"])
+		and int(sw1["ap_remaining"]) == 10
+		and bool(sw1["is_identified"]) == false
+		and bool(sw2["is_identified"]) == true,
+		"[13/I08] Equipment creates independent instances with unique instance_id, ap_remaining=max_ap, and independent is_identified"
+	)
+
+	var h1: Dictionary = inv.add_item_instance("item_healing_herb", db, 3, true)
+	var h2: Dictionary = inv.add_item_instance("item_healing_herb", db, 2, true)
+	_assert(
+		String(h1["instance_id"]) == String(h2["instance_id"])
+		and int(inv.get_instance(String(h1["instance_id"]))["quantity"]) == 5
+		and inv.get_used_slots() == 3,
+		"[13/I08] Stackable consumables merge quantity into single slot (3+2=5)"
+	)
+	_assert(inv.consume_stackable("item_healing_herb", 2) and int(inv.get_instance(String(h1["instance_id"]))["quantity"]) == 3, "[13/I08] consume_stackable decrements stack 5 -> 3")
+	_assert(not inv.consume_stackable("item_healing_herb", 10), "[13/I08] consume_stackable rejects amount > owned")
+	_assert(inv.get_unidentified_instances().size() == 1, "[13/I08] get_unidentified_instances returns 1 unidentified sword")
+
+	var removed_sw: Dictionary = inv.remove_instance(String(sw2["instance_id"]))
+	_assert(String(removed_sw.get("item_id", "")) == "item_iron_sword" and inv.get_instance(String(sw2["instance_id"])).is_empty(), "[13/I08] remove_instance removes and returns equipment instance")
+
+	# forged_mods / ap_remaining / equipped_items SaveManager 직렬화 및 구버전 세이브 하위 호환 검증
+	sw1["forged_mods"] = [{"op": "hit_bonus", "value": 2}]
+	sw1["ap_remaining"] = 7
+	var pm: PartyManager = PartyManager.new()
+	var gs: GameState = GameState.new()
+	var sm: SaveManager = SaveManager.new()
+	sm.party_manager = pm
+	sm.game_state = gs
+	pm.init_default_party(db)
+	pm.party_inventory.from_dict(inv.to_dict())
+	var eq_sys: EquipmentSystem = EquipmentSystem.new()
+	var sk_eng: SkillModifierEngine = SkillModifierEngine.new()
+	var eq_res: Dictionary = eq_sys.equip_from_inventory(pm.get_member_at(0), pm.party_inventory, String(sw1["instance_id"]), "main_hand", sk_eng, db)
+	_assert(bool(eq_res["ok"]), "[13/Save] Equipped forged sword for save roundtrip")
+
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(sm.to_dict())) as Dictionary
+	pm.init_default_party(db)
+	_assert(sm.from_dict(saved), "[13/Save] Reloaded SPEC-13 save payload")
+	var reloaded_eq: Dictionary = pm.get_member_at(0).get_equipped_instance("main_hand")
+	_assert(
+		String(reloaded_eq.get("item_id", "")) == "item_iron_sword"
+		and int(reloaded_eq.get("ap_remaining", 0)) == 7
+		and (reloaded_eq.get("forged_mods", []) as Array).size() == 1
+		and bool(reloaded_eq.get("is_identified", true)) == false,
+		"[13/Save] Save roundtrip preserves equipped_items, forged_mods, ap_remaining, and is_identified"
+	)
+
+	var legacy_save: Dictionary = {
+		"version": 2,
+		"gold": 50,
+		"party": [{"id": "old_hero", "display_name": "구영웅", "level": 1, "exp": 0, "mhp": 30, "chp": 30, "atk": 8, "dex": 8}],
+		"party_inventory": {"max_capacity": 20, "next_seq": 2, "items": [{"instance_id": "inv_000001", "item_id": "item_healing_herb", "quantity": 2, "identified": false, "meta": {}}]},
+		"explored_tiles": {},
+		"triggered_events": [],
+	}
+	_assert(sm.from_dict(legacy_save), "[13/Save] Legacy save missing equipped_items/forged_mods/ap_remaining loads cleanly")
+	_assert(
+		pm.get_member_at(0).equipped_slots.size() == 8
+		and pm.get_member_at(0).equipped_items.is_empty()
+		and bool(pm.party_inventory.get_instance("inv_000001").get("is_identified", true)) == false,
+		"[13/Save] Legacy save initializes 8 equipped_slots and mirrors identified -> is_identified"
+	)
+	sm.free()
+	gs.free()
+	pm.free()
+
+
+## 47. SPEC-13 8부위 장착·해제, 양손무기 sub_hand 점유, 이도류(allow_dual_wield) 및 복합 조건 필터 검증
+func test_equipment_slots_conditions_and_dual_wield() -> void:
+	print("-- test_equipment_slots_conditions_and_dual_wield --")
+	var db: DataDB = DataDB.new()
+	db.load_all()
+	var eq_sys: EquipmentSystem = EquipmentSystem.new()
+	var sk_eng: SkillModifierEngine = SkillModifierEngine.new()
+	var inv: PartyInventory = PartyInventory.new()
+
+	var ch: CharacterData = _make_test_char("eq_knight", "기사", 50)
+	ch.race_id = "origin_01"
+	ch.class_id = "class_01"
+	ch.alignment_id = "lawful"
+	ch.gender_id = "male"
+	ch.tags = ["humanoid"]
+	ch.class_change_count = 0
+
+	# 8부위 전체 장착 검증
+	var slot_item_pairs: Array[Array] = [
+		["main_hand", "item_iron_sword"],
+		["sub_hand", "item_wood_shield"],
+		["head", "item_iron_helm"],
+		["body", "item_chain_mail"],
+		["arms", "item_leather_gloves"],
+		["feet", "item_swift_boots"],
+		["accessory_1", "item_guard_ring"],
+		["accessory_2", "item_innocent_charm"],
+	]
+	var all_8_ok: bool = true
+	for pair: Array in slot_item_pairs:
+		var inst: Dictionary = inv.add_item_instance(String(pair[1]), db, 1, true)
+		var r: Dictionary = eq_sys.equip_from_inventory(ch, inv, String(inst["instance_id"]), String(pair[0]), sk_eng, db)
+		if not bool(r["ok"]):
+			all_8_ok = false
+	_assert(all_8_ok and ch.equipped_items.size() == 8 and inv.get_used_slots() == 0, "[13/I01] Equipped all 8 fixed equipment slots cleanly")
+
+	# 양손무기(item_great_axe) 장착 시 기존 main_hand + sub_hand 자동 해제 및 __OCCUPIED_BY_MAIN__ 점유 검증
+	var axe: Dictionary = inv.add_item_instance("item_great_axe", db, 1, true)
+	var axe_res: Dictionary = eq_sys.equip_from_inventory(ch, inv, String(axe["instance_id"]), "main_hand", sk_eng, db)
+	_assert(
+		bool(axe_res["ok"])
+		and String(ch.equipped_slots["sub_hand"]) == EquipmentSystem.OCCUPIED_BY_MAIN
+		and ch.get_equipped_instance("sub_hand").is_empty()
+		and inv.find_items_by_id("item_iron_sword").size() == 1
+		and inv.find_items_by_id("item_wood_shield").size() == 1,
+		"[13/I01] Two-handed weapon auto-unequips sub_hand shield and occupies sub_hand with __OCCUPIED_BY_MAIN__"
+	)
+
+	# 양손무기 해제 시 sub_hand 점유 토큰 해제
+	var un_axe: Dictionary = eq_sys.unequip_to_inventory(ch, inv, "main_hand", sk_eng, db)
+	_assert(bool(un_axe["ok"]) and String(ch.equipped_slots["sub_hand"]).is_empty(), "[13/I01] Unequipping 2H weapon clears sub_hand occupation token")
+
+	# 이도류(allow_dual_wield): 미보유 시 sub_hand 한손무기 차단 -> 보유 시 허용
+	var dagger: Dictionary = inv.add_item_instance("item_short_blade", db, 1, true)
+	var dw_blocked: Dictionary = eq_sys.equip_from_inventory(ch, inv, String(dagger["instance_id"]), "sub_hand", sk_eng, db)
+	_assert(not bool(dw_blocked["ok"]) and String(dw_blocked["reason_key"]) == "ERR_EQUIP_NEED_DUAL_WIELD", "[13/I01] Off-hand 1H weapon blocked without allow_dual_wield")
+
+	# 스킬 모디파이어(skill_dual_wield) 부여 테스트용 임시 DB로 이도류 허용 검증
+	var dw_db: DataDB = DataDB.new()
+	var race_list: Array[Dictionary] = db.get_all_races()
+	for r_d: Dictionary in race_list:
+		if String(r_d["id"]) == "origin_01":
+			var p_arr: Array = (r_d["passive_skill_ids"] as Array).duplicate()
+			p_arr.append("skill_dual_wield")
+			r_d["passive_skill_ids"] = p_arr
+	dw_db.load_from_dicts({
+		"alignments": db.get_all_alignments(),
+		"genders": db.get_all_genders(),
+		"skills": db.get_all_skills(),
+		"spell_schools": db.get_all_spell_schools(),
+		"spells": db.get_all_spells(),
+		"races": race_list,
+		"classes": db.get_all_classes(),
+		"monsters_combat": db.get_all_monsters_combat(),
+		"items": db.get_all_items(),
+	})
+	var dw_ok: Dictionary = eq_sys.equip_from_inventory(ch, inv, String(dagger["instance_id"]), "sub_hand", sk_eng, dw_db)
+	_assert(bool(dw_ok["ok"]) and String(ch.get_equipped_instance("sub_hand").get("item_id", "")) == "item_short_blade", "[13/I01] Off-hand 1H weapon succeeds with allow_dual_wield skill modifier")
+
+	# I02: 복합 조건 필터 검증 (class, alignment, forbidden_tags, requires_innocent)
+	var mage: CharacterData = _make_test_char("cond_mage", "마법사", 25)
+	mage.class_id = "class_03"
+	mage.race_id = "origin_02"
+	mage.alignment_id = "evil"
+	mage.gender_id = "female"
+	mage.class_change_count = 1
+	mage.tags = ["undead"]
+
+	var r_cls: Dictionary = eq_sys.can_equip(mage, db.get_item("item_chain_mail"), sk_eng, db, "body")
+	_assert(not bool(r_cls["ok"]) and String(r_cls["reason_key"]) == "ERR_EQUIP_CLASS", "[13/I02] allowed_classes blocks class_03 from chain mail")
+
+	var r_align: Dictionary = eq_sys.can_equip(mage, db.get_item("item_innocent_charm"), sk_eng, db, "accessory_1")
+	_assert(not bool(r_align["ok"]) and String(r_align["reason_key"]) == "ERR_EQUIP_ALIGNMENT", "[13/I02] allowed_alignments blocks evil alignment")
+
+	mage.alignment_id = "lawful"
+	var r_forb: Dictionary = eq_sys.can_equip(mage, db.get_item("item_innocent_charm"), sk_eng, db, "accessory_1")
+	_assert(not bool(r_forb["ok"]) and String(r_forb["reason_key"]) == "ERR_EQUIP_FORBIDDEN_TAG", "[13/I02] forbidden_tags blocks undead tag")
+
+	mage.tags = ["humanoid"]
+	var r_inno: Dictionary = eq_sys.can_equip(mage, db.get_item("item_innocent_charm"), sk_eng, db, "accessory_1")
+	_assert(not bool(r_inno["ok"]) and String(r_inno["reason_key"]) == "ERR_EQUIP_INNOCENT", "[13/I02] requires_innocent blocks class_change_count > 0")
+
+	mage.class_change_count = 0
+	var r_pass: Dictionary = eq_sys.can_equip(mage, db.get_item("item_innocent_charm"), sk_eng, db, "accessory_1")
+	_assert(bool(r_pass["ok"]), "[13/I02] Satisfying all composite requirements allows equip")
+
+
+## 48. SPEC-13 원작식 저주(일반 해제 차단 + 해제 시 파기) 및 curse_immune/ignore_curse_penalty 면제 훅 검증
+func test_equipment_curse_and_immunity_hook() -> void:
+	print("-- test_equipment_curse_and_immunity_hook --")
+	var db: DataDB = DataDB.new()
+	db.load_all()
+	var eq_sys: EquipmentSystem = EquipmentSystem.new()
+	var sk_eng: SkillModifierEngine = SkillModifierEngine.new()
+	var inv: PartyInventory = PartyInventory.new()
+
+	# 1) 일반 캐릭터: 저주 잠금 -> 일반 해제 차단 -> uncurse_and_destroy() 파기
+	var normal: CharacterData = _make_test_char("norm_f", "일반전사", 40)
+	var c_inst: Dictionary = inv.add_item_instance("item_cursed_blade", db, 1, true)
+	var eq_c: Dictionary = eq_sys.equip_from_inventory(normal, inv, String(c_inst["instance_id"]), "main_hand", sk_eng, db)
+	_assert(bool(eq_c["ok"]) and bool(eq_c["cursed_locked"]), "[13/I05] Equipping cursed blade locks slot on normal character")
+
+	var un_fail: Dictionary = eq_sys.unequip_to_inventory(normal, inv, "main_hand", sk_eng, db)
+	_assert(not bool(un_fail["ok"]) and String(un_fail["reason_key"]) == "ERR_EQUIP_CURSED", "[13/I05] Normal unequip blocked with ERR_EQUIP_CURSED")
+
+	var agg_cursed: Dictionary = eq_sys.aggregate_equipment_stats(normal, db, sk_eng)
+	_assert(int(agg_cursed["ac_delta"]) == 2, "[13/I05] Normal character suffers +2 reverse AC curse penalty")
+
+	var uncurse: Dictionary = eq_sys.uncurse_and_destroy(normal, "main_hand", sk_eng, db, inv)
+	_assert(
+		bool(uncurse["ok"])
+		and bool(uncurse["destroyed"])
+		and normal.get_equipped_instance("main_hand").is_empty()
+		and inv.find_items_by_id("item_cursed_blade").is_empty(),
+		"[13/I05] uncurse_and_destroy() permanently destroys cursed equipment and clears slot"
+	)
+
+	# 2) curse_immune 태그 보유 캐릭터: 잠금/AC 패널티/파기 면제
+	var immune_ch: CharacterData = _make_test_char("imm_f", "면제전사", 40)
+	immune_ch.tags = ["humanoid", "curse_immune"]
+	var c_inst2: Dictionary = inv.add_item_instance("item_cursed_blade", db, 1, true)
+	var eq_c2: Dictionary = eq_sys.equip_from_inventory(immune_ch, inv, String(c_inst2["instance_id"]), "main_hand", sk_eng, db)
+	var agg_imm: Dictionary = eq_sys.aggregate_equipment_stats(immune_ch, db, sk_eng)
+	_assert(bool(eq_c2["ok"]) and not bool(eq_c2["cursed_locked"]) and int(agg_imm["ac_delta"]) == 0, "[13/I05] curse_immune tag bypasses curse lock and +AC penalty")
+	var un_imm: Dictionary = eq_sys.unequip_to_inventory(immune_ch, inv, "main_hand", sk_eng, db)
+	_assert(bool(un_imm["ok"]) and inv.find_items_by_id("item_cursed_blade").size() == 1, "[13/I05] curse_immune unequips cursed item without destruction")
+
+	# 3) ignore_curse_penalty 스킬 모디파이어(skill_curse_breaker) 보유 캐릭터: 면제 훅 검증
+	var cb_db: DataDB = DataDB.new()
+	var race_list: Array[Dictionary] = db.get_all_races()
+	for r_d: Dictionary in race_list:
+		if String(r_d["id"]) == "origin_01":
+			var p_arr: Array = (r_d["passive_skill_ids"] as Array).duplicate()
+			p_arr.append("skill_curse_breaker")
+			r_d["passive_skill_ids"] = p_arr
+	cb_db.load_from_dicts({
+		"alignments": db.get_all_alignments(),
+		"genders": db.get_all_genders(),
+		"skills": db.get_all_skills(),
+		"spell_schools": db.get_all_spell_schools(),
+		"spells": db.get_all_spells(),
+		"races": race_list,
+		"classes": db.get_all_classes(),
+		"monsters_combat": db.get_all_monsters_combat(),
+		"items": db.get_all_items(),
+	})
+	var breaker_ch: CharacterData = _make_test_char("cb_f", "파계전사", 40)
+	breaker_ch.race_id = "origin_01"
+	_assert(eq_sys.is_curse_immune(breaker_ch, sk_eng, cb_db), "[13/I05] ignore_curse_penalty modifier grants curse immunity")
+	var c_inst3: Dictionary = inv.find_items_by_id("item_cursed_blade")[0]
+	var eq_c3: Dictionary = eq_sys.equip_from_inventory(breaker_ch, inv, String(c_inst3["instance_id"]), "main_hand", sk_eng, cb_db)
+	var un_c3: Dictionary = eq_sys.uncurse_and_destroy(breaker_ch, "main_hand", sk_eng, cb_db, inv)
+	_assert(bool(eq_c3["ok"]) and not bool(eq_c3["cursed_locked"]) and bool(un_c3["ok"]) and not bool(un_c3["destroyed"]) and inv.find_items_by_id("item_cursed_blade").size() == 1, "[13/I05] ignore_curse_penalty preserves cursed item without destruction")
+
+
+## 49. SPEC-13 장착 장비 전투 스탯 전면 합산, 부여 스킬(granted_skill_ids) 및 equip_tag 조건 실연동 검증
+func test_equipment_combat_stats_and_equip_tag() -> void:
+	print("-- test_equipment_combat_stats_and_equip_tag --")
+	var db: DataDB = DataDB.new()
+	db.load_all()
+	var eq_sys: EquipmentSystem = EquipmentSystem.new()
+	var sk_eng: SkillModifierEngine = SkillModifierEngine.new()
+	var inv: PartyInventory = PartyInventory.new()
+
+	var ch: CharacterData = _make_test_char("stat_hero", "장비영웅", 50)
+	ch.race_id = "origin_01"
+	ch.class_id = "class_01"
+	var unarmed: CombatUnit = CombatUnit.from_character(ch, 0, db)
+
+	var sw: Dictionary = inv.add_item_instance("item_iron_sword", db, 1, true)
+	var sh: Dictionary = inv.add_item_instance("item_wood_shield", db, 1, true)
+	var cm: Dictionary = inv.add_item_instance("item_chain_mail", db, 1, true)
+	var gr: Dictionary = inv.add_item_instance("item_guard_ring", db, 1, true)
+	eq_sys.equip_from_inventory(ch, inv, String(sw["instance_id"]), "main_hand", sk_eng, db)
+	eq_sys.equip_from_inventory(ch, inv, String(sh["instance_id"]), "sub_hand", sk_eng, db)
+	eq_sys.equip_from_inventory(ch, inv, String(cm["instance_id"]), "body", sk_eng, db)
+	eq_sys.equip_from_inventory(ch, inv, String(gr["instance_id"]), "accessory_1", sk_eng, db)
+
+	var armed: CombatUnit = CombatUnit.from_character(ch, 0, db)
+	_assert(
+		armed.ac == unarmed.ac - 6
+		and armed.base_dmg_min == unarmed.base_dmg_min + 4
+		and armed.base_dmg_max == unarmed.base_dmg_max + 10
+		and armed.hit_bonus == 2
+		and armed.base_hits == unarmed.base_hits + 1,
+		"[13/I03] Equipped gear aggregates reverse AC (-6), DMG (+4~+10), HIT (+2), and HITS (+1)"
+	)
+	_assert(
+		is_equal_approx(float(armed.element_resists.get("fire", 0.0)), 10.0)
+		and is_equal_approx(float(armed.element_resists.get("ice", 0.0)), 15.0)
+		and float(armed.status_resists.get("poison", 0.0)) >= 25.0
+		and String(armed.race_multiplier_tiers.get("beast", "")) == "○"
+		and armed.equipped_tags.has("sword"),
+		"[13/I03] Equipped gear aggregates element_def, status_resist, race_mult, and equipped_tags"
+	)
+
+	# 부여 스킬(granted_skill_ids -> skill_iron_barrier) 전투 개시 시 자동 수집 및 드레인 장벽 부여 확인
+	var engine: CombatEngine = CombatEngine.new()
+	engine.start_combat([ch], [["slime"]], db, inv, false, null, 0.5)
+	var hero_u: CombatUnit = engine.get_unit_by_id("stat_hero")
+	_assert(
+		hero_u != null
+		and hero_u.skill_ids.has("skill_iron_barrier")
+		and int(hero_u.barriers.get("drain", 0)) >= 1,
+		"[13/I03] Granted skill from item_guard_ring (skill_iron_barrier) synced and grants drain barrier"
+	)
+
+	# SkillModifierEngine의 equip_tag 조건(skill_sword_mastery: sword 태그 시 물리 +25%) 실연동 검증
+	hero_u.skill_ids.append("skill_sword_mastery")
+	var dmg_with_sword: Dictionary = sk_eng.evaluate_phase(hero_u, "on_damage_calc", db, {"data_db": db})
+	_assert(
+		(dmg_with_sword["applied_skill_ids"] as Array).has("skill_sword_mastery")
+		and float((dmg_with_sword["scalars"] as Dictionary).get("phys_dmg_mult_pct", 0.0)) >= 25.0,
+		"[13/I03] equip_tag('sword') condition activates skill_sword_mastery when iron sword equipped"
+	)
+
+	# 검 해제 후 장궁(weapon_range = "L") 장착 -> equip_tag('sword') 비활성 + 사거리 L 반영 확인
+	eq_sys.unequip_to_inventory(ch, inv, "main_hand", sk_eng, db)
+	var bow: Dictionary = inv.add_item_instance("item_long_bow", db, 1, true)
+	eq_sys.equip_from_inventory(ch, inv, String(bow["instance_id"]), "main_hand", sk_eng, db)
+	hero_u.sync_from_character(db, sk_eng)
+	var dmg_with_bow: Dictionary = sk_eng.evaluate_phase(hero_u, "on_damage_calc", db, {"data_db": db})
+	_assert(
+		hero_u.weapon_range == "L" and not (dmg_with_bow["applied_skill_ids"] as Array).has("skill_sword_mastery"),
+		"[13/I03] Switching to Long Bow updates weapon_range to L and deactivates equip_tag('sword')"
+	)
+
+
+## 50. SPEC-13 귀환 자동 감정(IdentifyService), 소모품 캠프/전투 사용, 장비 특수 사용 및 소환수 제외 검증
+func test_identify_on_town_return_and_item_use() -> void:
+	print("-- test_identify_on_town_return_and_item_use --")
+	var db: DataDB = DataDB.new()
+	db.load_all()
+	var id_svc: IdentifyService = IdentifyService.new()
+	var eq_sys: EquipmentSystem = EquipmentSystem.new()
+	var sk_eng: SkillModifierEngine = SkillModifierEngine.new()
+	var inv: PartyInventory = PartyInventory.new()
+
+	var hero: CharacterData = _make_test_char("id_hero", "감정영웅", 60)
+	hero.stats["int"] = 12
+	hero.stats["pie"] = 12
+	var unid_sw: Dictionary = inv.add_item_instance("item_iron_sword", db, 1, false)
+	var unid_ring: Dictionary = inv.add_item_instance("item_guard_ring", db, 1, false)
+	eq_sys.equip_from_inventory(hero, inv, String(unid_ring["instance_id"]), "accessory_1", sk_eng, db)
+
+	_assert(
+		id_svc.get_display_name_key(unid_sw, db) == "ITEM_UNID_SWORD_NAME"
+		and id_svc.get_display_name_key(hero.get_equipped_instance("accessory_1"), db) == "ITEM_UNID_RING_NAME"
+		and not id_svc.can_identify_in_field(hero, sk_eng),
+		"[13/I04] Unidentified items return unidentified_name_key and can_identify_in_field defaults false"
+	)
+
+	var id_cnt: int = id_svc.identify_all_on_town_return(inv, [hero])
+	_assert(
+		id_cnt == 2
+		and id_svc.get_display_name_key(unid_sw, db) == "ITEM_IRON_SWORD_NAME"
+		and id_svc.get_display_name_key(hero.get_equipped_instance("accessory_1"), db) == "ITEM_GUARD_RING_NAME",
+		"[13/I04] identify_all_on_town_return() identifies both inventory and equipped items (count=2)"
+	)
+
+	# 캠프 소모품 사용 (item_healing_herb -> spell_minor_heal, 슬롯 무소모, 스택 차감)
+	var herb: Dictionary = inv.add_item_instance("item_healing_herb", db, 2, true)
+	hero.chp = 20
+	var camp_res: Dictionary = eq_sys.use_camp_item(hero, herb, inv, db)
+	_assert(
+		bool(camp_res["success"])
+		and hero.chp > 20
+		and int(inv.get_instance(String(herb["instance_id"]))["quantity"]) == 1,
+		"[13/I06] Camp consumable heals injured character via SpellSystem and decrements stack (2->1)"
+	)
+
+	# 전투 소모품(item_fire_scroll) & 장비 특수 사용(item_flame_staff) + 소환수 아이템 차단(C09)
+	var scroll: Dictionary = inv.add_item_instance("item_fire_scroll", db, 2, true)
+	var staff: Dictionary = inv.add_item_instance("item_flame_staff", db, 1, true)
+	eq_sys.equip_from_inventory(hero, inv, String(staff["instance_id"]), "main_hand", sk_eng, db)
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 42
+	var engine: CombatEngine = CombatEngine.new()
+	var dummy_mon: Dictionary = {
+		"id": "dummy_fire_target",
+		"display_name": "테스트더미",
+		"ac": 10,
+		"hp_range": [200, 200],
+		"agi": 5,
+		"attacks": [{"count": 1, "min_dmg": 2, "max_dmg": 4, "element": "physical"}],
+	}
+	engine.start_combat([hero], [[dummy_mon]], db, inv, false, rng, 0.5)
+	var h_u: CombatUnit = engine.get_unit_by_id("id_hero")
+	var e_u: CombatUnit = engine.enemy_units[0]
+	var hp_before: int = e_u.hp
+
+	var scroll_res: Dictionary = engine.use_combat_item_for_unit(h_u, scroll, e_u.unit_id)
+	_assert(
+		bool(scroll_res["success"])
+		and int(scroll_res.get("damage", 0)) > 0
+		and e_u.hp < hp_before
+		and int(inv.get_instance(String(scroll["instance_id"]))["quantity"]) == 1,
+		"[13/I06] Combat consumable scroll deals fire damage via SpellSystem and decrements stack"
+	)
+
+	var staff_inst: Dictionary = hero.get_equipped_instance("main_hand")
+	var staff_res: Dictionary = engine.use_combat_item_for_unit(h_u, staff_inst, e_u.unit_id, "main_hand")
+	_assert(
+		bool(staff_res["success"])
+		and int(staff_res.get("damage", 0)) > 0
+		and not bool(staff_res.get("item_consumed", true)),
+		"[13/I06] Equipped Flame Staff casts spell_fire_bolt via SpellSystem without stack consumption"
+	)
+
+	# C09: 소환수는 아이템 사용 불가
+	var sum_u: CombatUnit = engine.summon_ally("slime", db)
+	var sum_res: Dictionary = engine.use_combat_item_for_unit(sum_u, scroll, e_u.unit_id)
+	_assert(
+		sum_u != null
+		and not bool(sum_res["success"])
+		and String(sum_res.get("reason", "")) == "summon_item_forbidden",
+		"[13/I06/C09] Summoned unit strictly forbidden from using items"
+	)
+
+
+## 51. SPEC-13 주점 [장비], 캠프 [인벤토리], 귀환 자동 감정 및 전투 [아이템] UI 통합 검증
+func test_ui_tavern_equip_camp_inv_and_combat_item() -> void:
+	print("-- test_ui_tavern_equip_camp_inv_and_combat_item --")
+	var main_packed: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	if main_packed == null:
+		_assert(false, "[13/UI] main.tscn loaded for SPEC-13 UI integration test")
+		return
+
+	var main: Node = main_packed.instantiate()
+	root.add_child(main)
+	await process_frame
+	await process_frame
+
+	var gs: Node = main.get_node("GameState")
+	var pm: Node = main.get_node("PartyManager")
+	var player: Node = main.get_node("PlayerController")
+	var town_ui: Control = main.get_node("DebugHUD/TownUI") as Control
+	var camp_ui: Control = main.get_node("DebugHUD/CampUI") as Control
+	var combat_mgr: Node = main.get_node("CombatManager")
+	var combat_ui: Control = main.get_node("DebugHUD/CombatUI") as Control
+	var db: DataDB = gs.data_db
+
+	# 1. 주점 [장비] 메뉴 활성화 -> 장착 & 저주 해제 Confirm 팝업 검증
+	pm.party_inventory.clear()
+	pm.party_inventory.add_item_instance("item_cursed_blade", db, 1, true)
+	pm.party_inventory.add_item_instance("item_iron_sword", db, 1, true)
+
+	town_ui._input(_make_key_event(KEY_ENTER)) # TAVERN_MAIN (3)
+	town_ui._input(_make_key_event(KEY_S))     # 1
+	town_ui._input(_make_key_event(KEY_S))     # 2: 상태
+	town_ui._input(_make_key_event(KEY_ENTER)) # TAVERN_STATUS_SELECT (7)
+	town_ui._input(_make_key_event(KEY_ENTER)) # TAVERN_STATUS_RESULT (8) for slot 0
+	town_ui._input(_make_key_event(KEY_S))     # 좌측 메뉴 [장비] 선택
+	town_ui._input(_make_key_event(KEY_ENTER)) # TAVERN_STATUS_EQUIP (14)
+
+	var eq_panel: Panel = town_ui.get_status_equip_panel()
+	var town_standing: Control = town_ui.get_standing_portrait_ui()
+	_assert(
+		int(town_ui.get_screen_state()) == 14
+		and eq_panel.visible
+		and eq_panel.size == Vector2(760.0, 450.0)
+		and town_standing.visible
+		and town_standing.get_index() < eq_panel.get_parent().get_index(),
+		"[13/TownUI] Entered TAVERN_STATUS_EQUIP (14) with fixed 760x450 panel above StandingPortraitUI"
+	)
+
+	# 슬롯 0(주무기: 초기 롱소드 장착 중 -> row 0 = [장비 해제], row 1 = 저주받은 마검)
+	town_ui._input(_make_key_event(KEY_ENTER)) # focus candidates pane
+	town_ui._input(_make_key_event(KEY_S))     # row 1: item_cursed_blade
+	town_ui._input(_make_key_event(KEY_ENTER)) # equip cursed blade (replaces starter eq_wpn_001)
+	_assert(
+		String(pm.get_member_at(0).get_equipped_instance("main_hand").get("item_id", "")) == "item_cursed_blade"
+		and bool(pm.get_member_at(0).get_equipped_instance("main_hand").get("is_cursed_active", false)),
+		"[13/TownUI] Equipped cursed blade onto slot 0 main_hand with curse lock"
+	)
+
+	# 저주 장비 해제 시도 -> ModalPopup(Confirm) -> YES 확정 시 파기
+	town_ui._input(_make_key_event(KEY_ENTER)) # focus candidates pane (row 0 = [저주 해제 (파기)])
+	town_ui._input(_make_key_event(KEY_ENTER)) # triggers Confirm modal
+	var t_modal: Control = town_ui.get_modal_popup()
+	_assert(t_modal.is_open() and int(t_modal.get_mode()) == 2, "[13/TownUI] Uncursing cursed gear opens ModalPopup(Confirm)")
+	town_ui._input(_make_key_event(KEY_ENTER)) # Confirm YES
+	_assert(
+		not t_modal.is_open()
+		and pm.get_member_at(0).get_equipped_instance("main_hand").is_empty()
+		and pm.party_inventory.find_items_by_id("item_cursed_blade").is_empty(),
+		"[13/TownUI] Confirming uncurse destroys cursed blade and clears main_hand"
+	)
+
+	# 일반 철검 장착 확인 후 복귀 (인벤토리 첫 장비 = item_iron_sword)
+	town_ui._input(_make_key_event(KEY_ENTER)) # focus candidates pane (row 0 = 철검)
+	town_ui._input(_make_key_event(KEY_ENTER)) # equip iron sword
+	_assert(String(pm.get_member_at(0).get_equipped_instance("main_hand").get("item_id", "")) == "item_iron_sword", "[13/TownUI] Equipped iron sword cleanly")
+	town_ui._input(_make_key_event(KEY_SPACE)) # back to TAVERN_STATUS_RESULT (8)
+	_assert(int(town_ui.get_screen_state()) == 8, "[13/TownUI] Space returns from TAVERN_STATUS_EQUIP to TAVERN_STATUS_RESULT")
+
+	# 2. 던전 탐험 -> 캠프 [인벤토리] 미감정 열람 및 소모품 사용 + 귀환 자동 감정 검증
+	player.enter_dungeon(MapData.START_FLOOR)
+	await process_frame
+	pm.party_inventory.clear()
+	var unid_bow: Dictionary = pm.party_inventory.add_item_instance("item_long_bow", db, 1, false)
+	pm.party_inventory.add_item_instance("item_healing_herb", db, 2, true)
+	pm.get_member_at(0).chp = 15
+
+	camp_ui._input(_make_key_event(KEY_C)) # CAMP_MAIN
+	camp_ui._input(_make_key_event(KEY_S)) # 1
+	camp_ui._input(_make_key_event(KEY_S)) # 2
+	camp_ui._input(_make_key_event(KEY_S)) # 3: [인벤토리]
+	camp_ui._input(_make_key_event(KEY_ENTER)) # CAMP_INVENTORY (4)
+	var inv_txt: String = camp_ui.get_inventory_view_text()
+	_assert(
+		int(camp_ui.get_screen_state()) == 4
+		and camp_ui.get_inventory_panel().size == Vector2(760.0, 450.0)
+		and inv_txt.contains("?활")
+		and inv_txt.contains("[미감정]"),
+		"[13/CampUI] CAMP_INVENTORY (760x450) renders unidentified item with unidentified_name_key"
+	)
+
+	# 치유 약초(row 1) 선택 -> Enter -> CAMP_INVENTORY_TARGET (5) -> Enter 사용 -> Notice 팝업
+	camp_ui._input(_make_key_event(KEY_S))     # row 1: item_healing_herb
+	camp_ui._input(_make_key_event(KEY_ENTER)) # CAMP_INVENTORY_TARGET (5)
+	_assert(int(camp_ui.get_screen_state()) == 5, "[13/CampUI] Selecting camp consumable enters CAMP_INVENTORY_TARGET")
+	camp_ui._input(_make_key_event(KEY_ENTER)) # use on slot 0
+	var c_modal: Control = camp_ui.get_modal_popup()
+	_assert(
+		pm.get_member_at(0).chp > 15
+		and c_modal.is_open()
+		and int(c_modal.get_mode()) == 1,
+		"[13/CampUI] Camp consumable heals target ally and opens Notice popup"
+	)
+	camp_ui._input(_make_key_event(KEY_ENTER)) # close modal
+	camp_ui._input(_make_key_event(KEY_SPACE)) # back to CAMP_MAIN
+	camp_ui._input(_make_key_event(KEY_SPACE)) # close camp -> Mode.EXPLORE
+
+	# 마을 귀환 시 자동 감정 검증
+	gs.set_mode(3) # Mode.TOWN
+	await process_frame
+	_assert(
+		town_ui.get_last_town_identify_count() >= 1
+		and bool(pm.party_inventory.get_instance(String(unid_bow["instance_id"])).get("is_identified", false)),
+		"[13/I04/TownUI] Returning to Mode.TOWN auto-identifies unidentified items in inventory"
+	)
+
+	# 3. 전투 [아이템] 커맨드 활성화 (인벤토리 소모품 + 장착 특수사용 장비 표시) 검증
+	var dtc: Resource = load("res://resources/transitions/dungeon_to_combat.tres")
+	var ctd: Resource = load("res://resources/transitions/combat_to_dungeon.tres")
+	dtc.enabled = false
+	ctd.enabled = false
+	combat_mgr.encounter_banner_duration = 0.0
+	combat_mgr.action_delay = 0.0
+	combat_mgr.log_line_delay = 0.0
+	combat_mgr.flee_chance = 1.0
+
+	pm.party_inventory.add_item_instance("item_fire_scroll", db, 1, true)
+	var eq_sys_c: EquipmentSystem = EquipmentSystem.new()
+	var sk_eng_c: SkillModifierEngine = SkillModifierEngine.new()
+	var staff_c: Dictionary = pm.party_inventory.add_item_instance("item_flame_staff", db, 1, true)
+	eq_sys_c.unequip_to_inventory(pm.get_member_at(0), pm.party_inventory, "main_hand", sk_eng_c, db)
+	eq_sys_c.equip_from_inventory(pm.get_member_at(0), pm.party_inventory, String(staff_c["instance_id"]), "main_hand", sk_eng_c, db)
+
+	combat_mgr.start_combat(["slime"])
+	await process_frame
+	await process_frame
+	var item_btn: Button = combat_ui.get_item_button()
+	_assert(item_btn != null and not item_btn.disabled, "[13/CombatUI] [Item] command enabled when combat consumables/usable gear exist")
+	item_btn.pressed.emit()
+	await process_frame
+	var it_entries: Array = combat_ui.get_skill_entries()
+	var has_inv_scroll: bool = false
+	var has_eq_staff: bool = false
+	for ie: Variant in it_entries:
+		if ie is Dictionary:
+			var d: Dictionary = ie as Dictionary
+			var iid: String = String((d.get("instance", {}) as Dictionary).get("item_id", ""))
+			if iid == "item_fire_scroll" and String(d.get("source", "")) == "inventory":
+				has_inv_scroll = true
+			elif iid == "item_flame_staff" and String(d.get("source", "")) == "equipped":
+				has_eq_staff = true
+	_assert(
+		int(combat_ui.get_input_sub_mode()) == 4
+		and has_inv_scroll
+		and has_eq_staff,
+		"[13/CombatUI] ITEM_SELECT lists both inventory combat consumables and equipped use_spell_id gear"
+	)
+
+	combat_ui._input(_make_key_event(KEY_SPACE))
+	for _i: int in range(6):
+		if combat_mgr.phase == 2:
+			combat_mgr.submit_command(3) # FLEE
+	await process_frame
+	dtc.enabled = true
+	ctd.enabled = true
+	main.queue_free()
+	await process_frame
+
+
+## =========================================================
+## SPEC-13.1 강타 삭제, 공격 로그 HIT 포맷 및 초기 파티 기본 장비 검증
+## =========================================================
+
+## 52. SPEC-13.1 skill_basic_strike (강타 3/3) 완전 삭제 검증
+func test_basic_strike_removed() -> void:
+	print("-- test_basic_strike_removed --")
+	var db: DataDB = DataDB.new()
+	_assert(db.load_all() == OK, "[13.1] DataDB.load_all() succeeds after removing skill_basic_strike")
+	var errs: Array[String] = db.validate_all()
+	_assert(errs.is_empty(), "[13.1] DataDB.validate_all() returns 0 errors (got: %s)" % str(errs))
+	_assert(
+		db.get_skill("skill_basic_strike").is_empty(),
+		"[13.1] DataDB.get_skill('skill_basic_strike') is empty"
+	)
+
+	var any_class_ref: bool = false
+	for cls_def: Dictionary in db.get_all_classes():
+		var b_ids: Array = cls_def.get("base_skill_ids", []) as Array
+		var m_ids: Array = cls_def.get("mastery_skill_ids", []) as Array
+		if b_ids.has("skill_basic_strike") or m_ids.has("skill_basic_strike"):
+			any_class_ref = true
+	_assert(not any_class_ref, "[13.1] No class in classes.json references skill_basic_strike")
+
+	var pm: PartyManager = PartyManager.new()
+	pm.init_default_party(db)
+	var sk_eng: SkillModifierEngine = SkillModifierEngine.new()
+	var any_member_has_basic_strike: bool = false
+	for i: int in range(PartyManager.MAX_PARTY_SIZE):
+		var ch: CharacterData = pm.get_member_at(i)
+		if ch == null:
+			continue
+		var u: CombatUnit = CombatUnit.from_character(ch, i, db)
+		var sk_ids: Array[String] = sk_eng.collect_unit_skills(u, db)
+		if sk_ids.has("skill_basic_strike"):
+			any_member_has_basic_strike = true
+	_assert(not any_member_has_basic_strike, "[13.1] No starter party member owns skill_basic_strike")
+	pm.free()
+
+
+## 53. SPEC-13.1 전투 물리/다단 공격 로그 "{actor} / {action} / {hits} HIT / {damage}" 및 "0 HIT / MISS" 검증
+func test_combat_attack_log_hit_format() -> void:
+	print("-- test_combat_attack_log_hit_format --")
+	var prev_locale: String = TranslationServer.get_locale()
+	TranslationServer.set_locale("ko")
+	var fmt_hit_ko: String = CombatEngine.format_attack_log("전사1", "공격", 2, 18)
+	var fmt_miss_ko: String = CombatEngine.format_attack_log("전사1", "공격", 0, 0)
+	_assert(fmt_hit_ko == "전사1 / 공격 / 2 HIT / 18", "[13.1/Log] format_attack_log(ko) hit matches '{actor} / {action} / {hits} HIT / {damage}' (got: %s)" % fmt_hit_ko)
+	_assert(fmt_miss_ko == "전사1 / 공격 / 0 HIT / MISS", "[13.1/Log] format_attack_log(ko) miss matches '{actor} / {action} / 0 HIT / MISS' (got: %s)" % fmt_miss_ko)
+
+	TranslationServer.set_locale("en")
+	var fmt_hit_en: String = CombatEngine.format_attack_log("Fighter1", "Attack", 3, 27)
+	var fmt_miss_en: String = CombatEngine.format_attack_log("Fighter1", "Attack", 0, 0)
+	_assert(fmt_hit_en == "Fighter1 / Attack / 3 HIT / 27", "[13.1/Log] format_attack_log(en) hit matches format (got: %s)" % fmt_hit_en)
+	_assert(fmt_miss_en == "Fighter1 / Attack / 0 HIT / MISS", "[13.1/Log] format_attack_log(en) miss matches format (got: %s)" % fmt_miss_en)
+	TranslationServer.set_locale("ko")
+
+	# CombatEngine 다단 공격 명중 및 0 HIT MISS 검증
+	var db: DataDB = DataDB.new()
+	db.load_all()
+	var inv: PartyInventory = PartyInventory.new()
+	var hero: CharacterData = _make_test_char("log_hero", "로그전사", 60)
+	var dummy_mon: Dictionary = {
+		"id": "log_dummy",
+		"display_name": "더미",
+		"ac": 20,
+		"hp_range": [300, 300],
+		"agi": 5,
+		"attacks": [{"count": 1, "min_dmg": 2, "max_dmg": 4, "element": "physical"}],
+	}
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 77
+	var eng: CombatEngine = CombatEngine.new()
+	eng.start_combat([hero], [[dummy_mon]], db, inv, false, rng, 0.5)
+	var h_u: CombatUnit = eng.get_unit_by_id("log_hero")
+	var e_u: CombatUnit = eng.enemy_units[0]
+	h_u.base_hits = 3
+	h_u.hit_bonus = 40
+	h_u.base_dmg_min = 5
+	h_u.base_dmg_max = 5
+
+	eng.queue_command("log_hero", {"action": "attack", "target_id": e_u.unit_id, "hit_bonus": 40})
+	var r_hit: Array[Dictionary] = eng.execute_round({e_u.unit_id: {"action": "defend"}})
+	var h_hit: Dictionary = _find_actor_result(r_hit, "log_hero")
+	var expected_hit_log: String = "로그전사 / 공격 / %d HIT / %d" % [int(h_hit["hits_landed"]), int(h_hit["damage"])]
+	_assert(
+		int(h_hit.get("hits_landed", 0)) >= 1
+		and String(h_hit.get("log_text", "")) == expected_hit_log,
+		"[13.1/Engine] Multi-hit physical attack log_text matches '%s' (got: %s)" % [expected_hit_log, String(h_hit.get("log_text", ""))]
+	)
+
+	# 빗나감 (0 HIT / MISS) 케이스: 1타 + 명중 하한 5%에서 0타가 나올 때까지 결정적 검증
+	h_u.base_hits = 1
+	h_u.hit_bonus = -100
+	e_u.ac = -50
+	var got_miss_log: String = ""
+	for _try: int in range(20):
+		eng.queue_command("log_hero", {"action": "attack", "target_id": e_u.unit_id, "hit_bonus": -100})
+		var r_m: Array[Dictionary] = eng.execute_round({e_u.unit_id: {"action": "defend"}})
+		var hm: Dictionary = _find_actor_result(r_m, "log_hero")
+		if int(hm.get("hits_landed", -1)) == 0:
+			got_miss_log = String(hm.get("log_text", ""))
+			break
+	_assert(got_miss_log == "로그전사 / 공격 / 0 HIT / MISS", "[13.1/Engine] 0-hit physical attack produces '로그전사 / 공격 / 0 HIT / MISS' (got: %s)" % got_miss_log)
+
+	# CombatManager 실전 라운드 battle_log_line 출력 포맷 검증
+	var main_packed: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	if main_packed != null:
+		var main: Node = main_packed.instantiate()
+		root.add_child(main)
+		await process_frame
+		await process_frame
+
+		var combat_mgr: Node = main.get_node("CombatManager")
+		var transition: Node = main.get_node("ScreenTransition")
+		var dtc: Resource = transition.get_preset(&"dungeon_to_combat")
+		var ctd: Resource = transition.get_preset(&"combat_to_dungeon")
+		dtc.enabled = false
+		ctd.enabled = false
+		combat_mgr.encounter_banner_duration = 0.0
+		combat_mgr.action_delay = 0.0
+		combat_mgr.log_line_delay = 0.0
+		combat_mgr.flee_chance = 1.0
+
+		var captured_lines: Array[String] = []
+		combat_mgr.battle_log_line.connect(func(txt: String, _col: Color) -> void:
+			captured_lines.append(txt)
+		)
+
+		combat_mgr.start_combat(["slime"])
+		await process_frame
+		await process_frame
+		# 아군 공격이 1회 이상 HIT 로그 포맷을 생성하도록 슬롯 0 다단 설정 후 자동 공격 실행
+		var u0: CombatUnit = combat_mgr.get_combat_unit_for_slot(0)
+		if u0 != null:
+			u0.base_hits = 2
+			u0.hit_bonus = 30
+		combat_mgr.submit_auto_attack_commands()
+		await process_frame
+		await process_frame
+
+		var hit_regex: RegEx = RegEx.new()
+		hit_regex.compile("^.+ / .+ / (\\d+ HIT / \\d+|0 HIT / MISS)$")
+		var matched_attack_log: bool = false
+		for ln: String in captured_lines:
+			if hit_regex.search(ln) != null:
+				matched_attack_log = true
+				break
+		_assert(
+			matched_attack_log,
+			"[13.1/CombatManager] Live battle_log_line emits '{actor} / {action} / {hits} HIT / {dmg}' format (lines=%s)" % str(captured_lines)
+		)
+
+		for _i: int in range(6):
+			if combat_mgr.phase == 2:
+				combat_mgr.submit_command(3) # FLEE
+		await process_frame
+		dtc.enabled = true
+		ctd.enabled = true
+		main.queue_free()
+		await process_frame
+
+	TranslationServer.set_locale(prev_locale)
+
+
+## 54. SPEC-13.1 초기 파티 기본 장비 6종 자동 장착 및 CombatUnit 합산 스탯 반영 검증
+func test_starter_party_equipment_loaded() -> void:
+	print("-- test_starter_party_equipment_loaded --")
+	var db: DataDB = DataDB.new()
+	db.load_all()
+
+	# 기본 장비 6종 마스터 등록 확인
+	for starter_id: String in ["eq_wpn_001", "eq_wpn_033", "eq_wpn_081", "eq_wpn_116", "eq_arm_250", "eq_arm_233"]:
+		_assert(db.has_item(starter_id), "[13.1/Starter] DataDB contains starter item '%s'" % starter_id)
+
+	var pm: PartyManager = PartyManager.new()
+	pm.init_default_party(db)
+	_assert(pm.party_inventory.get_used_slots() == 0, "[13.1/Starter] PartyInventory starts clean after equipping starter gear")
+
+	var expected: Array[Dictionary] = [
+		{"slot": 0, "id": "fighter_1", "main": "eq_wpn_001", "body": "eq_arm_250", "sub_token": "", "range": "S", "hit": 4, "ac_delta": -2, "dmin": 2, "dmax": 7},
+		{"slot": 1, "id": "fighter_2", "main": "eq_wpn_001", "body": "eq_arm_250", "sub_token": "", "range": "S", "hit": 4, "ac_delta": -2, "dmin": 2, "dmax": 7},
+		{"slot": 2, "id": "paladin", "main": "eq_wpn_001", "body": "eq_arm_250", "sub_token": "", "range": "S", "hit": 4, "ac_delta": -2, "dmin": 2, "dmax": 7},
+		{"slot": 3, "id": "rogue", "main": "eq_wpn_033", "body": "eq_arm_250", "sub_token": "", "range": "S", "hit": 2, "ac_delta": -2, "dmin": 1, "dmax": 5},
+		{"slot": 4, "id": "mage", "main": "eq_wpn_116", "body": "eq_arm_233", "sub_token": CharacterData.OCCUPIED_BY_MAIN_TOKEN, "range": "M", "hit": 2, "ac_delta": -1, "dmin": 1, "dmax": 5},
+		{"slot": 5, "id": "priest", "main": "eq_wpn_081", "body": "eq_arm_233", "sub_token": "", "range": "M", "hit": 3, "ac_delta": -1, "dmin": 2, "dmax": 6},
+	]
+
+	for spec: Dictionary in expected:
+		var s_idx: int = int(spec["slot"])
+		var ch: CharacterData = pm.get_member_at(s_idx)
+		var main_inst: Dictionary = ch.get_equipped_instance("main_hand")
+		var body_inst: Dictionary = ch.get_equipped_instance("body")
+		var sub_tok: String = String(ch.equipped_slots.get("sub_hand", ""))
+
+		_assert(
+			String(main_inst.get("item_id", "")) == String(spec["main"])
+			and bool(main_inst.get("is_identified", false))
+			and String(body_inst.get("item_id", "")) == String(spec["body"])
+			and bool(body_inst.get("is_identified", false))
+			and sub_tok == String(spec["sub_token"]),
+			"[13.1/Starter] %s equipped main=%s, body=%s, sub_hand='%s' (identified)" % [String(spec["id"]), String(spec["main"]), String(spec["body"]), sub_tok]
+		)
+
+		var u_naked: CombatUnit = CombatUnit.from_character(ch, s_idx, db, false)
+		var u_geared: CombatUnit = CombatUnit.from_character(ch, s_idx, db, true)
+		_assert(
+			u_geared.weapon_range == String(spec["range"])
+			and u_geared.hit_bonus == int(spec["hit"])
+			and u_geared.base_hits == 1
+			and u_geared.ac == u_naked.ac + int(spec["ac_delta"])
+			and u_geared.base_dmg_min == u_naked.base_dmg_min + int(spec["dmin"])
+			and u_geared.base_dmg_max == u_naked.base_dmg_max + int(spec["dmax"]),
+			"[13.1/Starter] %s CombatUnit synced range=%s, hit=+%d, hits=1, AC=%d, DMG=%d~%d" % [
+				String(spec["id"]),
+				u_geared.weapon_range,
+				u_geared.hit_bonus,
+				u_geared.ac,
+				u_geared.base_dmg_min,
+				u_geared.base_dmg_max,
+			]
+		)
+
+	# 도적 대거(eq_wpn_033)의 sub_weapon / dagger 태그 호환성 확인
+	var rogue_u: CombatUnit = CombatUnit.from_character(pm.get_member_at(3), 3, db, true)
+	_assert(
+		rogue_u.equipped_tags.has("dagger") and rogue_u.equipped_tags.has("sub_weapon"),
+		"[13.1/Starter] Rogue dagger includes 'dagger' and 'sub_weapon' tags for future dual-wield compatibility"
+	)
+
+	pm.free()
+
+
+## =========================================================
+## SPEC-14 오디오(BGM·SFX·볼륨 설정) 시스템 검증
+## =========================================================
+
+## 55. SPEC-14 AudioConfig 볼륨 10단계 <-> dB 변환 및 스킬/스펠/무기/몬스터 SFX 해석 검증
+func test_audio_config_volume_and_sfx_resolution() -> void:
+	print("-- test_audio_config_volume_and_sfx_resolution --")
+	_assert(
+		is_equal_approx(AudioConfig.step_to_db(0), -80.0) and AudioConfig.is_muted_step(0),
+		"[14/AudioConfig] step 0 returns -80.0 dB and mute=true"
+	)
+	_assert(
+		is_equal_approx(AudioConfig.step_to_db(5), linear_to_db(0.5)) and not AudioConfig.is_muted_step(5),
+		"[14/AudioConfig] step 5 returns linear_to_db(0.5) and mute=false"
+	)
+	_assert(
+		is_equal_approx(AudioConfig.step_to_db(10), 0.0),
+		"[14/AudioConfig] step 10 returns 0.0 dB"
+	)
+	_assert(
+		AudioConfig.clamp_volume_step(-4) == 0
+		and is_equal_approx(AudioConfig.step_to_db(-4), -80.0)
+		and AudioConfig.clamp_volume_step(25) == 10
+		and is_equal_approx(AudioConfig.step_to_db(99), 0.0),
+		"[14/AudioConfig] Out-of-range volume steps clamp cleanly to 0..10"
+	)
+
+	var db: DataDB = DataDB.new()
+	db.load_all()
+
+	# 스킬 / 스펠 SFX 해석
+	var sk_blood: Dictionary = AudioConfig.resolve_skill_sfx(db.get_skill("skill_blood_slash"))
+	var sk_passive: Dictionary = AudioConfig.resolve_skill_sfx(db.get_skill("skill_phys_mastery"))
+	_assert(
+		String(sk_blood["cast_sfx_id"]) == "sfx_attack_swing"
+		and String(sk_blood["hit_sfx_id"]) == "sfx_attack_hit"
+		and String(sk_passive["cast_sfx_id"]).is_empty(),
+		"[14/AudioConfig] Skill SFX resolves explicit cast/hit IDs and leaves omitted skills empty"
+	)
+
+	var sp_fire: Dictionary = AudioConfig.resolve_spell_sfx(db.get_spell("spell_fire_bolt"))
+	var sp_heal: Dictionary = AudioConfig.resolve_spell_sfx(db.get_spell("spell_minor_heal"))
+	_assert(
+		String(sp_fire["cast_sfx_id"]) == "sfx_spell_cast"
+		and String(sp_fire["hit_sfx_id"]) == "sfx_fireball_hit"
+		and String(sp_heal["hit_sfx_id"]) == "sfx_heal_hit",
+		"[14/AudioConfig] Spell SFX resolves spell-specific cast_sfx_id and hit_sfx_id"
+	)
+
+	# 무기 일반 공격 VFX/SFX 해석 (지정값 vs defaults 폴백)
+	var staff_audio: Dictionary = AudioConfig.resolve_weapon_attack_audio(db.get_item("item_flame_staff"), db)
+	var dagger_audio: Dictionary = AudioConfig.resolve_weapon_attack_audio(db.get_item("eq_wpn_033"), db)
+	_assert(
+		String(staff_audio["attack_vfx_id"]) == "vfx_fireball"
+		and String(staff_audio["cast_sfx_id"]) == "sfx_spell_cast"
+		and String(staff_audio["hit_sfx_id"]) == "sfx_fireball_hit",
+		"[14/AudioConfig] Weapon with explicit attack_vfx_id/SFX overrides resolves custom IDs"
+	)
+	_assert(
+		String(dagger_audio["attack_vfx_id"]) == "vfx_slash"
+		and String(dagger_audio["cast_sfx_id"]) == "sfx_attack_swing"
+		and String(dagger_audio["hit_sfx_id"]) == "sfx_attack_hit",
+		"[14/AudioConfig] Weapon without explicit audio fields falls back to audio.json defaults"
+	)
+
+	# 몬스터 일반 공격 VFX/SFX 해석 (지정값 vs defaults 폴백)
+	var goblin_audio: Dictionary = AudioConfig.resolve_monster_attack_audio(db.get_monster_combat("goblin"), db)
+	var slime_audio: Dictionary = AudioConfig.resolve_monster_attack_audio(db.get_monster_combat("slime"), db)
+	_assert(
+		String(goblin_audio["cast_sfx_id"]) == "sfx_attack_swing"
+		and String(goblin_audio["hit_sfx_id"]) == "sfx_attack_hit"
+		and String(slime_audio["cast_sfx_id"]) == "sfx_attack_swing"
+		and String(slime_audio["hit_sfx_id"]) == "sfx_attack_hit",
+		"[14/AudioConfig] Monster attack SFX resolves explicit fields and falls back to defaults"
+	)
+
+
+## 56. SPEC-14 MISS/회피 피격 SFX 차단, DataDB audio.json 검증, AssetRegistry 폴백 및 MapData 층 BGM 검증
+func test_audio_miss_suppression_and_db_validation() -> void:
+	print("-- test_audio_miss_suppression_and_db_validation --")
+	# 단일 대상 MISS / 회피 억제
+	_assert(not AudioConfig.should_play_hit_sfx(0, false, false), "[14/MISS] hits==0 suppresses hit SFX")
+	_assert(not AudioConfig.should_play_hit_sfx(2, true, false), "[14/MISS] evaded==true suppresses hit SFX even if hits>0")
+	_assert(AudioConfig.should_play_hit_sfx(1, false, false), "[14/MISS] hits==1 allows hit SFX")
+	_assert(AudioConfig.should_play_hit_sfx(3, false, false), "[14/MISS] multi-hit hits>1 allows hit SFX (played once)")
+	_assert(AudioConfig.should_play_hit_sfx(0, false, true), "[14/MISS] non-damage effect_applied==true allows hit SFX")
+
+	# 광역/다중 대상 판정
+	_assert(
+		AudioConfig.should_play_multi_target_hit_sfx([
+			{"hits": 0, "evaded": false},
+			{"hits": 1, "evaded": false},
+		]),
+		"[14/MISS] Multi-target with >=1 hit plays hit SFX once"
+	)
+	_assert(
+		not AudioConfig.should_play_multi_target_hit_sfx([
+			{"hits": 0, "evaded": false},
+			{"hits": 1, "evaded": true},
+		]),
+		"[14/MISS] Multi-target where all miss/evade suppresses hit SFX"
+	)
+
+	# DataDB audio.json 로드 + 무결성 검증 및 오류 탐지
+	var db: DataDB = DataDB.new()
+	_assert(db.load_all() == OK, "[14/DataDB] DataDB.load_all() loads audio.json cleanly")
+	var errs: Array[String] = db.validate_all()
+	_assert(errs.is_empty(), "[14/DataDB] DataDB.validate_all() returns 0 errors with audio.json (got: %s)" % str(errs))
+	_assert(
+		db.has_bgm("bgm_town_default")
+		and db.has_bgm("bgm_battle_default")
+		and db.has_sfx("sfx_attack_swing")
+		and db.has_sfx("sfx_attack_hit"),
+		"[14/DataDB] audio.json bgm/sfx IDs indexed cleanly"
+	)
+
+	var bad_db: DataDB = DataDB.new()
+	bad_db.load_from_dicts({
+		"audio": {
+			"defaults": {
+				"town_bgm_id": "missing_town_bgm",
+				"battle_bgm_id": "bgm_ok",
+				"attack_cast_sfx_id": "sfx_ok",
+				"attack_hit_sfx_id": "missing_hit_sfx",
+			},
+			"bgm": {"bgm_ok": "res://assets/audio/bgm/ok.ogg"},
+			"sfx": {"sfx_ok": "res://assets/audio/sfx/ok.wav"},
+		},
+		"skills": [
+			{
+				"id": "sk_bad_sfx",
+				"name_key": "SKILL_IRON_BARRIER_NAME",
+				"desc_key": "SKILL_IRON_BARRIER_DESC",
+				"kind": "ACTIVE",
+				"trigger_phase": "on_damage_calc",
+				"cast_sfx_id": "nonexistent_sfx",
+				"cost": {"type": "none", "value": 0},
+				"conditions": [],
+				"modifiers": [],
+			},
+		],
+	})
+	var bad_errs: Array[String] = bad_db.validate_all()
+	var bad_joined: String = " | ".join(bad_errs)
+	_assert(
+		bad_joined.contains("missing_town_bgm")
+		and bad_joined.contains("missing_hit_sfx")
+		and bad_joined.contains("nonexistent_sfx"),
+		"[14/DataDB] validate_all() catches unknown BGM/SFX IDs in defaults and skills"
+	)
+
+	# AssetRegistry.load_audio_stream() 부재 파일 무음 안전 폴백 (1회 경고)
+	var reg: AssetRegistry = AssetRegistry.new()
+	var missing_path: String = "res://assets/audio/sfx/__missing_spec14_test__.wav"
+	_assert(reg.load_audio_stream(missing_path) == null, "[14/AssetRegistry] Missing audio path returns null safely")
+	_assert(reg.load_audio_stream(missing_path) == null, "[14/AssetRegistry] Repeated missing audio lookup reuses cached null")
+
+	# MapData 층별 BGM ID 매핑 확인
+	_assert(
+		MapData.get_floor_bgm_id(1) == "bgm_dungeon_crypt_f1"
+		and MapData.get_floor_bgm_id(2) == "bgm_dungeon_crypt_f2"
+		and MapData.get_floor_bgm_id(3) == "bgm_dungeon_forest_f3",
+		"[14/MapData] Floor BGM IDs defined for B1F, B2F, and Forest F1"
+	)
+
+
+## 57. SPEC-14 SaveManager audio_settings 직렬화/역직렬화 및 구버전 세이브 하위 호환 검증
+func test_audio_save_manager_and_legacy_compat() -> void:
+	print("-- test_audio_save_manager_and_legacy_compat --")
+	var gs: GameState = GameState.new()
+	gs.data_db.load_all()
+	var pm: PartyManager = PartyManager.new()
+	pm.init_default_party(gs.data_db)
+	var am: AudioManager = AudioManager.new()
+	am.game_state = gs
+	am._ensure_audio_buses()
+	am._build_players()
+
+	var sm: SaveManager = SaveManager.new()
+	sm.save_path = "user://test_spec14_audio_save.json"
+	sm.party_manager = pm
+	sm.game_state = gs
+	sm.audio_manager = am
+
+	am.apply_volumes(3, 9)
+	var serialized: Dictionary = sm.to_dict()
+	var a_cfg: Dictionary = serialized.get("audio_settings", {}) as Dictionary
+	_assert(
+		int(a_cfg.get("bgm_volume", -1)) == 3 and int(a_cfg.get("sfx_volume", -1)) == 9,
+		"[14/Save] SaveManager.to_dict() serializes audio_settings (3, 9)"
+	)
+
+	_assert(sm.save_game(), "[14/Save] save_game() persists audio_settings to JSON")
+	am.apply_volumes(0, 0)
+	var bgm_idx: int = AudioServer.get_bus_index(AudioConfig.BUS_BGM)
+	_assert(bgm_idx >= 0 and AudioServer.is_bus_mute(bgm_idx), "[14/AudioManager] Volume step 0 mutes BGM bus")
+
+	_assert(sm.load_game(), "[14/Save] load_game() restores audio_settings from JSON")
+	_assert(
+		am.get_bgm_volume_step() == 3
+		and am.get_sfx_volume_step() == 9
+		and not AudioServer.is_bus_mute(bgm_idx),
+		"[14/Save] load_game() immediately applies restored volumes (3, 9) to AudioManager & AudioServer"
+	)
+	sm.delete_save()
+
+	# audio_settings가 누락된 구버전 세이브 로드 시 기본값 (8, 8) 복원 검증
+	var legacy_save: Dictionary = {
+		"version": 2,
+		"gold": 120,
+		"party": [
+			{"id": "legacy_hero", "name": "구버전영웅", "level": 1, "exp": 0, "mhp": 30, "hp": 30, "atk": 8, "dex": 8},
+		],
+		"explored_tiles": {},
+		"triggered_events": [],
+	}
+	_assert(sm.from_dict(legacy_save), "[14/Save] Legacy save missing audio_settings loads cleanly")
+	_assert(
+		am.get_bgm_volume_step() == 8 and am.get_sfx_volume_step() == 8,
+		"[14/Save] Missing audio_settings falls back to default (8, 8)"
+	)
+
+	sm.free()
+	am.free()
+	pm.free()
+	gs.free()
+
+
+## 58. SPEC-14 주점 설정 볼륨 UI, BGM 전환 및 전투 발동/피격 SFX 통합 검증
+func test_town_combat_audio_ui_integration() -> void:
+	print("-- test_town_combat_audio_ui_integration --")
+	var main_packed: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	if main_packed == null:
+		_assert(false, "[14/UI] main.tscn loaded for SPEC-14 integration test")
+		return
+
+	var main: Node = main_packed.instantiate()
+	root.add_child(main)
+	await process_frame
+	await process_frame
+
+	var gs: Node = main.get_node("GameState")
+	var am: AudioManager = main.get_node("AudioManager") as AudioManager
+	var town_ui: Control = main.get_node("DebugHUD/TownUI") as Control
+	var combat_mgr: Node = main.get_node("CombatManager")
+	var player: Node = main.get_node("PlayerController")
+	var transition: Node = main.get_node("ScreenTransition")
+
+	_assert(
+		am != null and am.get_parent() == main and am.get_sfx_pool_size() >= 8,
+		"[14/AudioManager] AudioManager is direct child of Main (not Autoload) with >=8 SFX pool players"
+	)
+	_assert(am.current_bgm_id == "bgm_town_default", "[14/BGM] Initial Town mode sets bgm_town_default")
+
+	# 마을 > 설정 진입 -> BGM / SFX 10단계 볼륨 조작, 음소거 표기, 테스트 SFX 재생, 전환 가드 검증
+	town_ui._input(_make_key_event(KEY_S))     # 1: Inn
+	town_ui._input(_make_key_event(KEY_S))     # 2: Config
+	town_ui._input(_make_key_event(KEY_ENTER)) # TOWN_CONFIG (1)
+	var cfg_panel: Panel = town_ui.get_config_panel()
+	var cfg_btns: Array[Button] = town_ui.get_config_buttons()
+	_assert(
+		int(town_ui.get_screen_state()) == 1
+		and cfg_panel.visible
+		and cfg_panel.size == Vector2(560.0, 380.0)
+		and town_ui.get_left_menu_labels().size() == 6,
+		"[14/TownUI] TOWN_CONFIG opens fixed 560x380 panel with 6 rows (incl. BGM/SFX Volume)"
+	)
+
+	# BGM 볼륨 행(id == bgm_volume)으로 이동
+	while String(town_ui._menu_entries[town_ui.get_selected_menu_index()].get("id", "")) != "bgm_volume":
+		town_ui._input(_make_key_event(KEY_S))
+	town_ui._input(_make_key_event(KEY_A)) # 8 -> 7
+	_assert(
+		am.get_bgm_volume_step() == 7 and (cfg_btns[4] as Button).text.contains("7/10"),
+		"[14/TownUI] A decrements BGM volume 8 -> 7 and updates row text immediately"
+	)
+	for _k: int in range(10):
+		town_ui._input(_make_key_event(KEY_A)) # clamp at 0 (Mute)
+	_assert(
+		am.get_bgm_volume_step() == 0 and (cfg_btns[4] as Button).text.contains("음소거"),
+		"[14/TownUI] BGM volume clamps at 0 and renders localized Mute text"
+	)
+
+	# SFX 볼륨 행 이동 -> D로 증가 시 프리뷰 SFX(sfx_attack_hit) 1회 트리거 검증
+	town_ui._input(_make_key_event(KEY_S)) # sfx_volume
+	am.clear_sfx_history()
+	town_ui._input(_make_key_event(KEY_D)) # 8 -> 9
+	_assert(
+		am.get_sfx_volume_step() == 9
+		and am.get_sfx_history().has("sfx_attack_hit"),
+		"[14/TownUI] D increments SFX volume 8 -> 9 and plays preview test SFX"
+	)
+
+	# is_transitioning == true 시 볼륨 조절 입력 차단
+	gs.set_transitioning(true)
+	town_ui._input(_make_key_event(KEY_A))
+	_assert(am.get_sfx_volume_step() == 9, "[14/TownUI] is_transitioning blocks volume adjustment input")
+	gs.set_transitioning(false)
+
+	# Space로 설정 닫기 -> 볼륨 유지
+	town_ui._input(_make_key_event(KEY_SPACE))
+	_assert(
+		int(town_ui.get_screen_state()) == 0 and am.get_sfx_volume_step() == 9,
+		"[14/TownUI] Space closes TOWN_CONFIG while preserving adjusted volumes"
+	)
+
+	# 던전 층별 BGM 자동 전환 검증
+	player.enter_dungeon(MapData.START_FLOOR)
+	await process_frame
+	_assert(am.current_bgm_id == "bgm_dungeon_crypt_f1", "[14/BGM] Entering B1F switches BGM to bgm_dungeon_crypt_f1")
+	gs.set_floor(MapData.FOREST_FLOOR)
+	await process_frame
+	_assert(am.current_bgm_id == "bgm_dungeon_forest_f3", "[14/BGM] Moving to Forest F1 switches BGM to bgm_dungeon_forest_f3")
+
+	# 전투 BGM 전환, 몬스터 black-key 셰이더, 및 MISS 시 피격 SFX 차단 + 명중 시 피격 SFX 재생 검증
+	var dtc: Resource = transition.get_preset(&"dungeon_to_combat")
+	var ctd: Resource = transition.get_preset(&"combat_to_dungeon")
+	dtc.enabled = false
+	ctd.enabled = false
+	combat_mgr.encounter_banner_duration = 0.0
+	combat_mgr.action_delay = 0.0
+	combat_mgr.log_line_delay = 0.0
+	combat_mgr.flee_chance = 1.0
+
+	combat_mgr.start_combat(["slime"])
+	await process_frame
+	await process_frame
+	_assert(am.current_bgm_id == "bgm_battle_default", "[14/BGM] Entering combat switches BGM to bgm_battle_default")
+
+	# 1) 명중 시 발동 SFX + 피격 SFX 모두 트리거
+	var u0: CombatUnit = combat_mgr.get_combat_unit_for_slot(0)
+	if u0 != null:
+		u0.hit_bonus = 50
+		u0.base_hits = 2
+	am.clear_sfx_history()
+	combat_mgr.submit_auto_attack_commands()
+	await process_frame
+	await process_frame
+	var sfx_log_hit: Array[String] = am.get_sfx_history()
+	_assert(
+		sfx_log_hit.has("sfx_attack_swing") and sfx_log_hit.has("sfx_attack_hit"),
+		"[14/SFX] Hitting physical attack triggers both cast_sfx_id and hit_sfx_id (log=%s)" % str(sfx_log_hit)
+	)
+
+	# 전투 종료 시 현재 던전 층 BGM 자동 복원 확인
+	for _i: int in range(6):
+		if combat_mgr.phase == 2:
+			combat_mgr.submit_command(3) # FLEE
+	await process_frame
+	await process_frame
+	_assert(am.current_bgm_id == "bgm_dungeon_forest_f3", "[14/BGM] Ending combat restores current dungeon floor BGM (bgm_dungeon_forest_f3)")
+
+	# 기본 볼륨 복원 후 정리
+	am.apply_volumes(AudioConfig.DEFAULT_VOLUME_STEP, AudioConfig.DEFAULT_VOLUME_STEP)
+	dtc.enabled = true
+	ctd.enabled = true
+	main.queue_free()
+	await process_frame
+
+
+## =========================================================
+## SPEC-15 스펠 데이터 주도 VFX 연결 및 기본 공격 임시 VFX 검증
+## =========================================================
+
+## 59. SPEC-15 vfx.json 로드, spells.json vfx_id 무결성, 아이템 경유 해석 및 AssetRegistry 폴백 검증
+func test_vfx_db_and_asset_registry() -> void:
+	print("-- test_vfx_db_and_asset_registry --")
+	var db: DataDB = DataDB.new()
+	_assert(db.load_all() == OK, "[15/DataDB] DataDB.load_all() loads vfx.json cleanly")
+	var errs: Array[String] = db.validate_all()
+	_assert(errs.is_empty(), "[15/DataDB] DataDB.validate_all() returns 0 errors with vfx.json (got: %s)" % str(errs))
+
+	# vfx.json 5종 조회 확인
+	var expected_vfx: Dictionary = {
+		"vfx_fireball": ["res://scenes/vfx/base_vfx.tscn", "res://resources/vfx/fireball.tres"],
+		"vfx_heal": ["res://scenes/vfx/vfx_heal.tscn", ""],
+		"vfx_lightning_orb": ["res://scenes/vfx/base_vfx.tscn", "res://resources/vfx/lightning_orb.tres"],
+		"vfx_impact_gold": ["res://scenes/vfx/base_vfx.tscn", "res://resources/vfx/impact_gold.tres"],
+		"vfx_slash": ["res://scenes/vfx/vfx_slash.tscn", ""],
+	}
+	for vid: String in expected_vfx.keys():
+		var pair: Array = expected_vfx[vid] as Array
+		var rec: Dictionary = db.get_vfx(vid)
+		_assert(
+			db.has_vfx(vid)
+			and String(rec.get("scene_path", "")) == String(pair[0])
+			and String(rec.get("preset_path", "")) == String(pair[1]),
+			"[15/DataDB] vfx.json '%s' maps cleanly to scene='%s', preset='%s'" % [vid, String(pair[0]), String(pair[1])]
+		)
+
+	# spells.json 13종 vfx_id 매핑 확인
+	var mapped_spells: Dictionary = {
+		"spell_fire_bolt": "vfx_fireball",
+		"spell_cataclysm_wish": "vfx_fireball",
+		"spell_minor_heal": "vfx_heal",
+		"spell_major_heal": "vfx_heal",
+		"spell_miracle_heal": "vfx_heal",
+	}
+	var other_spells: Array[String] = [
+		"spell_sleep_mist", "spell_aegis_screen", "spell_dispel_field",
+		"spell_summon_imp", "spell_escape_warp", "spell_iron_ward",
+		"spell_purify", "spell_revive_grace",
+	]
+	var mapped_ok: bool = true
+	for sp_id: String in mapped_spells.keys():
+		if String(db.get_spell(sp_id).get("vfx_id", "")) != String(mapped_spells[sp_id]):
+			mapped_ok = false
+	var others_valid: bool = true
+	var empty_vfx_count: int = 0
+	for sp_id: String in other_spells:
+		var vid: String = String(db.get_spell(sp_id).get("vfx_id", ""))
+		if vid.is_empty():
+			empty_vfx_count += 1
+		elif not db.has_vfx(vid):
+			others_valid = false
+	_assert(mapped_ok, "[15/Spells] 5 damage/heal spells map to vfx_fireball / vfx_heal")
+	_assert(others_valid and empty_vfx_count >= 1, "[15/Spells] Remaining utility spells use either '' or a valid vfx.json ID (empty=%d)" % empty_vfx_count)
+
+	# 아이템 use_spell_id -> 스펠 vfx_id 해석 확인
+	var scroll_sp: Dictionary = db.get_spell(String(db.get_item("item_fire_scroll").get("use_spell_id", "")))
+	var staff_sp: Dictionary = db.get_spell(String(db.get_item("item_flame_staff").get("use_spell_id", "")))
+	var herb_sp: Dictionary = db.get_spell(String(db.get_item("item_healing_herb").get("use_spell_id", "")))
+	var vial_sp: Dictionary = db.get_spell(String(db.get_item("item_antidote_vial").get("use_spell_id", "")))
+	_assert(
+		String(scroll_sp.get("vfx_id", "")) == "vfx_fireball"
+		and String(staff_sp.get("vfx_id", "")) == "vfx_fireball"
+		and String(herb_sp.get("vfx_id", "")) == "vfx_heal"
+		and String(vial_sp.get("vfx_id", "")).is_empty(),
+		"[15/Items] use_spell_id items resolve cleanly to their spell's vfx_id"
+	)
+
+	# 존재하지 않는 vfx_id / 빈 scene_path / 중복 vfx id 검증 실패 탐지
+	var bad_db: DataDB = DataDB.new()
+	bad_db.load_from_dicts({
+		"spell_schools": [{"id": "sc_a", "name_key": "SCHOOL_A_NAME", "primary_stat": "int", "resist_key": "sc_a"}],
+		"vfx": [
+			{"id": "vfx_ok", "scene_path": "res://scenes/vfx/vfx_heal.tscn", "preset_path": ""},
+			{"id": "vfx_ok", "scene_path": "res://scenes/vfx/vfx_heal.tscn", "preset_path": ""},
+			{"id": "vfx_no_scene", "scene_path": "", "preset_path": ""},
+		],
+		"spells": [
+			{
+				"id": "sp_bad_vfx",
+				"name_key": "SPELL_FIRE_BOLT_NAME",
+				"desc_key": "SPELL_FIRE_BOLT_DESC",
+				"school_id": "sc_a",
+				"tier": 1,
+				"usable_in": ["combat"],
+				"target_scope": "single_enemy",
+				"effect_type": "element_damage",
+				"vfx_id": "vfx_nonexistent_999",
+			},
+		],
+	})
+	var bad_errs: Array[String] = bad_db.validate_all()
+	var bad_joined: String = " | ".join(bad_errs)
+	_assert(
+		bad_joined.contains("vfx_nonexistent_999")
+		and bad_joined.contains("duplicate vfx id")
+		and bad_joined.contains("vfx_no_scene"),
+		"[15/DataDB] validate_all() catches unknown spell vfx_id, duplicate vfx id, and missing scene_path"
+	)
+
+	# AssetRegistry VFX 안전 로더 검증
+	var reg: AssetRegistry = AssetRegistry.new()
+	_assert(reg.load_vfx_scene("res://scenes/vfx/base_vfx.tscn") != null, "[15/AssetRegistry] Loads existing base_vfx.tscn")
+	_assert(reg.load_vfx_preset("res://resources/vfx/impact_gold.tres") != null, "[15/AssetRegistry] Loads existing impact_gold.tres")
+	_assert(reg.load_vfx_scene("res://scenes/vfx/__missing_vfx_999__.tscn") == null, "[15/AssetRegistry] Missing VFX scene returns null safely")
+	_assert(reg.load_vfx_preset("res://resources/vfx/__missing_preset_999__.tres") == null, "[15/AssetRegistry] Missing VFXPreset returns null safely")
+	_assert(reg.load_vfx_preset("res://scenes/vfx/base_vfx.tscn") == null, "[15/AssetRegistry] Type-mismatched VFXPreset returns null safely")
+
+
+## 60. SPEC-15 전투 스펠 VFX(단일/전체/아이템), 기본 공격 임시 VFX(적중/MISS) 및 캠프 모드 가드 통합 검증
+func test_spell_and_basic_attack_vfx_combat_integration() -> void:
+	print("-- test_spell_and_basic_attack_vfx_combat_integration --")
+	var main_packed: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	if main_packed == null:
+		_assert(false, "[15/UI] main.tscn loaded for SPEC-15 integration test")
+		return
+
+	var main: Node = main_packed.instantiate()
+	root.add_child(main)
+	await process_frame
+	await process_frame
+
+	var gs: Node = main.get_node("GameState")
+	var pm: Node = main.get_node("PartyManager")
+	var combat_mgr: Node = main.get_node("CombatManager")
+	var combat_ui: Control = main.get_node("DebugHUD/CombatUI") as Control
+	var player: Node = main.get_node("PlayerController")
+	var transition: Node = main.get_node("ScreenTransition")
+	var db: DataDB = gs.data_db
+
+	# 기본 공격 임시 VFX 상수 검증
+	var cm_consts: Dictionary = (combat_mgr.get_script() as Script).get_script_constant_map()
+	_assert(
+		String(cm_consts.get("TEMP_BASIC_ATTACK_VFX_SCENE", "")) == "res://scenes/vfx/base_vfx.tscn"
+		and String(cm_consts.get("TEMP_BASIC_ATTACK_VFX_PRESET", "")) == "res://resources/vfx/impact_gold.tres",
+		"[15/Const] TEMP_BASIC_ATTACK_VFX constants point to base_vfx.tscn and impact_gold.tres"
+	)
+
+	# VfxCanvasLayer(layer=2) 계층 유지 확인
+	_assert(
+		combat_ui.get_vfx_canvas_layer().layer == 2 and combat_ui.get_combat_hud_layer().layer == 10,
+		"[15/Layer] VfxCanvasLayer stays on layer=2 below CombatHudLayer(layer=10)"
+	)
+
+	# 전투 진입 준비
+	var dtc: Resource = transition.get_preset(&"dungeon_to_combat")
+	var ctd: Resource = transition.get_preset(&"combat_to_dungeon")
+	dtc.enabled = false
+	ctd.enabled = false
+	combat_mgr.encounter_banner_duration = 0.0
+	combat_mgr.action_delay = 0.0
+	combat_mgr.log_line_delay = 0.0
+	combat_mgr.flee_chance = 1.0
+
+	# 마법사(슬롯 4)에 전체 화염 주문(spell_cataclysm_wish) 및 슬롯 부여, 승려(슬롯 5)에 전체 치유(spell_miracle_heal) 부여
+	var mage_ch: CharacterData = pm.get_member_at(4)
+	mage_ch.set_spell_slot("school_a", 7, 2, 2)
+	mage_ch.learn_spell("spell_cataclysm_wish")
+	var priest_ch: CharacterData = pm.get_member_at(5)
+	priest_ch.set_spell_slot("school_b", 7, 2, 2)
+	priest_ch.learn_spell("spell_miracle_heal")
+	pm.get_member_at(0).chp = 15
+	pm.get_member_at(1).chp = 15
+
+	# 인벤토리에 item_fire_scroll 추가
+	var scroll_inst: Dictionary = pm.party_inventory.add_item_instance("item_fire_scroll", db, 2, true)
+
+	combat_mgr.start_combat(["slime", "goblin"])
+	await process_frame
+	await process_frame
+
+	# 적 HP를 충분히 높여 라운드 중 전멸로 조기 종료되지 않게 함
+	for e_inst: Variant in combat_mgr.enemies:
+		e_inst.mhp = 500
+		e_inst.chp = 500
+	for e_u: CombatUnit in combat_mgr.combat_engine.enemy_units:
+		e_u.mhp = 500
+		e_u.hp = 500
+
+	# 1) 아군 기본 공격 적중 -> impact_gold.tres + 스펠(화염탄/소치유/수면의 안개) + 아이템(화염 주문서) 실행
+	var u0: CombatUnit = combat_mgr.get_combat_unit_for_slot(0)
+	if u0 != null:
+		u0.hit_bonus = 50
+	combat_ui.clear_vfx_spawn_history()
+	combat_mgr.submit_command(0, 0) # slot 0: ATTACK -> temp impact_gold
+	combat_mgr.submit_command(2)    # slot 1: DEFEND
+	combat_mgr.submit_command(2)    # slot 2: DEFEND
+	combat_mgr.submit_command(9, 0, "", "", "", String(scroll_inst["instance_id"]), "") # slot 3: ITEM fire_scroll -> vfx_fireball
+	combat_mgr.submit_command(8, 0, "", "", "spell_cataclysm_wish") # slot 4: SPELL all_enemies -> vfx_fireball x2
+	combat_mgr.submit_command(8, 0, "", "", "spell_miracle_heal")   # slot 5: SPELL all_allies -> vfx_heal x6
+	await process_frame
+	await process_frame
+
+	var hist1: Array[Dictionary] = combat_ui.get_vfx_spawn_history()
+	var saw_impact_gold: bool = false
+	var saw_fireball_single: bool = false
+	var saw_fireball_all: bool = false
+	var saw_heal_all: bool = false
+	for h: Dictionary in hist1:
+		var sp_p: String = String(h.get("preset_path", ""))
+		var vid: String = String(h.get("vfx_id", ""))
+		var cnt: int = int(h.get("count", 0))
+		if sp_p == "res://resources/vfx/impact_gold.tres" and cnt >= 1:
+			saw_impact_gold = true
+		if vid == "vfx_fireball" and cnt == 1:
+			saw_fireball_single = true
+		if vid == "vfx_fireball" and cnt >= 2:
+			saw_fireball_all = true
+		if vid == "vfx_heal" and cnt >= 2:
+			saw_heal_all = true
+
+	_assert(saw_impact_gold, "[15/BasicAttack] Basic attack hit spawns TEMP impact_gold.tres VFX on VfxCanvasLayer (hist=%s)" % str(hist1))
+	_assert(saw_fireball_single, "[15/ItemSpell] Item use_spell_id (item_fire_scroll) spawns single-enemy vfx_fireball")
+	_assert(saw_fireball_all, "[15/Spell] all_enemies spell (spell_cataclysm_wish) spawns vfx_fireball on all living enemies")
+	_assert(saw_heal_all, "[15/Spell] all_allies spell (spell_miracle_heal) spawns vfx_heal on all living allies")
+
+	# 2) 빈 vfx_id 스펠(spell_sleep_mist)은 VFX 미스폰 & 무에러, 전환 가드 중에는 play_vfx_by_id 차단
+	combat_ui.clear_vfx_spawn_history()
+	var sample_pos: Array[Vector2] = [Vector2(300.0, 300.0)]
+	var spawned_empty: int = combat_ui.play_vfx_by_id("", sample_pos)
+	gs.set_transitioning(true)
+	var spawned_locked: int = combat_ui.play_vfx_by_id("vfx_fireball", sample_pos)
+	gs.set_transitioning(false)
+	_assert(
+		spawned_empty == 0 and spawned_locked == 0,
+		"[15/Guard] Empty vfx_id and is_transitioning==true suppress VFX spawning cleanly"
+	)
+
+	# 3) 전투 종료 시 VfxLayer 잔여 노드 완전 정리 확인
+	for _i: int in range(6):
+		if combat_mgr.phase == 2:
+			combat_mgr.submit_command(3) # FLEE
+	await process_frame
+	await process_frame
+	_assert(
+		combat_ui.get_vfx_layer().get_child_count() == 0,
+		"[15/Cleanup] Ending combat clears all VFX children from VfxCanvasLayer"
+	)
+
+	# 4) 캠프(Mode.CAMP)에서는 전투 VFX 스폰이 에러 없이 차단됨을 검증
+	player.enter_dungeon(MapData.START_FLOOR)
+	await process_frame
+	gs.set_mode(4) # Mode.CAMP
+	await process_frame
+	var camp_pos: Array[Vector2] = [Vector2(200.0, 640.0)]
+	var camp_spawn: int = combat_ui.play_vfx_by_id("vfx_heal", camp_pos)
+	_assert(camp_spawn == 0, "[15/CampGuard] CombatUI VFX spawning is cleanly suppressed outside Mode.COMBAT (Mode.CAMP)")
+
+	dtc.enabled = true
+	ctd.enabled = true
+	main.queue_free()
+	await process_frame
+
+
+## =========================================================
+## Standalone Windows Release Build Pipeline & Debug Bar Lock 검증
+## =========================================================
+
+func test_windows_release_build_pipeline() -> void:
+	print("-- test_windows_release_build_pipeline --")
+
+	# 1. export_presets.cfg 존재 및 ConfigFile 파싱
+	var preset_path: String = "res://export_presets.cfg"
+	_assert(FileAccess.file_exists(preset_path), "[WinBuild] res://export_presets.cfg exists")
+
+	var cfg: ConfigFile = ConfigFile.new()
+	var load_err: int = cfg.load(preset_path)
+	_assert(load_err == OK, "[WinBuild] export_presets.cfg parses cleanly via ConfigFile")
+
+	var preset_name: String = String(cfg.get_value("preset.0", "name", ""))
+	var preset_platform: String = String(cfg.get_value("preset.0", "platform", ""))
+	var include_filter: String = String(cfg.get_value("preset.0", "include_filter", ""))
+	var exclude_filter: String = String(cfg.get_value("preset.0", "exclude_filter", ""))
+	var encrypt_pck: bool = bool(cfg.get_value("preset.0", "encrypt_pck", true))
+
+	_assert(preset_name == "Windows Desktop", "[WinBuild] [preset.0] name == 'Windows Desktop'")
+	_assert(preset_platform == "Windows Desktop", "[WinBuild] [preset.0] platform == 'Windows Desktop'")
+	_assert(include_filter.contains("*.json") and include_filter.contains("*.csv"), "[WinBuild] include_filter contains both *.json and *.csv")
+	_assert(
+		exclude_filter.contains("docs/*")
+		and exclude_filter.contains("tools/*")
+		and exclude_filter.contains("scripts/tests/*")
+		and exclude_filter.contains("vfx/VFXPreview.tscn")
+		and exclude_filter.contains("vfx/vfx_preview.gd"),
+		"[WinBuild] exclude_filter excludes dev docs/tools/tests/VFXPreview files"
+	)
+	_assert(not encrypt_pck, "[WinBuild] encrypt_pck is false")
+
+	var embed_pck: bool = bool(cfg.get_value("preset.0.options", "binary_format/embed_pck", false))
+	var arch: String = String(cfg.get_value("preset.0.options", "binary_format/architecture", ""))
+	var console_wrapper: int = int(cfg.get_value("preset.0.options", "debug/export_console_wrapper", -1))
+	var export_d3d12: int = int(cfg.get_value("preset.0.options", "application/export_d3d12", -1))
+	var d3d12_multiarch: bool = bool(cfg.get_value("preset.0.options", "application/d3d12_agility_sdk_multiarch", false))
+	var codesign_enable: bool = bool(cfg.get_value("preset.0.options", "codesign/enable", true))
+
+	_assert(embed_pck, "[WinBuild] binary_format/embed_pck == true")
+	_assert(arch == "x86_64", "[WinBuild] binary_format/architecture == 'x86_64'")
+	_assert(console_wrapper == 1, "[WinBuild] debug/export_console_wrapper == 1 (debug only)")
+	_assert(export_d3d12 == 0 and d3d12_multiarch, "[WinBuild] D3D12 auto-export + multiarch Agility SDK enabled")
+	_assert(not codesign_enable, "[WinBuild] codesign/enable == false (no secrets committed)")
+
+	# 2. tools/build_windows.ps1 존재 및 핵심 파이프라인 명령 포함 확인
+	var build_script_path: String = "res://tools/build_windows.ps1"
+	_assert(FileAccess.file_exists(build_script_path), "[WinBuild] res://tools/build_windows.ps1 exists")
+	var ps_text: String = FileAccess.get_file_as_string(build_script_path)
+	_assert(not ps_text.strip_edges().is_empty(), "[WinBuild] build_windows.ps1 is non-empty")
+	_assert(
+		ps_text.contains("--export-release")
+		and ps_text.contains("--export-debug")
+		and ps_text.contains("test_runner.gd")
+		and ps_text.contains("validate_localization.py")
+		and ps_text.contains("Manage Export Templates")
+		and ps_text.contains("Compress-Archive"),
+		"[WinBuild] build_windows.ps1 wires pre-flight tests, release/debug export, template hint, and ZIP packaging"
+	)
+
+	# 3. .gitignore에 build/ 포함 및 export_presets.cfg 미제외 확인
+	var gitignore_path: String = "res://.gitignore"
+	_assert(FileAccess.file_exists(gitignore_path), "[WinBuild] res://.gitignore exists")
+	var gi_lines: PackedStringArray = FileAccess.get_file_as_string(gitignore_path).split("\n")
+	var has_build_ignore: bool = false
+	var ignores_export_presets: bool = false
+	for raw_line: String in gi_lines:
+		var line: String = raw_line.strip_edges()
+		if line == "build/":
+			has_build_ignore = true
+		if line == "export_presets.cfg":
+			ignores_export_presets = true
+	_assert(has_build_ignore, "[WinBuild] .gitignore ignores build/")
+	_assert(not ignores_export_presets, "[WinBuild] .gitignore keeps export_presets.cfg tracked")
+
+	# 4. TownUI 릴리즈 빌드 디버그 바 잠금 검증
+	var main_packed: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	if main_packed == null:
+		_assert(false, "[WinBuild] main.tscn loaded for TownUI release debug-bar lock test")
+		return
+
+	var main: Node = main_packed.instantiate()
+	root.add_child(main)
+	await process_frame
+	await process_frame
+
+	var town_ui: Control = main.get_node("DebugHUD/TownUI") as Control
+	var pm: Node = main.get_node("PartyManager")
+	var ch0: CharacterData = pm.get_member_at(0)
+
+	_assert(town_ui.is_debug_bar_enabled() == OS.is_debug_build(), "[WinBuild] TownUI.is_debug_bar_enabled() defaults to OS.is_debug_build()")
+
+	# 릴리즈 모드 시뮬레이션 (_debug_bar_allowed_override = false)
+	town_ui._debug_bar_allowed_override = false
+	_assert(not town_ui.is_debug_bar_enabled(), "[WinBuild] is_debug_bar_enabled() returns false when override == false")
+
+	town_ui.toggle_debug_bar()
+	_assert(not town_ui.is_debug_bar_visible(), "[WinBuild] toggle_debug_bar() is blocked in release mode")
+	_assert((town_ui._debug_bar as Control).process_mode == Node.PROCESS_MODE_DISABLED, "[WinBuild] _debug_bar process_mode becomes PROCESS_MODE_DISABLED in release mode")
+
+	town_ui._input(_make_key_event(KEY_P))
+	_assert(not town_ui.is_debug_bar_visible(), "[WinBuild] KEY_P does not open debug bar in release mode")
+
+	var exp_before: int = ch0.exp
+	var lv_before: int = ch0.level
+	var alive_before: bool = ch0.is_alive()
+	_assert(not town_ui.debug_add_exp(1000) and ch0.exp == exp_before, "[WinBuild] debug_add_exp blocked in release mode")
+	var drain_res: Dictionary = town_ui.debug_drain_level(1)
+	_assert(not bool(drain_res.get("changed", false)) and ch0.level == lv_before, "[WinBuild] debug_drain_level blocked in release mode")
+	_assert(not town_ui.debug_toggle_life_state() and ch0.is_alive() == alive_before, "[WinBuild] debug_toggle_life_state blocked in release mode")
+
+	# 디버그 모드 시뮬레이션 (_debug_bar_allowed_override = true)
+	town_ui._debug_bar_allowed_override = true
+	_assert(town_ui.is_debug_bar_enabled(), "[WinBuild] is_debug_bar_enabled() returns true when override == true")
+
+	town_ui._input(_make_key_event(KEY_P))
+	_assert(town_ui.is_debug_bar_visible(), "[WinBuild] KEY_P opens debug bar when debug mode enabled")
+	_assert((town_ui._debug_bar as Control).process_mode == Node.PROCESS_MODE_INHERIT, "[WinBuild] _debug_bar process_mode restores to PROCESS_MODE_INHERIT in debug mode")
+
+	town_ui._input(_make_key_event(KEY_P))
+	_assert(not town_ui.is_debug_bar_visible(), "[WinBuild] Second KEY_P hides debug bar cleanly")
+
+	town_ui._debug_bar_allowed_override = null
+	main.queue_free()
+	await process_frame
 
 
 func _find_actor_result(results: Array[Dictionary], actor_id: String) -> Dictionary:

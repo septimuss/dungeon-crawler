@@ -82,7 +82,7 @@ ui_cancel_action={
 
 [internationalization]
 
-locale/translations=PackedStringArray("res://data/localization/ui_strings.ko.translation", "res://data/localization/ui_strings.en.translation", "res://data/localization/monster_strings.ko.translation", "res://data/localization/monster_strings.en.translation", "res://data/localization/character_strings.ko.translation", "res://data/localization/character_strings.en.translation", "res://data/localization/world_strings.ko.translation", "res://data/localization/world_strings.en.translation", "res://data/localization/skill_strings.ko.translation", "res://data/localization/skill_strings.en.translation", "res://data/localization/dialog_strings.ko.translation", "res://data/localization/dialog_strings.en.translation")
+locale/translations=PackedStringArray("res://data/localization/ui_strings.ko.translation", "res://data/localization/ui_strings.en.translation", "res://data/localization/monster_strings.ko.translation", "res://data/localization/monster_strings.en.translation", "res://data/localization/character_strings.ko.translation", "res://data/localization/character_strings.en.translation", "res://data/localization/world_strings.ko.translation", "res://data/localization/world_strings.en.translation", "res://data/localization/skill_strings.ko.translation", "res://data/localization/skill_strings.en.translation", "res://data/localization/dialog_strings.ko.translation", "res://data/localization/dialog_strings.en.translation", "res://data/localization/item_strings.ko.translation", "res://data/localization/item_strings.en.translation")
 
 [physics]
 

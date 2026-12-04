@@ -13,6 +13,8 @@ var use_pixel_filter: bool = false
 
 var _texture_cache: Dictionary = {}
 var _audio_cache: Dictionary = {}
+var _vfx_scene_cache: Dictionary = {}
+var _vfx_preset_cache: Dictionary = {}
 var _missing_logged: Dictionary = {}
 var _fallback_texture: ImageTexture = null
 
@@ -51,6 +53,70 @@ func get_audio(category: String, asset_id: String) -> AudioStream:
 	return null
 
 
+## SPEC-14: 명시적 리소스 경로 기반 오디오 안전 폴백 로더 (파일 부재 시 최초 1회 경고 후 null 반환).
+func load_audio_stream(path: String) -> AudioStream:
+	var clean_path: String = path.strip_edges()
+	if clean_path.is_empty():
+		return null
+
+	var cache_key: String = "path:%s" % clean_path
+	if _audio_cache.has(cache_key):
+		var cached: Variant = _audio_cache[cache_key]
+		return cached as AudioStream if cached is AudioStream else null
+
+	if ResourceLoader.exists(clean_path):
+		var res: Resource = load(clean_path)
+		if res is AudioStream:
+			_audio_cache[cache_key] = res
+			return res as AudioStream
+
+	_audio_cache[cache_key] = null
+	_log_missing_once("audio_path:" + clean_path, "AssetRegistry: 오디오 파일을 찾을 수 없습니다 (path='%s')." % clean_path)
+	return null
+
+
+## SPEC-15: VFX 씬(PackedScene) 안전 폴백 로더 (누락/타입 불일치 시 경로당 최초 1회 경고 후 null 반환).
+func load_vfx_scene(path: String) -> PackedScene:
+	var clean_path: String = path.strip_edges()
+	if clean_path.is_empty():
+		return null
+
+	if _vfx_scene_cache.has(clean_path):
+		var cached: Variant = _vfx_scene_cache[clean_path]
+		return cached as PackedScene if cached is PackedScene else null
+
+	if ResourceLoader.exists(clean_path):
+		var res: Resource = load(clean_path)
+		if res is PackedScene:
+			_vfx_scene_cache[clean_path] = res
+			return res as PackedScene
+
+	_vfx_scene_cache[clean_path] = null
+	_log_missing_once("vfx_scene:" + clean_path, "AssetRegistry: VFX 씬을 찾을 수 없거나 타입이 잘못되었습니다 (path='%s')." % clean_path)
+	return null
+
+
+## SPEC-15: VFXPreset 리소스 안전 폴백 로더 (누락/타입 불일치 시 경로당 최초 1회 경고 후 null 반환).
+func load_vfx_preset(path: String) -> VFXPreset:
+	var clean_path: String = path.strip_edges()
+	if clean_path.is_empty():
+		return null
+
+	if _vfx_preset_cache.has(clean_path):
+		var cached: Variant = _vfx_preset_cache[clean_path]
+		return cached as VFXPreset if cached is VFXPreset else null
+
+	if ResourceLoader.exists(clean_path):
+		var res: Resource = load(clean_path)
+		if res is VFXPreset:
+			_vfx_preset_cache[clean_path] = res
+			return res as VFXPreset
+
+	_vfx_preset_cache[clean_path] = null
+	_log_missing_once("vfx_preset:" + clean_path, "AssetRegistry: VFXPreset을 찾을 수 없거나 타입이 잘못되었습니다 (path='%s')." % clean_path)
+	return null
+
+
 func get_recommended_texture_filter() -> CanvasItem.TextureFilter:
 	return (
 		CanvasItem.TEXTURE_FILTER_NEAREST if use_pixel_filter
@@ -61,6 +127,8 @@ func get_recommended_texture_filter() -> CanvasItem.TextureFilter:
 func clear_cache() -> void:
 	_texture_cache.clear()
 	_audio_cache.clear()
+	_vfx_scene_cache.clear()
+	_vfx_preset_cache.clear()
 	_missing_logged.clear()
 
 

@@ -13,3 +13,4 @@ RACE_ORIGIN_01_NAME,기원종 A,Origin Type A
 RACE_ORIGIN_02_NAME,기원종 B,Origin Type B
 CLASS_CLASS_01_NAME,기본직 A,Basic Class A
 CLASS_CLASS_02_NAME,상위직 B,Advanced Class B
+CLASS_CLASS_03_NAME,술사직 C,Caster Class C

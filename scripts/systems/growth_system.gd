@@ -113,13 +113,16 @@ func create_character(
 	ch.atk = maxi(1, ch.get_stat("str"))
 	ch.dex = maxi(1, ch.get_stat("agi"))
 
-	# 마법 계통 보유 시 1단계 기본 주문 슬롯 초기화
+	# 마법 계통 보유 시 SPEC-12 SpellSystem 기반 1레벨 초기 주문 습득 및 슬롯 초기화
 	var spell_schools_raw: Variant = class_def.get("spell_schools", [])
-	if spell_schools_raw is Array:
-		for school: Variant in (spell_schools_raw as Array):
-			var school_id: String = String(school)
-			if not school_id.is_empty():
-				ch.set_spell_slot(school_id, 1, 2, 2)
+	if spell_schools_raw is Array and not (spell_schools_raw as Array).is_empty():
+		var sp_sys: SpellSystem = SpellSystem.new()
+		var init_sp: Dictionary = sp_sys.apply_level_up_spells(ch, data_db)
+		if (init_sp.get("updated_schools", []) as Array).is_empty():
+			for school: Variant in (spell_schools_raw as Array):
+				var school_id: String = String(school)
+				if not school_id.is_empty():
+					ch.set_spell_slot(school_id, 1, 2, 2)
 
 	return ch
 
@@ -237,13 +240,16 @@ func process_inn_level_up(character: CharacterData, data_db: DataDB) -> Dictiona
 		)
 		character.mhp += mhp_step
 		character.chp = character.mhp
-		if character.mmp > 0:
-			character.mmp += CharacterData.LEVEL_UP_MMP_GAIN
-			character.cmp = character.mmp
 
 		levels_gained += 1
 		bp_gained += bp_per_level
 		mhp_gained += mhp_step
+
+	var newly_learned_spells: Array[String] = []
+	if levels_gained > 0 and data_db != null and data_db.is_loaded():
+		var sp_sys: SpellSystem = SpellSystem.new()
+		var sp_res: Dictionary = sp_sys.apply_level_up_spells(character, data_db)
+		newly_learned_spells = sp_res.get("newly_learned", []) as Array[String]
 
 	return {
 		"leveled_up": levels_gained > 0,
@@ -251,6 +257,7 @@ func process_inn_level_up(character: CharacterData, data_db: DataDB) -> Dictiona
 		"bp_gained": bp_gained,
 		"mhp_gained": mhp_gained,
 		"new_level": character.level,
+		"learned_spells": newly_learned_spells,
 	}
 
 

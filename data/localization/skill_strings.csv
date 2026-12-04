@@ -9,8 +9,6 @@ SKILL_PARTY_HEAL_NAME,전체 치유,Party Heal
 SKILL_PARTY_HEAL_DESC,생존한 아군 전체의 HP를 14 회복한다.,Restores 14 HP to all living allies.
 SKILL_PHYS_MASTERY_NAME,물리 숙련,Physical Mastery
 SKILL_PHYS_MASTERY_DESC,레벨에 비례해 물리 공격력을 강화하는 패시브 기술.,Passive skill that increases physical attack scaling with level.
-SKILL_BASIC_STRIKE_NAME,기본 강격,Basic Strike
-SKILL_BASIC_STRIKE_DESC,적 1체에게 안정적인 물리 타격을 가한다.,Deals a steady physical strike to 1 enemy.
 SKILL_IRON_BARRIER_NAME,철벽 결계,Iron Barrier
 SKILL_IRON_BARRIER_DESC,전투 개시 시 드레인 방어 장벽 스택을 1 얻는다.,Grants 1 drain barrier stack at the start of battle.
 SKILL_DOUBLE_STRIKE_NAME,연격,Double Strike
@@ -31,3 +29,37 @@ SKILL_LONG_REACH_NAME,장거리 사격,Long Reach
 SKILL_LONG_REACH_DESC,후열에서 공격 시 무기 사거리를 L로 확장한다.,Extends weapon range to L when attacking from the back row.
 SKILL_BEAST_SLAYER_NAME,야수 사냥꾼,Beast Slayer
 SKILL_BEAST_SLAYER_DESC,야수 종족 대상 공격 시 종족 배가 단계를 1단계 상향한다.,Raises the race damage multiplier tier by 1 step against beast enemies.
+SCHOOL_A_NAME,마도 계통 A,Arcane School A
+SCHOOL_B_NAME,신성 계통 B,Sacred School B
+SPELL_FIRE_BOLT_NAME,화염탄,Fire Bolt
+SPELL_FIRE_BOLT_DESC,적 1체에게 화염 속성 마법 피해를 입힌다.,Deals fire elemental spell damage to 1 enemy.
+SPELL_SLEEP_MIST_NAME,수면의 안개,Sleep Mist
+SPELL_SLEEP_MIST_DESC,적 1체에게 확률적으로 수면 상태이상을 부여한다.,Inflicts sleep status on 1 enemy.
+SPELL_AEGIS_SCREEN_NAME,장막 결계,Aegis Screen
+SPELL_AEGIS_SCREEN_DESC,아군 1명에게 브레스 방어 장벽 스택을 1 부여한다.,Grants 1 breath barrier stack to 1 ally.
+SPELL_DISPEL_FIELD_NAME,버프 해제,Dispel Field
+SPELL_DISPEL_FIELD_DESC,대상 1체의 모든 버프와 디버프를 일괄 초기화한다.,Clears all buffs and debuffs from 1 target.
+SPELL_SUMMON_IMP_NAME,사역마 소환,Summon Familiar
+SPELL_SUMMON_IMP_DESC,전투 한정 +1 슬롯에 사역마 1체를 소환한다.,Summons 1 combat-only familiar into the +1 slot.
+SPELL_ESCAPE_WARP_NAME,긴급 이탈,Escape Warp
+SPELL_ESCAPE_WARP_DESC,전투에서 확정적으로 도주한다.,Guarantees immediate escape from combat.
+SPELL_CATACLYSM_WISH_NAME,종말의 소원,Cataclysm Wish
+SPELL_CATACLYSM_WISH_DESC,적 전체에게 막대한 화염 피해를 입히고 슬롯 최대치를 1 영구 소비한다.,Deals massive fire damage to all enemies and permanently consumes 1 max slot.
+SPELL_MINOR_HEAL_NAME,소치유,Minor Heal
+SPELL_MINOR_HEAL_DESC,생존한 아군 1명의 HP를 소량 회복한다.,Restores a small amount of HP to 1 living ally.
+SPELL_IRON_WARD_NAME,철벽 가호,Iron Ward
+SPELL_IRON_WARD_DESC,아군 1명의 AC를 낮추는 중첩 방어 버프를 부여한다.,Applies a stackable AC buff to 1 ally.
+SPELL_PURIFY_NAME,정화,Purify
+SPELL_PURIFY_DESC,아군 1명의 모든 상태이상을 치유한다.,Cures all status ailments on 1 ally.
+SPELL_MAJOR_HEAL_NAME,대치유,Major Heal
+SPELL_MAJOR_HEAL_DESC,생존한 아군 1명의 HP를 대폭 회복한다.,Restores a large amount of HP to 1 living ally.
+SPELL_REVIVE_GRACE_NAME,부활의 은총,Revive Grace
+SPELL_REVIVE_GRACE_DESC,사망한 아군 1명을 실패나 패널티 없이 확정 부활시킨다.,Guaranteed revival of 1 dead ally with no failure or penalty.
+SPELL_MIRACLE_HEAL_NAME,기적의 치유,Miracle Heal
+SPELL_MIRACLE_HEAL_DESC,아군 전체의 HP를 크게 회복하고 슬롯 최대치를 1 영구 소비한다.,Massively heals all allies and permanently consumes 1 max slot.
+SKILL_DUAL_WIELD_NAME,이도류,Dual Wield
+SKILL_DUAL_WIELD_DESC,보조 손 슬롯에도 한손 무기를 장착할 수 있다.,Allows equipping a one-handed weapon in the off-hand slot.
+SKILL_CURSE_BREAKER_NAME,저주 면역,Curse Breaker
+SKILL_CURSE_BREAKER_DESC,저주 장비의 해제 제한과 패널티를 무효화한다.,Negates curse lock and penalties on cursed equipment.
+SKILL_SWORD_MASTERY_NAME,검술 숙련,Sword Mastery
+SKILL_SWORD_MASTERY_DESC,검 태그 장비를 장착했을 때 물리 공격력이 25% 상승한다.,Increases physical damage by 25% when a sword-tagged weapon is equipped.

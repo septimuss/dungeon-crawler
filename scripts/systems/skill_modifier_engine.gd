@@ -50,6 +50,8 @@ const DEFAULT_STACK_MODES: Dictionary = {
 	"range_override": "override",
 	"unlock_command": "override",
 	"turn_hp_regen": "add",
+	"allow_dual_wield": "override",
+	"ignore_curse_penalty": "override",
 }
 
 var _growth_system: GrowthSystem = GrowthSystem.new()
@@ -85,6 +87,17 @@ func collect_unit_skills(unit: CombatUnit, data_db: DataDB) -> Array[String]:
 			if mastery_skills is Array:
 				for raw_id: Variant in (mastery_skills as Array):
 					_try_append_unlocked_skill(collected, String(raw_id), lv, mastery_unlock_lv, data_db)
+
+		# SPEC-13 I03: 장착 장비의 부여 스킬(granted_skill_ids) 수집
+		for inst_raw: Variant in ch.equipped_items.values():
+			if inst_raw is Dictionary:
+				var eq_item_id: String = String((inst_raw as Dictionary).get("item_id", ""))
+				if not eq_item_id.is_empty() and data_db.has_item(eq_item_id):
+					var eq_def: Dictionary = data_db.get_item(eq_item_id)
+					var g_skills: Variant = eq_def.get("granted_skill_ids", [])
+					if g_skills is Array:
+						for raw_gsk: Variant in (g_skills as Array):
+							_try_append_unlocked_skill(collected, String(raw_gsk), lv, 1, data_db)
 	elif not unit.monster_def.is_empty():
 		var mon_skills: Variant = unit.monster_def.get("skill_ids", [])
 		if mon_skills is Array:
@@ -170,9 +183,24 @@ func evaluate_single_condition(cond: Dictionary, unit: CombatUnit, context: Dict
 			return target.has_status(st_val)
 		"equip_tag":
 			var eq_tag: String = String(params.get("tag", cond.get("tag", "")))
-			if eq_tag.is_empty() or unit.source_character == null:
+			if eq_tag.is_empty():
 				return false
-			# 장비 마스터 테이블 미구현 시에도 안전하게 false 반환 (딕셔너리 태그 메타 주입 시 지원)
+			# SPEC-13: CombatUnit 합산 equipped_tags 우선 확인
+			if unit.equipped_tags.has(eq_tag):
+				return true
+			if unit.source_character == null:
+				return false
+			# 장착 독립 인스턴스(equipped_items) -> DataDB 마스터 태그 확인
+			var db_eq: DataDB = context.get("data_db", null) as DataDB
+			if db_eq != null and db_eq.is_loaded():
+				for inst_raw: Variant in unit.source_character.equipped_items.values():
+					if inst_raw is Dictionary:
+						var eq_item_id: String = String((inst_raw as Dictionary).get("item_id", ""))
+						if not eq_item_id.is_empty() and db_eq.has_item(eq_item_id):
+							var eq_tags_raw: Variant = db_eq.get_item(eq_item_id).get("tags", [])
+							if eq_tags_raw is Array and (eq_tags_raw as Array).has(eq_tag):
+								return true
+			# 레거시 딕셔너리 태그 주입 호환 (SPEC-11 테스트 유지)
 			for slot_val: Variant in unit.source_character.equipped_slots.values():
 				if slot_val is Dictionary:
 					var s_tags: Variant = (slot_val as Dictionary).get("tags", [])
@@ -318,6 +346,18 @@ func get_unlocked_commands(unit: CombatUnit, data_db: DataDB, context: Dictionar
 				if not cmd_s.is_empty() and not unlocked.has(cmd_s):
 					unlocked.append(cmd_s)
 	return unlocked
+
+
+## SPEC-13: on_stat_calc / on_command_select 페이즈에서 불리언 기능 플래그(allow_dual_wield, ignore_curse_penalty) 보유 여부 확인.
+func has_modifier_flag(unit: CombatUnit, flag_op: String, data_db: DataDB, context: Dictionary = {}) -> bool:
+	if unit == null or flag_op.is_empty() or data_db == null or not data_db.is_loaded():
+		return false
+	for phase_name: String in ["on_stat_calc", "on_command_select"]:
+		var eval_res: Dictionary = evaluate_phase(unit, phase_name, data_db, context)
+		var flags: Dictionary = eval_res.get("flags", {}) as Dictionary
+		if bool(flags.get(flag_op, false)):
+			return true
+	return false
 
 
 ## S07: 액티브 스킬 비용 수치 계산.
@@ -499,6 +539,7 @@ func _create_empty_eval_result(phase: String) -> Dictionary:
 		"status_inflict_add": {},
 		"range_override": "",
 		"unlock_commands": unlocks,
+		"flags": {},
 	}
 
 
@@ -581,6 +622,9 @@ func _aggregate_skill_defs_into(
 				var cmd_name: String = String(params.get("command", "")).to_lower()
 				if not cmd_name.is_empty() and not unlocked_cmds.has(cmd_name):
 					unlocked_cmds.append(cmd_name)
+			elif op in ["allow_dual_wield", "ignore_curse_penalty"]:
+				if val > 0.0:
+					(result["flags"] as Dictionary)[op] = true
 
 	var scalars_out: Dictionary = result["scalars"] as Dictionary
 	for op_key: Variant in scalar_buckets.keys():

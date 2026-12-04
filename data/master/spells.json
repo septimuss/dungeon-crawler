@@ -1,0 +1,302 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "spell_fire_bolt",
+      "name_key": "SPELL_FIRE_BOLT_NAME",
+      "desc_key": "SPELL_FIRE_BOLT_DESC",
+      "vfx_id": "vfx_fireball",
+      "cast_sfx_id": "sfx_spell_cast",
+      "hit_sfx_id": "sfx_fireball_hit",
+      "school_id": "school_a",
+      "tier": 1,
+      "usable_in": [
+        "combat"
+      ],
+      "target_scope": "single_enemy",
+      "priority_tier": "NORMAL",
+      "forgets_on_use": false,
+      "effect_type": "element_damage",
+      "element_id": "fire",
+      "base_power": 12,
+      "stat_scale": 1.2,
+      "lv_scale": 0.5,
+      "params": {}
+    },
+    {
+      "id": "spell_sleep_mist",
+      "name_key": "SPELL_SLEEP_MIST_NAME",
+      "desc_key": "SPELL_SLEEP_MIST_DESC",
+      "vfx_id": "vfx_lightning_orb",
+      "cast_sfx_id": "sfx_spell_cast",
+      "school_id": "school_a",
+      "tier": 1,
+      "usable_in": [
+        "combat"
+      ],
+      "target_scope": "single_enemy",
+      "priority_tier": "NORMAL",
+      "forgets_on_use": false,
+      "effect_type": "status_inflict",
+      "element_id": "",
+      "base_power": 0,
+      "stat_scale": 0.5,
+      "lv_scale": 0.2,
+      "params": {
+        "status_id": "sleep",
+        "base_chance_pct": 85.0
+      }
+    },
+    {
+      "id": "spell_aegis_screen",
+      "name_key": "SPELL_AEGIS_SCREEN_NAME",
+      "desc_key": "SPELL_AEGIS_SCREEN_DESC",
+      "vfx_id": "",
+      "school_id": "school_a",
+      "tier": 2,
+      "usable_in": [
+        "combat"
+      ],
+      "target_scope": "single_ally",
+      "priority_tier": "BARRIER",
+      "forgets_on_use": false,
+      "effect_type": "barrier_grant",
+      "element_id": "",
+      "base_power": 0,
+      "stat_scale": 0.0,
+      "lv_scale": 0.0,
+      "params": {
+        "barrier_type": "breath",
+        "stacks": 1
+      }
+    },
+    {
+      "id": "spell_dispel_field",
+      "name_key": "SPELL_DISPEL_FIELD_NAME",
+      "desc_key": "SPELL_DISPEL_FIELD_DESC",
+      "vfx_id": "",
+      "school_id": "school_a",
+      "tier": 2,
+      "usable_in": [
+        "combat"
+      ],
+      "target_scope": "single_enemy",
+      "priority_tier": "NORMAL",
+      "forgets_on_use": false,
+      "effect_type": "buff_debuff",
+      "element_id": "",
+      "base_power": 0,
+      "stat_scale": 0.0,
+      "lv_scale": 0.0,
+      "params": {
+        "mode": "clear_all"
+      }
+    },
+    {
+      "id": "spell_summon_imp",
+      "name_key": "SPELL_SUMMON_IMP_NAME",
+      "desc_key": "SPELL_SUMMON_IMP_DESC",
+      "vfx_id": "",
+      "school_id": "school_a",
+      "tier": 3,
+      "usable_in": [
+        "combat"
+      ],
+      "target_scope": "self",
+      "priority_tier": "NORMAL",
+      "forgets_on_use": false,
+      "effect_type": "summon",
+      "element_id": "",
+      "base_power": 0,
+      "stat_scale": 0.0,
+      "lv_scale": 0.0,
+      "params": {
+        "monster_id": "slime"
+      }
+    },
+    {
+      "id": "spell_escape_warp",
+      "name_key": "SPELL_ESCAPE_WARP_NAME",
+      "desc_key": "SPELL_ESCAPE_WARP_DESC",
+      "vfx_id": "",
+      "school_id": "school_a",
+      "tier": 3,
+      "usable_in": [
+        "combat"
+      ],
+      "target_scope": "self",
+      "priority_tier": "QUICK",
+      "forgets_on_use": false,
+      "effect_type": "guaranteed_flee",
+      "element_id": "",
+      "base_power": 0,
+      "stat_scale": 0.0,
+      "lv_scale": 0.0,
+      "params": {}
+    },
+    {
+      "id": "spell_cataclysm_wish",
+      "name_key": "SPELL_CATACLYSM_WISH_NAME",
+      "desc_key": "SPELL_CATACLYSM_WISH_DESC",
+      "vfx_id": "vfx_fireball",
+      "cast_sfx_id": "sfx_spell_cast",
+      "hit_sfx_id": "sfx_fireball_hit",
+      "school_id": "school_a",
+      "tier": 7,
+      "usable_in": [
+        "combat"
+      ],
+      "target_scope": "all_enemies",
+      "priority_tier": "SLOW",
+      "forgets_on_use": true,
+      "effect_type": "element_damage",
+      "element_id": "fire",
+      "base_power": 60,
+      "stat_scale": 2.0,
+      "lv_scale": 1.0,
+      "params": {}
+    },
+    {
+      "id": "spell_minor_heal",
+      "name_key": "SPELL_MINOR_HEAL_NAME",
+      "desc_key": "SPELL_MINOR_HEAL_DESC",
+      "vfx_id": "vfx_heal",
+      "cast_sfx_id": "sfx_spell_cast",
+      "hit_sfx_id": "sfx_heal_hit",
+      "school_id": "school_b",
+      "tier": 1,
+      "usable_in": [
+        "combat",
+        "camp"
+      ],
+      "target_scope": "single_ally",
+      "priority_tier": "NORMAL",
+      "forgets_on_use": false,
+      "effect_type": "hp_heal",
+      "element_id": "",
+      "base_power": 15,
+      "stat_scale": 1.0,
+      "lv_scale": 0.5,
+      "params": {}
+    },
+    {
+      "id": "spell_iron_ward",
+      "name_key": "SPELL_IRON_WARD_NAME",
+      "desc_key": "SPELL_IRON_WARD_DESC",
+      "vfx_id": "",
+      "school_id": "school_b",
+      "tier": 1,
+      "usable_in": [
+        "combat"
+      ],
+      "target_scope": "single_ally",
+      "priority_tier": "BARRIER",
+      "forgets_on_use": false,
+      "effect_type": "buff_debuff",
+      "element_id": "",
+      "base_power": 0,
+      "stat_scale": 0.0,
+      "lv_scale": 0.0,
+      "params": {
+        "mode": "apply",
+        "buff_id": "ac",
+        "delta": -3.0,
+        "max_cap": -9.0
+      }
+    },
+    {
+      "id": "spell_purify",
+      "name_key": "SPELL_PURIFY_NAME",
+      "desc_key": "SPELL_PURIFY_DESC",
+      "vfx_id": "",
+      "school_id": "school_b",
+      "tier": 2,
+      "usable_in": [
+        "combat",
+        "camp"
+      ],
+      "target_scope": "single_ally",
+      "priority_tier": "NORMAL",
+      "forgets_on_use": false,
+      "effect_type": "status_cure",
+      "element_id": "",
+      "base_power": 0,
+      "stat_scale": 0.0,
+      "lv_scale": 0.0,
+      "params": {
+        "status_ids": [
+          "all"
+        ]
+      }
+    },
+    {
+      "id": "spell_major_heal",
+      "name_key": "SPELL_MAJOR_HEAL_NAME",
+      "desc_key": "SPELL_MAJOR_HEAL_DESC",
+      "vfx_id": "vfx_heal",
+      "cast_sfx_id": "sfx_spell_cast",
+      "hit_sfx_id": "sfx_heal_hit",
+      "school_id": "school_b",
+      "tier": 3,
+      "usable_in": [
+        "combat",
+        "camp"
+      ],
+      "target_scope": "single_ally",
+      "priority_tier": "NORMAL",
+      "forgets_on_use": false,
+      "effect_type": "hp_heal",
+      "element_id": "",
+      "base_power": 45,
+      "stat_scale": 1.5,
+      "lv_scale": 1.0,
+      "params": {}
+    },
+    {
+      "id": "spell_revive_grace",
+      "name_key": "SPELL_REVIVE_GRACE_NAME",
+      "desc_key": "SPELL_REVIVE_GRACE_DESC",
+      "vfx_id": "",
+      "school_id": "school_b",
+      "tier": 4,
+      "usable_in": [
+        "combat",
+        "camp"
+      ],
+      "target_scope": "single_ally",
+      "priority_tier": "NORMAL",
+      "forgets_on_use": false,
+      "effect_type": "revive",
+      "element_id": "",
+      "base_power": 0,
+      "stat_scale": 0.0,
+      "lv_scale": 0.0,
+      "params": {
+        "hp_pct": 50.0
+      }
+    },
+    {
+      "id": "spell_miracle_heal",
+      "name_key": "SPELL_MIRACLE_HEAL_NAME",
+      "desc_key": "SPELL_MIRACLE_HEAL_DESC",
+      "vfx_id": "vfx_heal",
+      "cast_sfx_id": "sfx_spell_cast",
+      "hit_sfx_id": "sfx_heal_hit",
+      "school_id": "school_b",
+      "tier": 7,
+      "usable_in": [
+        "combat",
+        "camp"
+      ],
+      "target_scope": "all_allies",
+      "priority_tier": "QUICK",
+      "forgets_on_use": true,
+      "effect_type": "hp_heal",
+      "element_id": "",
+      "base_power": 200,
+      "stat_scale": 2.0,
+      "lv_scale": 1.0,
+      "params": {}
+    }
+  ]
+}

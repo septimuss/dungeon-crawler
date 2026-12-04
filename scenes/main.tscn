@@ -15,6 +15,8 @@
 [ext_resource type="PackedScene" path="res://scenes/ui/screen_transition.tscn" id="13_transition"]
 [ext_resource type="Script" path="res://scripts/dialog_manager.gd" id="14_dialog_mgr"]
 [ext_resource type="PackedScene" path="res://scenes/ui/dialog_ui.tscn" id="15_dialog_ui"]
+[ext_resource type="Script" path="res://scripts/ui/camp_ui.gd" id="16_camp_ui"]
+[ext_resource type="Script" path="res://scripts/audio_manager.gd" id="17_audio_mgr"]
 
 [sub_resource type="Environment" id="Environment_dungeon"]
 background_mode = 1
@@ -72,13 +74,18 @@ main_camera = NodePath("../PlayerController/Camera3D")
 [node name="GameState" type="Node" parent="." unique_id=590033810]
 script = ExtResource("1_state")
 
+[node name="AudioManager" type="Node" parent="." node_paths=PackedStringArray("game_state")]
+script = ExtResource("17_audio_mgr")
+game_state = NodePath("../GameState")
+
 [node name="PartyManager" type="Node" parent="." unique_id=200087412]
 script = ExtResource("7_party")
 
-[node name="SaveManager" type="Node" parent="." unique_id=1886568847 node_paths=PackedStringArray("party_manager", "game_state")]
+[node name="SaveManager" type="Node" parent="." unique_id=1886568847 node_paths=PackedStringArray("party_manager", "game_state", "audio_manager")]
 script = ExtResource("10_save")
 party_manager = NodePath("../PartyManager")
 game_state = NodePath("../GameState")
+audio_manager = NodePath("../AudioManager")
 
 [node name="DungeonBuilder" type="Node3D" parent="." unique_id=957448101 node_paths=PackedStringArray("game_state")]
 script = ExtResource("2_dungeon")
@@ -123,11 +130,12 @@ party_manager = NodePath("../PartyManager")
 combat_manager = NodePath("../CombatManager")
 message_log = NodePath("../DebugHUD/MessageLogUI")
 
-[node name="CombatManager" type="Node" parent="." unique_id=401540284 node_paths=PackedStringArray("game_state", "party_manager", "save_manager", "message_log", "dungeon_builder", "player_controller", "screen_transition")]
+[node name="CombatManager" type="Node" parent="." unique_id=401540284 node_paths=PackedStringArray("game_state", "party_manager", "save_manager", "audio_manager", "message_log", "dungeon_builder", "player_controller", "screen_transition")]
 script = ExtResource("8_combat")
 game_state = NodePath("../GameState")
 party_manager = NodePath("../PartyManager")
 save_manager = NodePath("../SaveManager")
+audio_manager = NodePath("../AudioManager")
 message_log = NodePath("../DebugHUD/MessageLogUI")
 dungeon_builder = NodePath("../DungeonBuilder")
 player_controller = NodePath("../PlayerController")
@@ -138,7 +146,7 @@ screen_transition = NodePath("../ScreenTransition")
 [node name="StatusLabel" type="Label" parent="DebugHUD" unique_id=811748484]
 offset_left = 16.0
 offset_top = 12.0
-offset_right = 400.0
+offset_right = 560.0
 offset_bottom = 44.0
 theme_override_colors/font_color = Color(0.95, 0.95, 0.9, 1)
 theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.85)
@@ -211,7 +219,7 @@ layout_mode = 2
 theme_override_font_sizes/normal_font_size = 15
 scroll_following = true
 
-[node name="TownUI" type="Control" parent="DebugHUD" unique_id=1208382696 node_paths=PackedStringArray("game_state", "party_manager", "save_manager", "dungeon_builder", "player_controller", "message_log", "screen_transition")]
+[node name="TownUI" type="Control" parent="DebugHUD" unique_id=1208382696 node_paths=PackedStringArray("game_state", "party_manager", "save_manager", "audio_manager", "dungeon_builder", "player_controller", "message_log", "screen_transition")]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -222,10 +230,24 @@ script = ExtResource("11_town_ui")
 game_state = NodePath("../../GameState")
 party_manager = NodePath("../../PartyManager")
 save_manager = NodePath("../../SaveManager")
+audio_manager = NodePath("../../AudioManager")
 dungeon_builder = NodePath("../../DungeonBuilder")
 player_controller = NodePath("../../PlayerController")
 message_log = NodePath("../MessageLogUI")
 screen_transition = NodePath("../../ScreenTransition")
+
+[node name="CampUI" type="Control" parent="DebugHUD" node_paths=PackedStringArray("game_state", "party_manager", "dialog_ui", "message_log")]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("16_camp_ui")
+game_state = NodePath("../../GameState")
+party_manager = NodePath("../../PartyManager")
+dialog_ui = NodePath("../../DialogUI")
+message_log = NodePath("../MessageLogUI")
 
 [node name="DialogUI" parent="." node_paths=PackedStringArray("game_state", "dialog_manager") instance=ExtResource("15_dialog_ui")]
 game_state = NodePath("../GameState")

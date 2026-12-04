@@ -4,8 +4,8 @@ extends Resource
 ## 아군 파티원 1명의 데이터 리소스 (SPEC-09 확장).
 ## - 6축 스탯(STR/INT/PIE/VIT/AGI/LUC), 종족/직업/성향/성별/태그
 ## - 고정 BP 성장(unspent_bp), 전직 횟수(class_change_count), 생사 2단계(ALIVE/DEAD)
-## - 계통별 1~7단계 횟수제 주문 슬롯(spell_slots, 단계당 최대 9), 장착 슬롯(equipped_slots)
-## - 기존 전투/UI 호환 필드(display_name/name, chp/hp, mhp, mmp/cmp, atk, dex, skills) 유지
+## - 계통별 1~7단계 횟수제 주문 슬롯(spell_slots, 단계당 최대 9), 습득 주문(learned_spells), 장착 슬롯(equipped_slots)
+## - 전투/UI 호환 필드(display_name/name, chp/hp, mhp, atk, dex) 유지 (레거시 마나·구 스킬 리소스 제거)
 
 enum LifeState {
 	ALIVE,
@@ -13,14 +13,23 @@ enum LifeState {
 }
 
 const STAT_KEYS: Array[String] = ["str", "int", "pie", "vit", "agi", "luc"]
+const EQUIP_SLOT_KEYS: Array[String] = [
+	"main_hand",
+	"sub_hand",
+	"head",
+	"body",
+	"arms",
+	"feet",
+	"accessory_1",
+	"accessory_2",
+]
+const OCCUPIED_BY_MAIN_TOKEN: String = "__OCCUPIED_BY_MAIN__"
 const MAX_SPELL_TIER: int = 7
 const MAX_SPELL_SLOTS_PER_TIER: int = 9
 
 const CHARACTER_ASSET_DIR: String = "res://assets/characters"
-const SKILL_RESOURCE_DIR: String = "res://resources/skills"
 
 const LEVEL_UP_MHP_GAIN: int = 6
-const LEVEL_UP_MMP_GAIN: int = 3
 const LEVEL_UP_ATK_GAIN: int = 2
 const LEVEL_UP_DEX_GAIN: int = 1
 
@@ -31,24 +40,6 @@ const DEFAULT_BASE_STATS: Dictionary = {
 	"vit": 9,
 	"agi": 8,
 	"luc": 9,
-}
-
-const DEFAULT_MEMBER_MMP: Dictionary = {
-	"fighter_1": 6,
-	"fighter_2": 6,
-	"paladin": 10,
-	"rogue": 6,
-	"mage": 16,
-	"priest": 16,
-}
-
-const DEFAULT_MEMBER_SKILL_IDS: Dictionary = {
-	"fighter_1": ["power_strike"],
-	"fighter_2": ["power_strike"],
-	"paladin": ["power_strike", "heal"],
-	"rogue": ["power_strike"],
-	"mage": ["fireball"],
-	"priest": ["heal", "party_heal"],
 }
 
 @export var id: String = ""
@@ -62,8 +53,6 @@ const DEFAULT_MEMBER_SKILL_IDS: Dictionary = {
 @export var exp: int = 0
 @export var mhp: int = 30
 @export var chp: int = 30
-@export var mmp: int = 0
-@export var cmp: int = 0
 @export var atk: int = 8
 @export var dex: int = 10
 @export var stats: Dictionary = {
@@ -78,8 +67,9 @@ const DEFAULT_MEMBER_SKILL_IDS: Dictionary = {
 @export var class_change_count: int = 0
 @export var life_state: LifeState = LifeState.ALIVE
 @export var spell_slots: Dictionary = {}
+@export var learned_spells: Array[String] = []
 @export var equipped_slots: Dictionary = {}
-@export var skills: Array[SkillData] = []
+@export var equipped_items: Dictionary = {} # slot_key -> Equipment instance Dictionary (SPEC-13)
 @export var standing_texture: Texture2D
 @export var face_texture: Texture2D
 @export var standing_texture_path: String = ""
@@ -103,6 +93,20 @@ var name: String:
 
 func _init() -> void:
 	stats = DEFAULT_BASE_STATS.duplicate(true)
+	_ensure_equip_slots()
+
+
+func _ensure_equip_slots() -> void:
+	for slot_key: String in EQUIP_SLOT_KEYS:
+		if not equipped_slots.has(slot_key):
+			equipped_slots[slot_key] = ""
+
+
+func get_equipped_instance(slot_key: String) -> Dictionary:
+	var raw: Variant = equipped_items.get(slot_key, null)
+	if raw is Dictionary:
+		return raw as Dictionary
+	return {}
 
 
 func is_alive() -> bool:
@@ -204,6 +208,23 @@ func restore_all_spell_slots() -> void:
 				slot["current"] = max_val
 
 
+## SPEC-12: 중복 없는 습득 주문 ID 등록/조회
+func learn_spell(spell_id: String) -> bool:
+	var clean_id: String = spell_id.strip_edges()
+	if clean_id.is_empty() or learned_spells.has(clean_id):
+		return false
+	learned_spells.append(clean_id)
+	return true
+
+
+func has_learned_spell(spell_id: String) -> bool:
+	return learned_spells.has(spell_id)
+
+
+func get_learned_spells() -> Array[String]:
+	return learned_spells.duplicate()
+
+
 func take_damage(amount: int) -> int:
 	var dmg: int = maxi(0, amount)
 	chp = maxi(0, chp - dmg)
@@ -220,37 +241,24 @@ func heal_hp(amount: int) -> int:
 	return chp - before
 
 
-func has_mp(cost: int) -> bool:
-	return cmp >= maxi(0, cost)
-
-
-func spend_mp(cost: int) -> bool:
-	var need: int = maxi(0, cost)
-	if cmp < need:
-		return false
-	cmp -= need
-	return true
-
-
-func has_skills() -> bool:
-	for sk: SkillData in skills:
-		if sk != null:
-			return true
+func has_spent_spell_slots() -> bool:
+	for school_key: Variant in spell_slots.keys():
+		var school_raw: Variant = spell_slots[school_key]
+		if not (school_raw is Dictionary):
+			continue
+		var school_dict: Dictionary = school_raw as Dictionary
+		for tier_key: Variant in school_dict.keys():
+			var slot_raw: Variant = school_dict[tier_key]
+			if slot_raw is Dictionary:
+				var slot: Dictionary = slot_raw as Dictionary
+				if int(slot.get("current", 0)) < int(slot.get("max", 0)):
+					return true
 	return false
-
-
-func get_valid_skills() -> Array[SkillData]:
-	var valid: Array[SkillData] = []
-	for sk: SkillData in skills:
-		if sk != null:
-			valid.append(sk)
-	return valid
 
 
 func heal_full() -> void:
 	life_state = LifeState.ALIVE
 	chp = mhp
-	cmp = mmp
 	restore_all_spell_slots()
 
 
@@ -268,17 +276,11 @@ func apply_level_up() -> Dictionary:
 	level += 1
 	mhp += LEVEL_UP_MHP_GAIN
 	chp = mhp
-	var mmp_gain: int = 0
-	if mmp > 0:
-		mmp += LEVEL_UP_MMP_GAIN
-		cmp = mmp
-		mmp_gain = LEVEL_UP_MMP_GAIN
 	atk += LEVEL_UP_ATK_GAIN
 	dex += LEVEL_UP_DEX_GAIN
 	return {
 		"new_level": level,
 		"mhp_gain": LEVEL_UP_MHP_GAIN,
-		"mmp_gain": mmp_gain,
 		"atk_gain": LEVEL_UP_ATK_GAIN,
 		"dex_gain": LEVEL_UP_DEX_GAIN,
 		"bp_gain": 0,
@@ -328,50 +330,7 @@ func _load_first_available_texture(paths: Array[String]) -> Texture2D:
 	return null
 
 
-static func load_skill_by_id(skill_id: String) -> SkillData:
-	if skill_id.is_empty():
-		return null
-
-	var direct_path: String = "%s/%s.tres" % [SKILL_RESOURCE_DIR, skill_id]
-	if ResourceLoader.exists(direct_path):
-		var direct_res: Resource = load(direct_path)
-		if direct_res is SkillData:
-			return direct_res as SkillData
-
-	var dir: DirAccess = DirAccess.open(SKILL_RESOURCE_DIR)
-	if dir != null:
-		dir.list_dir_begin()
-		var file_name: String = dir.get_next()
-		while not file_name.is_empty():
-			if not dir.current_is_dir() and file_name.ends_with(".tres"):
-				var full_path: String = "%s/%s" % [SKILL_RESOURCE_DIR, file_name]
-				if ResourceLoader.exists(full_path):
-					var res: Resource = load(full_path)
-					if res is SkillData and (res as SkillData).id == skill_id:
-						dir.list_dir_end()
-						return res as SkillData
-			file_name = dir.get_next()
-		dir.list_dir_end()
-
-	return null
-
-
-static func load_skills_by_ids(skill_ids: Array) -> Array[SkillData]:
-	var result: Array[SkillData] = []
-	for raw_id: Variant in skill_ids:
-		var id_str: String = String(raw_id)
-		var sk: SkillData = load_skill_by_id(id_str)
-		if sk != null:
-			result.append(sk)
-	return result
-
-
 func to_dict() -> Dictionary:
-	var skill_ids: Array[String] = []
-	for sk: SkillData in skills:
-		if sk != null and not sk.id.is_empty():
-			skill_ids.append(sk.id)
-
 	var stats_out: Dictionary = {}
 	for stat_key: String in STAT_KEYS:
 		stats_out[stat_key] = get_stat(stat_key)
@@ -409,8 +368,6 @@ func to_dict() -> Dictionary:
 		"exp": exp,
 		"mhp": mhp,
 		"chp": chp,
-		"mmp": mmp,
-		"cmp": cmp,
 		"atk": atk,
 		"dex": dex,
 		"stats": stats_out,
@@ -418,8 +375,9 @@ func to_dict() -> Dictionary:
 		"class_change_count": class_change_count,
 		"life_state": "DEAD" if life_state == LifeState.DEAD else "ALIVE",
 		"spell_slots": slots_out,
+		"learned_spells": learned_spells.duplicate(),
 		"equipped_slots": equipped_slots.duplicate(true),
-		"skill_ids": skill_ids,
+		"equipped_items": equipped_items.duplicate(true),
 	}
 
 
@@ -445,21 +403,7 @@ static func from_dict(data: Dictionary) -> CharacterData:
 	ch.mhp = maxi(1, int(data.get("mhp", 30)))
 	ch.chp = clampi(int(data.get("chp", data.get("hp", ch.mhp))), 0, ch.mhp)
 
-	# 기존 v1 save.json 하위 호환: mmp/cmp 키가 없을 경우 캐릭터 ID 기준 기본 MP(+레벨 보정) 복원
-	var fallback_mmp: int = int(DEFAULT_MEMBER_MMP.get(ch.id, 0))
-	if fallback_mmp > 0 and ch.level > 1:
-		fallback_mmp += (ch.level - 1) * LEVEL_UP_MMP_GAIN
-
-	if data.has("mmp"):
-		ch.mmp = maxi(0, int(data.get("mmp", fallback_mmp)))
-	else:
-		ch.mmp = fallback_mmp
-
-	if data.has("cmp"):
-		ch.cmp = clampi(int(data.get("cmp", ch.mmp)), 0, ch.mmp)
-	else:
-		ch.cmp = ch.mmp
-
+	# 구버전 세이브의 레거시 MP/스킬 키는 안전하게 무시한다 (SPEC-12.1)
 	ch.atk = maxi(1, int(data.get("atk", 8)))
 	ch.dex = maxi(1, int(data.get("dex", 10)))
 
@@ -513,16 +457,32 @@ static func from_dict(data: Dictionary) -> CharacterData:
 						int(slot_d.get("current", 0))
 					)
 
-	# 장착 슬롯 복원
+	# 습득 주문 복원 (구버전 세이브 누락 시 빈 배열 안전 초기화)
+	ch.learned_spells.clear()
+	var raw_learned: Variant = data.get("learned_spells", [])
+	if raw_learned is Array:
+		for raw_sp: Variant in (raw_learned as Array):
+			ch.learn_spell(String(raw_sp))
+
+	# 장착 슬롯 및 독립 장비 인스턴스 복원
 	ch.equipped_slots.clear()
 	var raw_equip: Variant = data.get("equipped_slots", {})
 	if raw_equip is Dictionary:
 		ch.equipped_slots = (raw_equip as Dictionary).duplicate(true)
+	ch._ensure_equip_slots()
 
-	if data.has("skill_ids") and data["skill_ids"] is Array:
-		ch.skills = load_skills_by_ids(data["skill_ids"] as Array)
-	else:
-		ch.skills = load_skills_by_ids(DEFAULT_MEMBER_SKILL_IDS.get(ch.id, []))
+	ch.equipped_items.clear()
+	var raw_eq_items: Variant = data.get("equipped_items", {})
+	if raw_eq_items is Dictionary:
+		for sk_raw: Variant in (raw_eq_items as Dictionary).keys():
+			var sk: String = String(sk_raw)
+			var inst_raw: Variant = (raw_eq_items as Dictionary)[sk_raw]
+			if inst_raw is Dictionary:
+				var inst_copy: Dictionary = (inst_raw as Dictionary).duplicate(true)
+				var ident: bool = bool(inst_copy.get("is_identified", inst_copy.get("identified", true)))
+				inst_copy["is_identified"] = ident
+				inst_copy["identified"] = ident
+				ch.equipped_items[sk] = inst_copy
 
 	ch.standing_texture_path = ch.get_default_standing_path()
 	ch.face_texture_path = ch.get_default_face_path()

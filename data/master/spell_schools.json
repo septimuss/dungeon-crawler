@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "school_a",
+      "name_key": "SCHOOL_A_NAME",
+      "primary_stat": "int",
+      "resist_key": "school_a"
+    },
+    {
+      "id": "school_b",
+      "name_key": "SCHOOL_B_NAME",
+      "primary_stat": "pie",
+      "resist_key": "school_b"
+    }
+  ]
+}

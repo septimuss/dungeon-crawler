@@ -22,8 +22,8 @@ FILE_PREFIX_RULES: dict[str, tuple[str, ...]] = {
     "monster_strings.csv": ("MONSTER_",),
     "character_strings.csv": ("NPC_", "CHAR_", "CLASS_", "RACE_", "ALIGNMENT_", "GENDER_"),
     "world_strings.csv": ("TOWN_", "DUNGEON_", "EVENT_"),
-    "skill_strings.csv": ("SKILL_",),
-    "ui_strings.csv": ("UI_", "COMBAT_", "EVENT_"),
+    "skill_strings.csv": ("SKILL_", "SPELL_", "SCHOOL_"),
+    "ui_strings.csv": ("UI_", "COMBAT_", "EVENT_", "ERR_"),
     "dialog_strings.csv": ("DLG_",),
     "item_strings.csv": ("ITEM_",),
 }
@@ -303,7 +303,7 @@ def validate_master_files(all_keys: dict[str, Path], errors: list[str]) -> int:
         return 0
 
     master_files = sorted(MASTER_DIR.glob("*.json"))
-    key_fields = ("name_key", "desc_key", "short_key")
+    key_fields = ("name_key", "desc_key", "short_key", "unidentified_name_key")
 
     for json_path in master_files:
         rel_path = json_path.relative_to(ROOT_DIR).as_posix()

@@ -55,7 +55,8 @@ func attempt_steal(
 	thief: CombatUnit,
 	target: CombatUnit,
 	party_inventory: PartyInventory,
-	rng: RandomNumberGenerator = null
+	rng: RandomNumberGenerator = null,
+	data_db: DataDB = null
 ) -> Dictionary:
 	if thief == null or target == null or not target.is_alive():
 		return {
@@ -108,7 +109,12 @@ func attempt_steal(
 	var meta: Dictionary = (meta_raw as Dictionary).duplicate(true) if meta_raw is Dictionary else {}
 	meta["stolen_from"] = target.unit_id
 
-	var inst_id: String = party_inventory.add_item(item_id, qty, identified, meta)
+	var inst_id: String = ""
+	if data_db != null and data_db.is_loaded() and data_db.has_item(item_id):
+		var added_entry: Dictionary = party_inventory.add_item_instance(item_id, data_db, qty, identified, meta)
+		inst_id = String(added_entry.get("instance_id", ""))
+	else:
+		inst_id = party_inventory.add_item(item_id, qty, identified, meta)
 	if inst_id.is_empty():
 		# 인벤토리 삽입 실패 시 원복
 		target.stealable_items.push_front(stolen)

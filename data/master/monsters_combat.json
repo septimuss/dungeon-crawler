@@ -62,6 +62,9 @@
         "poison": 10,
         "sleep": 15
       },
+      "attack_vfx_id": "vfx_slash",
+      "attack_cast_sfx_id": "sfx_attack_swing",
+      "attack_hit_sfx_id": "sfx_attack_hit",
       "drop_table_id": "drop_goblin"
     }
   ]

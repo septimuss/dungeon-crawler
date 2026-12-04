@@ -1,0 +1,65 @@
+keys,ko,en
+ITEM_IRON_SWORD_NAME,철검,Iron Sword
+ITEM_IRON_SWORD_DESC,균형 잡힌 한손 검. 야수에게 효과적이다.,A balanced one-handed sword effective against beasts.
+ITEM_UNID_SWORD_NAME,?검,?Sword
+ITEM_SHORT_BLADE_NAME,단검,Short Blade
+ITEM_SHORT_BLADE_DESC,가볍고 명중률이 높은 단검. 이도류 보조 무기로 적합하다.,A light accurate dagger suitable for off-hand dual wielding.
+ITEM_UNID_DAGGER_NAME,?단검,?Dagger
+ITEM_GREAT_AXE_NAME,대형 전투도끼,Great Axe
+ITEM_GREAT_AXE_DESC,양손을 점유하는 강력한 도끼. 전사 계열 전용.,A powerful two-handed axe for martial classes.
+ITEM_UNID_AXE_NAME,?도끼,?Axe
+ITEM_LONG_BOW_NAME,장궁,Long Bow
+ITEM_LONG_BOW_DESC,후열에서도 적을 노릴 수 있는 원거리(L) 양손 활.,A two-handed long-range (L) bow usable from the back row.
+ITEM_UNID_BOW_NAME,?활,?Bow
+ITEM_FLAME_STAFF_NAME,화염의 지팡이,Flame Staff
+ITEM_FLAME_STAFF_DESC,화염 공격력을 높이며 전투 중 사용 시 화염탄을 발동한다.,Boosts fire power and casts Fire Bolt when used in battle.
+ITEM_UNID_STAFF_NAME,?지팡이,?Staff
+ITEM_WOOD_SHIELD_NAME,나무 방패,Wood Shield
+ITEM_WOOD_SHIELD_DESC,기본 방어력과 약간의 화염 내성을 제공하는 방패.,A shield providing basic AC and minor fire resistance.
+ITEM_UNID_SHIELD_NAME,?방패,?Shield
+ITEM_IRON_HELM_NAME,철 투구,Iron Helm
+ITEM_IRON_HELM_DESC,머리를 보호하고 수면 내성을 소폭 높이는 투구.,A helm protecting the head and slightly boosting sleep resistance.
+ITEM_UNID_HELM_NAME,?투구,?Helm
+ITEM_CHAIN_MAIL_NAME,사슬 갑옷,Chain Mail
+ITEM_CHAIN_MAIL_DESC,튼튼한 사슬 갑옷. 전사 계열이 착용할 수 있다.,Sturdy chain armor usable by martial classes.
+ITEM_UNID_ARMOR_NAME,?갑옷,?Armor
+ITEM_LEATHER_GLOVES_NAME,가죽 장갑,Leather Gloves
+ITEM_LEATHER_GLOVES_DESC,손을 보호하고 명중을 높여주는 가벼운 장갑.,Light gloves that protect the hands and improve accuracy.
+ITEM_UNID_GLOVES_NAME,?장갑,?Gloves
+ITEM_SWIFT_BOOTS_NAME,민첩의 장화,Swift Boots
+ITEM_SWIFT_BOOTS_DESC,발걸음을 가볍게 해주는 튼튼한 가죽 장화.,Sturdy leather boots that lighten every step.
+ITEM_UNID_BOOTS_NAME,?장화,?Boots
+ITEM_GUARD_RING_NAME,수호의 반지,Guard Ring
+ITEM_GUARD_RING_DESC,독 내성을 높이고 철벽 결계 스킬을 부여하는 반지.,Boosts poison resistance and grants the Iron Barrier skill.
+ITEM_UNID_RING_NAME,?반지,?Ring
+ITEM_INNOCENT_CHARM_NAME,순수의 부적,Innocent Charm
+ITEM_INNOCENT_CHARM_DESC,전직 경험이 없는 선·중립 인간형 모험가만 착용 가능한 성스러운 부적.,A sacred charm wearable only by innocent lawful or neutral humanoids.
+ITEM_UNID_CHARM_NAME,?부적,?Charm
+ITEM_CURSED_BLADE_NAME,저주받은 마검,Cursed Blade
+ITEM_CURSED_BLADE_DESC,강력한 파괴력과 독·목베기 효과를 지녔지만 해제 시 파기되는 저주 검.,A deadly cursed blade with poison and behead effects; breaks when uncursed.
+ITEM_HEALING_HERB_NAME,치유 약초,Healing Herb
+ITEM_HEALING_HERB_DESC,아군 1명의 HP를 소량 회복하는 약초. 전투와 캠프에서 사용 가능.,Restores a small amount of HP to 1 ally. Usable in combat and camp.
+ITEM_UNID_HERB_NAME,?약초,?Herb
+ITEM_ANTIDOTE_VIAL_NAME,해독 물약,Antidote Vial
+ITEM_ANTIDOTE_VIAL_DESC,아군 1명의 상태이상을 치유하는 물약. 전투와 캠프에서 사용 가능.,Cures status ailments on 1 ally. Usable in combat and camp.
+ITEM_UNID_VIAL_NAME,?물약,?Vial
+ITEM_FIRE_SCROLL_NAME,화염 주문서,Fire Scroll
+ITEM_FIRE_SCROLL_DESC,전투 중 사용 시 적 1체에게 화염탄을 발동하는 소모품.,Consumable scroll that casts Fire Bolt on 1 enemy in combat.
+ITEM_UNID_SCROLL_NAME,?주문서,?Scroll
+ITEM_IRON_ORE_NAME,철광석,Iron Ore
+ITEM_IRON_ORE_DESC,추후 단야·연금에 활용되는 기본 광석 재료.,Basic ore material reserved for future forging and alchemy.
+ITEM_UNID_ORE_NAME,?광석,?Ore
+ITEM_EQ_WPN_001_NAME,롱소드,Longsword
+ITEM_EQ_WPN_001_DESC,전사와 성기사가 다루는 균형 잡힌 기본 한손 검.,A balanced basic one-handed sword wielded by fighters and paladins.
+ITEM_EQ_WPN_033_NAME,대거,Dagger
+ITEM_EQ_WPN_033_DESC,가볍고 다루기 쉬운 기본 단검. 보조 무기로도 활용할 수 있다.,A light basic dagger that can also serve as a sub-weapon.
+ITEM_EQ_WPN_081_NAME,메이스,Mace
+ITEM_EQ_WPN_081_DESC,중거리(M)에서도 타격할 수 있는 성직자용 기본 철퇴.,A basic cleric mace capable of medium-range (M) strikes.
+ITEM_UNID_MACE_NAME,?철퇴,?Mace
+ITEM_EQ_WPN_116_NAME,지팡이,Staff
+ITEM_EQ_WPN_116_DESC,양손으로 쥐는 마법사용 기본 지팡이.,A basic two-handed wooden staff carried by mages.
+ITEM_EQ_ARM_250_NAME,가죽갑옷,Leather Armor
+ITEM_EQ_ARM_250_DESC,움직임을 크게 방해하지 않으면서 방어력을 높이는 기본 가죽갑옷.,Basic leather armor offering light protection without hindering movement.
+ITEM_EQ_ARM_233_NAME,로브,Robe
+ITEM_EQ_ARM_233_DESC,마법사와 승려가 착용하는 가벼운 천 로브.,A light cloth robe worn by mages and priests.
+ITEM_UNID_ROBE_NAME,?로브,?Robe

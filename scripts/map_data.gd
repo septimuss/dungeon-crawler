@@ -35,6 +35,7 @@ const FLOORS: Dictionary = {
 		"name_key": "DUNGEON_CRYPT_B1F_NAME",
 		"short_name": "B1F",
 		"biome": "dungeon",
+		"bgm_id": "bgm_dungeon_crypt_f1",
 		"start_pos": Vector2i(1, 1),
 		"start_facing": 1,
 		"grid": [
@@ -126,6 +127,7 @@ const FLOORS: Dictionary = {
 		"name_key": "DUNGEON_CRYPT_B2F_NAME",
 		"short_name": "B2F",
 		"biome": "dungeon",
+		"bgm_id": "bgm_dungeon_crypt_f2",
 		"start_pos": Vector2i(5, 3),
 		"start_facing": 2,
 		"grid": [
@@ -179,6 +181,7 @@ const FLOORS: Dictionary = {
 		"name_key": "DUNGEON_EMERALD_FOREST_F1_NAME",
 		"short_name": "F1",
 		"biome": "forest",
+		"bgm_id": "bgm_dungeon_forest_f3",
 		"start_pos": Vector2i(1, 1),
 		"start_facing": 1,
 		"grid": [
@@ -281,6 +284,11 @@ static func get_floor_short_name(floor_id: int) -> String:
 static func get_floor_biome(floor_id: int) -> String:
 	var data: Dictionary = get_floor_data(floor_id)
 	return String(data.get("biome", BiomeConfig.DEFAULT_BIOME_ID))
+
+
+static func get_floor_bgm_id(floor_id: int) -> String:
+	var data: Dictionary = get_floor_data(floor_id)
+	return String(data.get("bgm_id", "")).strip_edges()
 
 
 static func get_floor_start_pos(floor_id: int) -> Vector2i:

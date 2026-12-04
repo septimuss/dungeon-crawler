@@ -33,33 +33,6 @@
       ]
     },
     {
-      "id": "skill_basic_strike",
-      "name_key": "SKILL_BASIC_STRIKE_NAME",
-      "desc_key": "SKILL_BASIC_STRIKE_DESC",
-      "kind": "ACTIVE",
-      "trigger_phase": "on_damage_calc",
-      "unlock_lv": 1,
-      "priority_tier": "NORMAL",
-      "target_scope": "enemy_single",
-      "cost": {
-        "type": "uses_per_battle",
-        "value": 3
-      },
-      "conditions": [],
-      "modifiers": [
-        {
-          "op": "phys_dmg_mult_pct",
-          "formula": "flat",
-          "coeff": 35.0,
-          "lv_offset": 0,
-          "stat_id": "",
-          "cap": null,
-          "stack_mode": "add",
-          "params": {}
-        }
-      ]
-    },
-    {
       "id": "skill_iron_barrier",
       "name_key": "SKILL_IRON_BARRIER_NAME",
       "desc_key": "SKILL_IRON_BARRIER_DESC",
@@ -188,6 +161,8 @@
       "id": "skill_blood_slash",
       "name_key": "SKILL_BLOOD_SLASH_NAME",
       "desc_key": "SKILL_BLOOD_SLASH_DESC",
+      "cast_sfx_id": "sfx_attack_swing",
+      "hit_sfx_id": "sfx_attack_hit",
       "kind": "ACTIVE",
       "trigger_phase": "on_damage_calc",
       "unlock_lv": 1,
@@ -227,6 +202,8 @@
       "id": "skill_aegis_ward",
       "name_key": "SKILL_AEGIS_WARD_NAME",
       "desc_key": "SKILL_AEGIS_WARD_DESC",
+      "cast_sfx_id": "sfx_spell_cast",
+      "hit_sfx_id": "sfx_heal_hit",
       "kind": "ACTIVE",
       "trigger_phase": "on_battle_start",
       "unlock_lv": 1,
@@ -395,6 +372,94 @@
           "params": {
             "race_tag": "beast"
           }
+        }
+      ]
+    },
+    {
+      "id": "skill_dual_wield",
+      "name_key": "SKILL_DUAL_WIELD_NAME",
+      "desc_key": "SKILL_DUAL_WIELD_DESC",
+      "kind": "PASSIVE",
+      "trigger_phase": "on_stat_calc",
+      "unlock_lv": 1,
+      "priority_tier": "NORMAL",
+      "target_scope": "self",
+      "cost": {
+        "type": "none",
+        "value": 0
+      },
+      "conditions": [],
+      "modifiers": [
+        {
+          "op": "allow_dual_wield",
+          "formula": "flat",
+          "coeff": 1.0,
+          "lv_offset": 0,
+          "stat_id": "",
+          "cap": null,
+          "stack_mode": "override",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "id": "skill_curse_breaker",
+      "name_key": "SKILL_CURSE_BREAKER_NAME",
+      "desc_key": "SKILL_CURSE_BREAKER_DESC",
+      "kind": "PASSIVE",
+      "trigger_phase": "on_stat_calc",
+      "unlock_lv": 1,
+      "priority_tier": "NORMAL",
+      "target_scope": "self",
+      "cost": {
+        "type": "none",
+        "value": 0
+      },
+      "conditions": [],
+      "modifiers": [
+        {
+          "op": "ignore_curse_penalty",
+          "formula": "flat",
+          "coeff": 1.0,
+          "lv_offset": 0,
+          "stat_id": "",
+          "cap": null,
+          "stack_mode": "override",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "id": "skill_sword_mastery",
+      "name_key": "SKILL_SWORD_MASTERY_NAME",
+      "desc_key": "SKILL_SWORD_MASTERY_DESC",
+      "kind": "PASSIVE",
+      "trigger_phase": "on_damage_calc",
+      "unlock_lv": 1,
+      "priority_tier": "NORMAL",
+      "target_scope": "self",
+      "cost": {
+        "type": "none",
+        "value": 0
+      },
+      "conditions": [
+        {
+          "type": "equip_tag",
+          "params": {
+            "tag": "sword"
+          }
+        }
+      ],
+      "modifiers": [
+        {
+          "op": "phys_dmg_mult_pct",
+          "formula": "flat",
+          "coeff": 25.0,
+          "lv_offset": 0,
+          "stat_id": "",
+          "cap": null,
+          "stack_mode": "add",
+          "params": {}
         }
       ]
     }

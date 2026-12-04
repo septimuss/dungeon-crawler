@@ -62,6 +62,7 @@ var attack_element: String = "physical"
 
 var element_attack_pct: Dictionary = {} # element_id -> float (%)
 var element_resists: Dictionary = {}    # element_id -> float (%, 100=무효, >100=흡수)
+var spell_resists: Dictionary = {}      # school.resist_key | "all" -> float (%, 100=무효, >100=흡수)
 var status_resists: Dictionary = {}     # status_key -> float (%)
 var special_resists: Dictionary = {}    # "instant_death"|"behead"|"level_drain"|"breath" -> float (%)
 var race_tags: Array[String] = []
@@ -94,8 +95,18 @@ var mod_element_def_add: Dictionary = {} # element_id -> float
 var mod_race_mult_step: Dictionary = {}  # race_tag | "all" -> int
 var mod_range_override: String = ""
 
+# SPEC-13: 장착 장비 합산 태그 및 공격 시 상태/특수 부여 확률
+var equipped_tags: Array[String] = []
+var equip_status_inflict: Dictionary = {}  # status_key -> float (%)
+var equip_special_inflict: Dictionary = {} # special_key -> float (%)
 
-static func from_character(ch: CharacterData, slot_idx: int, data_db: DataDB = null) -> CombatUnit:
+
+static func from_character(
+	ch: CharacterData,
+	slot_idx: int,
+	data_db: DataDB = null,
+	apply_equipment: bool = true
+) -> CombatUnit:
 	var u: CombatUnit = CombatUnit.new()
 	u.side = CombatUnit.Side.ALLY
 	u.kind = CombatUnit.UnitKind.PARTY_MEMBER
@@ -108,54 +119,87 @@ static func from_character(ch: CharacterData, slot_idx: int, data_db: DataDB = n
 		u.unit_id = "ally_%d" % slot_idx
 		return u
 
-	u.unit_id = ch.id if not ch.id.is_empty() else ("ally_%d" % slot_idx)
-	u.display_name = ch.display_name
-	u.mhp = maxi(1, ch.mhp)
-	u.hp = clampi(ch.chp, 0, u.mhp)
-	u.level = maxi(1, ch.level)
-	u.agi = maxi(1, ch.get_stat("agi") if ch.stats.has("agi") else ch.dex)
-	u.luc = maxi(1, ch.get_stat("luc") if ch.stats.has("luc") else 8)
+	u.sync_from_character(data_db, null, apply_equipment)
+	return u
+
+
+## SPEC-13 I03: CharacterData 기본 능력치 + 장착 장비 스탯을 CombatUnit에 실시간 동기화.
+func sync_from_character(
+	data_db: DataDB = null,
+	skill_engine: SkillModifierEngine = null,
+	apply_equipment: bool = true
+) -> void:
+	if source_character == null:
+		return
+	var ch: CharacterData = source_character
+	unit_id = ch.id if not ch.id.is_empty() else ("ally_%d" % slot_index)
+	display_name = ch.display_name
+	mhp = maxi(1, ch.mhp)
+	hp = clampi(ch.chp, 0, mhp)
+	level = maxi(1, ch.level)
+	agi = maxi(1, ch.get_stat("agi") if ch.stats.has("agi") else ch.dex)
+	luc = maxi(1, ch.get_stat("luc") if ch.stats.has("luc") else 8)
 
 	var base_ac: int = 10
 	var attack_step_lv: int = 5
 	var str_val: int = ch.get_stat("str")
 	var base_atk: int = maxi(ch.atk, str_val)
-	u.base_dmg_min = maxi(1, int(floor(float(base_atk) * 0.75)))
-	u.base_dmg_max = maxi(u.base_dmg_min, int(ceil(float(base_atk) * 1.25)))
-	u.weapon_range = "S" if u.is_front_row else "M"
+	base_dmg_min = maxi(1, int(floor(float(base_atk) * 0.75)))
+	base_dmg_max = maxi(base_dmg_min, int(ceil(float(base_atk) * 1.25)))
+	hit_bonus = 0
+	weapon_range = "S" if is_front_row else "M"
+	element_attack_pct.clear()
+	element_resists.clear()
+	spell_resists.clear()
+	status_resists.clear()
+	special_resists.clear()
+	race_tags.clear()
+	race_multiplier_tiers.clear()
+	equipped_tags.clear()
+	equip_status_inflict.clear()
+	equip_special_inflict.clear()
 
 	for t: String in ch.tags:
-		if not t.is_empty() and not u.race_tags.has(t):
-			u.race_tags.append(t)
+		if not t.is_empty() and not race_tags.has(t):
+			race_tags.append(t)
 
 	if data_db != null and data_db.is_loaded():
 		var race_def: Dictionary = data_db.get_race(ch.race_id)
 		if not race_def.is_empty():
 			base_ac = int(race_def.get("base_ac", 10))
+			var base_spell_res: float = float(race_def.get("spell_resist", 0.0))
+			if not is_zero_approx(base_spell_res):
+				spell_resists["all"] = base_spell_res
 			var base_status_res: float = float(race_def.get("status_resist_base_pct", 0.0))
 			if base_status_res > 0.0:
 				for sk: String in ["sleep", "poison", "paralyze", "silence", "confuse", "charm", "petrify", "fear"]:
-					u.status_resists[sk] = base_status_res
+					status_resists[sk] = base_status_res
 			var r_tags: Variant = race_def.get("tags", [])
 			if r_tags is Array:
 				for rt: Variant in (r_tags as Array):
 					var rt_s: String = String(rt)
-					if not rt_s.is_empty() and not u.race_tags.has(rt_s):
-						u.race_tags.append(rt_s)
+					if not rt_s.is_empty() and not race_tags.has(rt_s):
+						race_tags.append(rt_s)
 		var cls_def: Dictionary = data_db.get_class_def(ch.class_id)
 		if not cls_def.is_empty():
 			attack_step_lv = maxi(1, int(cls_def.get("attack_step_lv", 5)))
 			var schools: Variant = cls_def.get("spell_schools", [])
-			if schools is Array and not (schools as Array).is_empty() and not u.is_front_row:
-				u.weapon_range = "L"
+			if schools is Array and not (schools as Array).is_empty() and not is_front_row:
+				weapon_range = "L"
 
-	u.ac = base_ac
-	u.base_hits = maxi(1, 1 + int((u.level - 1) / attack_step_lv))
+	ac = base_ac
+	base_hits = maxi(1, 1 + int((level - 1) / attack_step_lv))
+
+	if apply_equipment and data_db != null and data_db.is_loaded():
+		var eq_sys: EquipmentSystem = EquipmentSystem.new()
+		var sk_eng: SkillModifierEngine = skill_engine if skill_engine != null else SkillModifierEngine.new()
+		eq_sys.apply_to_combat_unit(self, data_db, sk_eng)
 
 	if not ch.is_alive():
-		u.hp = 0
-		u.status_effects[DEAD_STATUS_KEY] = {"turns": 0}
-	return u
+		hp = 0
+		status_effects[DEAD_STATUS_KEY] = {"turns": 0}
+	else:
+		status_effects.erase(DEAD_STATUS_KEY)
 
 
 static func from_monster_def(
@@ -215,6 +259,12 @@ static func from_monster_def(
 	var elem_res: Variant = mon_def.get("element_resists", {})
 	if elem_res is Dictionary:
 		u.element_resists = (elem_res as Dictionary).duplicate(true)
+
+	var sp_res_map: Variant = mon_def.get("spell_resists", {})
+	if sp_res_map is Dictionary:
+		u.spell_resists = (sp_res_map as Dictionary).duplicate(true)
+	if mon_def.has("spell_resist"):
+		u.spell_resists["all"] = float(mon_def["spell_resist"])
 
 	var stat_res: Variant = mon_def.get("status_resists", {})
 	if stat_res is Dictionary:
@@ -338,6 +388,11 @@ func get_effective_special_resist(special_type: String) -> float:
 		+ float(mod_resist_add.get(k, 0.0))
 		+ float(mod_resist_add.get("all", 0.0))
 	)
+
+
+func get_effective_spell_resist(resist_key: String) -> float:
+	var k: String = resist_key.to_lower()
+	return float(spell_resists.get(k, 0.0)) + float(spell_resists.get("all", 0.0))
 
 
 func reset_battle_skill_state() -> void:

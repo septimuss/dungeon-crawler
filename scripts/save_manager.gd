@@ -15,8 +15,10 @@ const MIN_SUPPORTED_VERSION: int = 1
 @export var snapshot_path: String = DEFAULT_SNAPSHOT_PATH
 @export var party_manager: PartyManager
 @export var game_state: GameState
+@export var audio_manager: AudioManager
 
 var _field_entry_snapshot: Dictionary = {}
+var _last_loaded_audio_settings: Dictionary = AudioConfig.make_default_audio_settings()
 
 
 func has_save_file() -> bool:
@@ -30,6 +32,8 @@ func to_dict() -> Dictionary:
 
 	var party_data: Dictionary = party_manager.to_dict()
 	var state_data: Dictionary = game_state.to_dict()
+	var am: AudioManager = _resolve_audio_manager()
+	var audio_data: Dictionary = am.to_dict() if am != null else _last_loaded_audio_settings.duplicate(true)
 
 	return {
 		"version": SAVE_VERSION,
@@ -37,8 +41,10 @@ func to_dict() -> Dictionary:
 		"party": party_data.get("party", []),
 		"reserve_members": party_data.get("reserve_members", []),
 		"party_inventory": party_data.get("party_inventory", {}),
+		"camp_auto_heal_rule": party_data.get("camp_auto_heal_rule", {}),
 		"explored_tiles": state_data.get("explored_tiles", {}),
 		"triggered_events": state_data.get("triggered_events", []),
+		"audio_settings": audio_data,
 	}
 
 
@@ -71,7 +77,31 @@ func from_dict(data: Dictionary) -> bool:
 		return false
 
 	game_state.from_dict(data)
+
+	# SPEC-14: audio_settings 복원 (구버전 세이브 누락 시 기본값 8, 8 안전 폴백)
+	_last_loaded_audio_settings = AudioConfig.normalize_audio_settings(data.get("audio_settings", null))
+	var am: AudioManager = _resolve_audio_manager()
+	if am != null:
+		am.apply_volumes(
+			int(_last_loaded_audio_settings["bgm_volume"]),
+			int(_last_loaded_audio_settings["sfx_volume"])
+		)
 	return true
+
+
+func get_last_loaded_audio_settings() -> Dictionary:
+	return _last_loaded_audio_settings.duplicate(true)
+
+
+func _resolve_audio_manager() -> AudioManager:
+	if audio_manager != null:
+		return audio_manager
+	var parent_node: Node = get_parent()
+	if parent_node != null:
+		var found: Node = parent_node.get_node_or_null("AudioManager")
+		if found is AudioManager:
+			return found as AudioManager
+	return null
 
 
 func save_game() -> bool:

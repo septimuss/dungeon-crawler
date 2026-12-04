@@ -50,7 +50,11 @@ func _ready() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if game_state != null and game_state.is_transitioning:
 		return
-	if game_state != null and (game_state.is_in_town() or game_state.current_mode == GameState.Mode.COMBAT):
+	if game_state != null and (
+		game_state.is_in_town()
+		or game_state.current_mode == GameState.Mode.COMBAT
+		or game_state.current_mode == GameState.Mode.CAMP
+	):
 		return
 	if event.is_action_pressed(&"toggle_map") and not event.is_echo():
 		toggle_visibility()
@@ -67,7 +71,11 @@ func toggle_visibility() -> void:
 func _sync_visibility() -> void:
 	var hidden_mode: bool = (
 		game_state != null
-		and (game_state.is_in_town() or game_state.current_mode == GameState.Mode.COMBAT)
+		and (
+			game_state.is_in_town()
+			or game_state.current_mode == GameState.Mode.COMBAT
+			or game_state.current_mode == GameState.Mode.CAMP
+		)
 	)
 	visible = (not hidden_mode) and _user_visible
 

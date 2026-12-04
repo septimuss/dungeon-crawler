@@ -116,6 +116,9 @@ UI_TOWN_LOAD,불러오기,Load Game
 UI_TOWN_RESET,새 게임 (초기화),New Game (Reset)
 UI_LANG_LABEL,언어: {lang},Language: {lang}
 UI_LANG_CHANGED,언어가 {lang}(으)로 변경되었습니다.,Language changed to {lang}.
+UI_SETTINGS_BGM_VOLUME,BGM 볼륨,BGM Volume
+UI_SETTINGS_SFX_VOLUME,SFX 볼륨,SFX Volume
+UI_SETTINGS_VOLUME_MUTE,음소거,Mute
 UI_STATUS_ALIVE,[생존],[ALIVE]
 UI_STATUS_DEAD,[사망],[DEAD]
 UI_STATUS_LEVELUP,[레벨업 가능],[LEVEL UP]
@@ -147,8 +150,9 @@ UI_CMD_DISARM,장비해제,Disarm
 UI_CMD_STEAL,훔치기,Steal
 UI_CMD_REPEAT,리피트,Repeat
 UI_CMD_AUTO_ATTACK,자동 공격,Auto Attack
+UI_CMD_ITEM,아이템,Item
 UI_CMD_ACTION_FALLBACK,행동,Action
-UI_SKILL_MP_LACK,MP가 부족합니다. (Space: 돌아가기),Not enough MP. (Space: Back)
+UI_COMBAT_SKILL_MENU_HEADER,스킬 / 주문,Skills / Spells
 COMBAT_ENCOUNTER_BANNER,적과 조우했습니다!,Enemies encountered!
 COMBAT_ENCOUNTER_LOG,적과 조우했습니다! [{enemies}],Enemies encountered! [{enemies}]
 COMBAT_LOG_DAMAGE,{damage} 데미지,{damage} damage
@@ -161,7 +165,6 @@ COMBAT_LOG_DEFEAT,{target} 사망,{target} defeated
 COMBAT_LOG_DEFEND_STANCE,방어 태세,Defending
 COMBAT_LOG_FLEE_SUCCESS,도주 성공!,Escaped!
 COMBAT_LOG_FLEE_FAIL,도주 실패,Escape failed
-COMBAT_LOG_MP_LACK,MP 부족,Not enough MP
 COMBAT_LOG_VICTORY_SHORT,"전투 승리! EXP +{exp}, {gold} GOLD","Victory! EXP +{exp}, {gold} GOLD"
 COMBAT_LOG_FLEE_DONE,전투에서 도주했습니다.,Fled from battle.
 COMBAT_LOG_WIPEOUT_SHORT,파티 전멸... 마을로 이송됩니다.,Party wiped out... Returning to town.
@@ -176,7 +179,6 @@ COMBAT_DETAIL_ALLY_DEFEATED,{target}은(는) 쓰러졌습니다!,{target} fell!
 COMBAT_DETAIL_DEFEND,{actor}은(는) 방어 태세를 취했습니다.,{actor} took a defensive stance.
 COMBAT_DETAIL_FLEE_SUCCESS,{actor}의 도주 성공! 전투에서 이탈했습니다.,{actor} escaped! Left the battle.
 COMBAT_DETAIL_FLEE_FAIL,{actor}의 도주 시도... 실패했습니다!,{actor} tried to flee... failed!
-COMBAT_DETAIL_MP_LACK,{actor}의 {skill}... MP 부족으로 실패했습니다.,{actor}'s {skill} failed due to insufficient MP.
 COMBAT_DETAIL_VICTORY,"전투에서 승리했습니다! 생존 파티원 각자 경험치 +{per_member}, 골드 +{gold} GOLD 획득 (총 {exp} EXP).","Victory! Each survivor gains +{per_member} EXP and +{gold} GOLD (Total {exp} EXP)."
 COMBAT_DETAIL_WIPEOUT,파티가 전멸했습니다! 구조대에 의해 마을로 이송됩니다.,The party was wiped out! Evacuated back to town.
 COMBAT_STATUS_SLEEP,수면,Sleep
@@ -214,6 +216,100 @@ UI_SKILL_COST_HP_PCT,HP {value}%,HP {value}%
 UI_SKILL_COST_LV,Lv -{value},Lv -{value}
 UI_SKILL_COST_SLOT,슬롯 {tier}단,Tier {tier} Slot
 UI_SKILL_COST_FREE,무소모,Free
+UI_CMD_SPELL,주문,Spell
+UI_SPELL_FORGETS_TAG,[1회],[1-Use]
+UI_SPELL_NONE_LEARNED,습득한 주문이 없습니다.,No spells learned.
+UI_SPELL_PANEL_TITLE,{name} — 보유 주문 및 슬롯,{name} — Spells & Slots
+UI_SPELL_SCHOOL_HEADER,[{school}] 1~7단계 슬롯,[{school}] Tier 1-7 Slots
+UI_SPELL_LEARNED_HEADER,습득 주문 목록,Learned Spells
+UI_SPELL_PANEL_HINT,Space: 상태창 복귀,Space: Back to Status
+UI_CAMP_AUTO_HEAL_BTN,자동 회복,Auto-Heal
+UI_CAMP_AUTO_HEAL_DONE,"캠프 자동 회복 완료: 주문 {casts}회 시전, 총 HP +{healed} 회복.","Camp Auto-Heal complete: {casts} cast(s), total +{healed} HP restored."
+UI_CAMP_AUTO_HEAL_NONE,회복할 대상이나 사용 가능한 캠프 회복 주문이 없습니다.,No injured allies or available camp healing spells.
+UI_HINT_CAMP,C: 캠프,C: Camp
+UI_CAMP_TITLE,던전 캠프,Dungeon Camp
+UI_CAMP_MENU_AUTO_HEAL,자동 회복,Auto-Heal
+UI_CAMP_MENU_HEAL_CONFIG,자동 회복 설정,Auto-Heal Settings
+UI_CAMP_MENU_STATUS_SPELLS,상태 / 스펠,Status / Spells
+UI_CAMP_MENU_CLOSE,닫기,Close
+UI_CAMP_HINT_MAIN,W/S: 메뉴 선택 | Enter: 확정 | Space: 탐험 복귀,W/S: Select | Enter: Confirm | Space: Resume Explore
+UI_CAMP_HINT_CONFIG,W/S: 항목 이동 | A/D: 수치 변경 | Space: 뒤로,W/S: Row | A/D: Adjust | Space: Back
+UI_CAMP_HINT_STATUS_SELECT,A/D: 파티원 선택 | Enter: 상세 열람 | Space: 뒤로,A/D: Select Member | Enter: Inspect | Space: Back
+UI_CAMP_HINT_STATUS_VIEW,A/D: 파티원 전환 | Space: 목록 복귀,A/D: Switch Member | Space: Back
+UI_CAMP_SELECT_PROMPT,상태와 보유 스펠을 확인할 파티원을 선택하세요.,Select a party member to inspect status and spells.
+UI_CAMP_CONFIG_TITLE,자동 회복 설정,Auto-Heal Settings
+UI_CAMP_CONFIG_THRESHOLD,회복 발동 HP 임계치,Heal HP Threshold
+UI_CAMP_CONFIG_PRIORITY,주문 사용 우선순위,Spell Priority Mode
+UI_CAMP_CONFIG_RESERVE_TIER,{tier}단계 보존 슬롯,Tier {tier} Reserved Slots
+UI_CAMP_PRIORITY_LOW_FIRST,저티어 우선,Low Tier First
+UI_CAMP_PRIORITY_HIGH_FIRST,고티어 우선,High Tier First
+UI_CAMP_PRIORITY_PREFERRED,지정 주문 우선,Preferred Spells
+UI_CAMP_CONFIG_FOOTER,변경 내용은 즉시 저장 규칙에 반영됩니다. (Space: 뒤로),Changes apply immediately to save rules. (Space: Back)
+UI_CAMP_STATUS_TITLE,{name} — 상태 및 스펠,{name} — Status & Spells
+UI_CAMP_MENU_INVENTORY,인벤토리,Inventory
+UI_CAMP_HINT_INVENTORY,W/S: 아이템 선택 | Enter: 사용 | Space: 뒤로,W/S: Select Item | Enter: Use | Space: Back
+UI_CAMP_HINT_INV_TARGET,A/D: 대상 선택 | Enter: 사용 확정 | Space: 취소,A/D: Select Target | Enter: Confirm | Space: Cancel
+UI_CAMP_INV_TITLE,파티 인벤토리 ({used} / {cap}),Party Inventory ({used} / {cap})
+UI_CAMP_INV_EMPTY,보유 중인 아이템이 없습니다.,The party inventory is empty.
+UI_CAMP_INV_USABLE_TAG,[사용 가능],[Usable]
+UI_CAMP_INV_TARGET_PROMPT,아이템을 사용할 파티원을 선택하세요.,Select a party member to use this item on.
+UI_CAMP_ITEM_HEALED,{item} 사용: {target}의 HP를 {heal} 회복했습니다.,Used {item}: restored {heal} HP to {target}.
+UI_CAMP_ITEM_USED,{item}을(를) {target}에게 사용했습니다.,Used {item} on {target}.
+UI_CAMP_ITEM_USE_FAIL,{item}을(를) 사용할 수 없습니다.,Cannot use {item}.
+UI_ITEM_AUTO_IDENTIFIED,마을 귀환으로 미감정 아이템 {count}개를 자동 감정했습니다.,Automatically identified {count} item(s) upon returning to town.
+UI_ITEM_EQUIPPED_TAG,[장착],[Equipped]
+UI_ITEM_UNIDENTIFIED_TAG,[미감정],[Unidentified]
+UI_ITEM_UNIDENTIFIED_DESC,감정되지 않은 아이템입니다. 마을로 귀환하면 자동 감정됩니다.,Unidentified item. Returns to town to automatically identify it.
+UI_ITEM_CAT_EQUIPMENT,장비,Equipment
+UI_ITEM_CAT_CONSUMABLE,소모품,Consumable
+UI_ITEM_CAT_MATERIAL,재료,Material
+UI_EQUIP_SLOT_MAIN_HAND,주무기,Main Hand
+UI_EQUIP_SLOT_SUB_HAND,보조손,Sub Hand
+UI_EQUIP_SLOT_HEAD,머리,Head
+UI_EQUIP_SLOT_BODY,몸통,Body
+UI_EQUIP_SLOT_ARMS,팔,Arms
+UI_EQUIP_SLOT_FEET,발,Feet
+UI_EQUIP_SLOT_ACC_1,장신구1,Accessory 1
+UI_EQUIP_SLOT_ACC_2,장신구2,Accessory 2
+UI_EQUIP_PANEL_TITLE,{name} — 장비 관리,{name} — Equipment
+UI_EQUIP_CAND_HEADER,[{slot}] 장착 후보,[{slot}] Candidates
+UI_EQUIP_HINT_SLOTS,W/S: 부위 선택 | Enter/D: 장비 변경 | Space: 뒤로,W/S: Select Slot | Enter/D: Change | Space: Back
+UI_EQUIP_HINT_CAND,W/S: 항목 선택 | Enter: 장착/해제 | Space/A: 부위로,W/S: Select Item | Enter: Equip/Unequip | Space/A: Slots
+UI_EQUIP_EMPTY_SLOT,(비어 있음),(Empty)
+UI_EQUIP_OCCUPIED_BY_MAIN,(양손 점유),(2H Occupied)
+UI_EQUIP_CURSED_TAG,[저주],[Cursed]
+UI_EQUIP_ACTION_UNEQUIP,[장비 해제],[Unequip]
+UI_EQUIP_ACTION_UNCURSE,[저주 해제 (파기)],[Uncurse (Destroy)]
+UI_EQUIP_NO_CANDIDATES,장착 가능한 장비가 인벤토리에 없습니다.,No compatible equipment in inventory.
+UI_EQUIP_PREVIEW_FMT,변화 미리보기: AC {ac} | 공격력 {dmin}~{dmax} | 명중 {hit} | 타수 {hits},Preview Delta: AC {ac} | DMG {dmin}~{dmax} | HIT {hit} | HITS {hits}
+UI_EQUIP_CURSE_CONFIRM,저주 해제 시 장비가 영구 파기됩니다.\n계속하시겠습니까?,Uncursing will permanently destroy this equipment.\nContinue?
+ERR_EQUIP_INVALID,장착할 수 없는 대상입니다.,Invalid equipment target.
+ERR_EQUIP_NOT_EQUIPMENT,장비 아이템이 아닙니다.,This item is not equipment.
+ERR_EQUIP_NOT_FOUND,인벤토리에서 아이템을 찾을 수 없습니다.,Item not found in inventory.
+ERR_EQUIP_SLOT_MISMATCH,해당 부위에 장착할 수 없는 장비입니다.,Incompatible equipment slot.
+ERR_EQUIP_NEED_DUAL_WIELD,이도류 스킬이 필요합니다.,Requires Dual Wield skill.
+ERR_EQUIP_CLASS,직업 제한으로 장착 불가,Restricted by class.
+ERR_EQUIP_RACE,종족 제한으로 장착 불가,Restricted by race.
+ERR_EQUIP_ALIGNMENT,성향 제한으로 장착 불가,Restricted by alignment.
+ERR_EQUIP_GENDER,성별 제한으로 장착 불가,Restricted by gender.
+ERR_EQUIP_REQ_TAG,필수 특성 태그 부족,Missing required tag.
+ERR_EQUIP_FORBIDDEN_TAG,금지 태그 보유로 장착 불가,Blocked by forbidden tag.
+ERR_EQUIP_INNOCENT,무전직(이노센트) 전용 장비입니다.,Requires Innocent (no class changes).
+ERR_EQUIP_CURSED,저주받은 장비는 일반 해제할 수 없습니다.,Cursed equipment cannot be normally unequipped.
+ERR_EQUIP_INVENTORY_FULL,파티 인벤토리가 가득 찼습니다.,Party inventory is full.
+ERR_EQUIP_OCCUPIED_BY_MAIN,양손 무기가 보조손을 점유 중입니다.,Off-hand is occupied by a two-handed weapon.
+ERR_EQUIP_SLOT_EMPTY,해당 슬롯이 비어 있습니다.,Equipment slot is empty.
+COMBAT_LOG_ITEM_BROKEN,{item}이(가) 힘을 다해 부서졌습니다!,{item} shattered after use!
+COMBAT_LOG_ATTACK_HIT,{actor} / {action} / {hits} HIT / {damage},{actor} / {action} / {hits} HIT / {damage}
+COMBAT_LOG_ATTACK_MISS,{actor} / {action} / 0 HIT / MISS,{actor} / {action} / 0 HIT / MISS
+COMBAT_LOG_SPELL_CAST,{actor}의 주문 {spell}!,{actor} casts {spell}!
+COMBAT_LOG_SPELL_SILENCED,{actor}은(는) 침묵 상태로 주문을 시전할 수 없습니다!,{actor} is silenced and cannot cast spells!
+COMBAT_LOG_SPELL_NO_SLOT,{actor}의 {spell} 슬롯이 부족합니다.,{actor} has no remaining slots for {spell}.
+COMBAT_LOG_SPELL_FORGOT,{actor}은(는) {spell}의 슬롯을 영구 소비했습니다!,{actor} permanently spent a slot for {spell}!
+COMBAT_LOG_REVIVE,{target}이(가) 부활했습니다! (HP {hp}),{target} was revived! (HP {hp})
+COMBAT_LOG_STATUS_CURED,{target}의 상태이상이 치유되었습니다.,{target}'s status ailments were cured.
+COMBAT_LOG_BUFF_APPLIED,{target}에게 {buff} 효과가 부여되었습니다.,{buff} effect applied to {target}.
+COMBAT_LOG_BUFF_CLEARED,{target}의 모든 버프/디버프가 해제되었습니다!,All buffs and debuffs cleared from {target}!
 EVENT_ENTER_FLOOR,{floor}에 입장했습니다.,Entered {floor}.
 EVENT_DOOR_OPEN,문을 열고 지나갑니다.,Opened the door and passed through.
 EVENT_STAIRS_MOVE,계단을 이용해 {floor}(으)로 이동했습니다.,Used the stairs to reach {floor}.

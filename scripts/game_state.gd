@@ -9,6 +9,7 @@ enum Mode {
 	EVENT,
 	COMBAT,
 	TOWN,
+	CAMP,
 }
 
 signal mode_changed(new_mode: Mode)
@@ -36,6 +37,11 @@ func _ready() -> void:
 	_init_master_data()
 
 
+func _exit_tree() -> void:
+	if asset_registry != null:
+		asset_registry.clear_cache()
+
+
 func _init_master_data() -> void:
 	var err: Error = data_db.load_all()
 	if err != OK:
@@ -53,6 +59,10 @@ func is_exploring() -> bool:
 
 func is_in_town() -> bool:
 	return current_mode == Mode.TOWN
+
+
+func is_in_camp() -> bool:
+	return current_mode == Mode.CAMP
 
 
 func set_transitioning(active: bool) -> void:

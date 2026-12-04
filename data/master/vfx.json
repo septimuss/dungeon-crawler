@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "vfx_fireball",
+      "scene_path": "res://scenes/vfx/base_vfx.tscn",
+      "preset_path": "res://resources/vfx/fireball.tres"
+    },
+    {
+      "id": "vfx_heal",
+      "scene_path": "res://scenes/vfx/vfx_heal.tscn",
+      "preset_path": ""
+    },
+    {
+      "id": "vfx_lightning_orb",
+      "scene_path": "res://scenes/vfx/base_vfx.tscn",
+      "preset_path": "res://resources/vfx/lightning_orb.tres"
+    },
+    {
+      "id": "vfx_impact_gold",
+      "scene_path": "res://scenes/vfx/base_vfx.tscn",
+      "preset_path": "res://resources/vfx/impact_gold.tres"
+    },
+    {
+      "id": "vfx_slash",
+      "scene_path": "res://scenes/vfx/vfx_slash.tscn",
+      "preset_path": ""
+    }
+  ]
+}

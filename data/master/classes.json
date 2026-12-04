@@ -18,10 +18,9 @@
       "attack_step_lv": 5,
       "exp_table_id": "class_fighter",
       "spell_schools": [],
+      "spell_growth": {},
       "mastery_unlock_lv": 10,
-      "base_skill_ids": [
-        "skill_basic_strike"
-      ],
+      "base_skill_ids": [],
       "mastery_skill_ids": [
         "skill_phys_mastery"
       ]
@@ -52,12 +51,47 @@
       "attack_step_lv": 4,
       "exp_table_id": "class_vanguard",
       "spell_schools": [
-        "divine"
+        "school_b"
       ],
+      "spell_growth": {
+        "school_b": {
+          "unlock_lv_step": 2,
+          "slots_per_level": 1
+        }
+      },
       "mastery_unlock_lv": 12,
-      "base_skill_ids": [
-        "skill_basic_strike"
+      "base_skill_ids": [],
+      "mastery_skill_ids": [
+        "skill_phys_mastery"
+      ]
+    },
+    {
+      "id": "class_03",
+      "name_key": "CLASS_CLASS_03_NAME",
+      "tier_tag": "basic",
+      "req_stats": {},
+      "allowed_alignments": [
+        "all"
       ],
+      "allowed_genders": [
+        "all"
+      ],
+      "required_tags": [],
+      "hp_weight": 0.9,
+      "bp_per_level": 1,
+      "attack_step_lv": 7,
+      "exp_table_id": "table_a",
+      "spell_schools": [
+        "school_a"
+      ],
+      "spell_growth": {
+        "school_a": {
+          "unlock_lv_step": 2,
+          "slots_per_level": 1
+        }
+      },
+      "mastery_unlock_lv": 10,
+      "base_skill_ids": [],
       "mastery_skill_ids": [
         "skill_phys_mastery"
       ]

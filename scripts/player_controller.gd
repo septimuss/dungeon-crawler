@@ -51,6 +51,9 @@ func _ready() -> void:
 		if not game_state.is_in_town():
 			game_state.mark_explored(floor_id, grid_pos)
 
+	if LocalizationManager != null and not LocalizationManager.locale_changed.is_connected(_on_locale_changed):
+		LocalizationManager.locale_changed.connect(_on_locale_changed)
+
 	_sync_dungeon_hud_visibility()
 	_update_hud()
 
@@ -87,10 +90,18 @@ func _on_mode_changed(_new_mode: GameState.Mode) -> void:
 	_sync_dungeon_hud_visibility()
 
 
+func _on_locale_changed(_new_locale: String) -> void:
+	_update_hud()
+
+
 func _sync_dungeon_hud_visibility() -> void:
 	var show_dungeon_ui: bool = (
 		game_state == null
-		or (not game_state.is_in_town() and game_state.current_mode != GameState.Mode.COMBAT)
+		or (
+			not game_state.is_in_town()
+			and game_state.current_mode != GameState.Mode.COMBAT
+			and game_state.current_mode != GameState.Mode.CAMP
+		)
 	)
 	if hud_label != null:
 		hud_label.visible = show_dungeon_ui
@@ -300,5 +311,6 @@ func _update_hud() -> void:
 	var floor_short: String = MapData.get_floor_short_name(_get_current_floor())
 	var dir_name: String = MapData.get_direction_name(facing)
 	if hud_label != null:
-		hud_label.text = "%s | POS: (%d, %d) | DIR: %s" % [floor_short, grid_pos.x, grid_pos.y, dir_name]
+		var camp_hint: String = LocalizationManager.t("UI_HINT_CAMP") if LocalizationManager != null else "C: 캠프"
+		hud_label.text = "%s | POS: (%d, %d) | DIR: %s | %s" % [floor_short, grid_pos.x, grid_pos.y, dir_name, camp_hint]
 	state_changed.emit(grid_pos, facing)
