@@ -33,9 +33,9 @@
 | `res://scripts/automap_ui.gd` | `Control._draw()` 기반 20×20 오토맵 렌더러 및 `M` 키 토글 |
 | `res://scripts/message_log_ui.gd` | 탐험 화면 하단 스크롤형 메시지 로그창 (최대 50줄) |
 | `res://scripts/core/` | `data_db.gd` (`DataDB` 추상 마스터 DB + 무결성 검증), `asset_registry.gd` (`AssetRegistry` 폴백 에셋 로더, `RefCounted`) |
-| `res://scripts/systems/` | `growth_system.gd` (`GrowthSystem` 6축 생성/BP/누적 MHP/Lv1000+ 스케일링/레벨 하락), `class_change_system.gd` (`ClassChangeSystem` `basic`/`advanced` 전직, `RefCounted`) |
+| `res://scripts/systems/` | `growth_system.gd` (`GrowthSystem` 6축 생성/BP/누적 MHP/Lv1000+ 스케일링/레벨 하락), `class_change_system.gd` (`ClassChangeSystem` `basic`/`advanced` 전직), `skill_modifier_engine.gd` (`SkillModifierEngine` 데이터 주도 `S01`~`S07` 스킬 모디파이어 해석·집계·실행, `RefCounted`) |
 | `res://scripts/data/` | `character_data.gd` (6축 스탯/BP/전직/주문 슬롯/`ALIVE·DEAD`), `enemy_data.gd`, `skill_data.gd`, `biome_config.gd`, `vfx_preset.gd`, `transition_preset.gd`, `party_inventory.gd` (`PartyInventory`) |
-| `res://scripts/tests/test_runner.gd` | `godot --headless --script res://scripts/tests/test_runner.gd` 자동 단위·통합 테스트 러너 (`SPEC-08` ~ `SPEC-10`, 416 assertions) |
+| `res://scripts/tests/test_runner.gd` | `godot --headless --script res://scripts/tests/test_runner.gd` 자동 단위·통합 테스트 러너 (`SPEC-08` ~ `SPEC-11`, 486 assertions) |
 | `res://scripts/combat/` | 순수 `RefCounted` 전투 코어 (`combat_unit.gd`, `damage_calculator.gd`, `status_system.gd`, `steal_system.gd`, `combat_engine.gd`), 어댑터·UI (`combat_manager.gd`, `combat_ui.gd` — 공용 `PartyBarUI`/`StandingPortraitUI`/`MenuStyleHelper` 사용), `skill_vfx_base.gd`, `base_vfx.gd`, `vfx/` (`vfx_slash.gd`, `vfx_fireball.gd`, `vfx_heal.gd`) |
 | `res://scripts/town/` | `town_ui.gd` (`1280 × 720` 고정 사이즈 마을·주점 통합 UI, 공용 `PartyBarUI`/`StandingPortraitUI`/`MenuStyleHelper` 사용, `P` 키 디버그 바), `party_manage_ui.gd` (`SPEC-09.5` 호환 3탭 패널) |
 | `res://scripts/ui/` | `party_bar_ui.gd` (`PartyBarUI` 공용 하단 고정 6슬롯 바), `standing_portrait_ui.gd` (`StandingPortraitUI` 공용 우측 하단 스탠딩), `menu_style_helper.gd` (`MenuStyleHelper` 좌측 메뉴 `▶` 스타일 통일), `modal_popup.gd` (`ModalPopup` `CenterContainer` 중앙 정렬 Notice/Confirm), `stat_pip_panel.gd` (`StatPipPanel` 공용 20칸 스탯 Pip), `dialog_ui.gd` (`DialogUI`), `screen_transition_manager.gd` (`ScreenTransitionManager`) |
@@ -70,6 +70,7 @@
 - **SPEC-09.6**: `PartyManager.reserve_members`(초기 대기 3명, 편입/이탈) + `SaveManager` v2 직렬화·하위 호환, `1280 × 720` 고정 사이즈 마을·주점 통합 UI(`TOWN_*`/`TAVERN_*`), 공용 `ModalPopup`(`Notice`/`Confirm`) 및 20칸 `StatPipPanel`(`■`/`▲`/`◆`/`□`), `P` 키 디버그 액션 바(`WASD` 비충돌)
 - **SPEC-09.6.1**: 공용 UI 컴포넌트 단일화(`PartyBarUI` 전투 기준 고정 6슬롯/`EMPTY`·`Lv`/`EXP`/`BP`/`MHP`/`▼` 제거, `StandingPortraitUI` 주점 세부 패널 하위 레이어 상시 표시, `MenuStyleHelper` 전투·마을 좌측 메뉴 `▶` 통일), `ModalPopup` `CenterContainer` 화면 중앙 정렬 수정, `PartyManager` 고정 6슬롯(`null` 유지·앞당김 제거)·`SaveManager` 하위 호환 및 `CombatManager` 희소 슬롯 지원, `test_runner.gd` 358개 자동 검증 통과
 - **SPEC-10**: 순수 `RefCounted` 추상 전투 코어 엔진 구축(`CombatUnit`, `DamageCalculator`, `StatusSystem`, `StealSystem`, `CombatEngine` — `C01`~`C12`: `S/M/L` 사거리, `PriorityTier`→`AGI` 정렬, 음수 허용 역방향 AC 다단 명중, 속성 무효/흡수·종족 배가, 상태이상 8종+회복·버프 중첩·즉사/목베기/레벨 드레인·방어 장벽, 선제/기습·숨기→기습, 전투 한정 `+1` 소환수, 2단계 훔치기→`PartyInventory`, 일반/확정 도주 및 전멸 시 `SaveManager.restore_field_entry_snapshot()` 복원, 기습 턴 경과 후에도 보존되는 리피트·자동 공격), 기존 4단계 `CombatManager`/`CombatUI` 어댑터 연결, `test_runner.gd` 416개 자동 검증 통과
+- **SPEC-11**: 데이터 주도 추상 스킬 모디파이어 엔진(`SkillModifierEngine`, `RefCounted` — `S01`~`S07`: `skills.json` v2 확장 스키마 및 `DataDB.validate_all()` Enum 전수 검증, `trigger_phase` 8종, 원자 `op` 17종, `formula` 4종, `stack_mode` 4종, `conditions` 8종 AND 평가, `cost` 6종 검증·차감), `CombatUnit`/`DamageCalculator`/`StatusSystem`/`CombatEngine` 전 페이즈 훅(연격 상한 3, 반격 및 재반격 금지, 장벽, HP 재생, `unlock_command`) 및 `CombatManager`/`CombatUI` `ACTIVE` 스킬·커맨드 해금 연동, `test_runner.gd` 486개 자동 검증 통과
 
 ## 5. 예정 로드맵 (다음 작업 후보)
-- **SPEC-11 (예정)**: 상점 · 장비 · 연금 · 단야(AP) · 감정 포인트 · 캠프/주점/사원 시설 UI 및 오디오(BGM/SFX) 연동
+- **SPEC-12 (예정)**: 주문 마스터(`spells.json`) · 장비/아이템 마스터(`items.json`) · 상점 · 연금 · 단야(AP) · 감정 포인트 · 캠프/주점/사원 시설 UI 및 오디오(BGM/SFX) 연동

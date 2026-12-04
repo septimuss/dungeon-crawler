@@ -25,7 +25,7 @@ func _assert(condition: bool, label: String) -> void:
 
 
 func _run_all_tests() -> void:
-	print("=== SPEC-08 ~ SPEC-10 Headless Unit & Integration Test Runner ===")
+	print("=== SPEC-08 ~ SPEC-11 Headless Unit & Integration Test Runner ===")
 
 	# SPEC-08 suite
 	test_data_db_load_and_validate()
@@ -70,6 +70,13 @@ func _run_all_tests() -> void:
 	await test_combat_two_step_steal_and_flee_wipe()
 	await test_combat_repeat_preserved_after_enemy_ambush_and_auto()
 
+	# SPEC-11 suite
+	test_skill_db_schema_validation()
+	test_skill_formulas_and_stack_modes()
+	test_skill_conditions_and_costs()
+	test_skill_combat_hooks_passive_and_reaction()
+	await test_skill_active_command_and_unlock()
+
 	print("=== TEST SUMMARY: %d passed, %d failed ===" % [_passed, _failed])
 	if _failed > 0:
 		printerr("--- Failures ---")
@@ -105,7 +112,10 @@ func test_data_db_load_and_validate() -> void:
 	var cls2: Dictionary = db.get_class_def("class_02")
 	_assert(String(cls2.get("tier_tag", "")) == "advanced", "O(1) get_class_def('class_02') tier == advanced")
 	var sk1: Dictionary = db.get_skill("skill_phys_mastery")
-	_assert(String(sk1.get("trigger_phase", "")) == "passive_stat", "O(1) get_skill('skill_phys_mastery')")
+	_assert(
+		String(sk1.get("trigger_phase", "")) == "on_damage_calc" and String(sk1.get("kind", "")) == "PASSIVE",
+		"O(1) get_skill('skill_phys_mastery')"
+	)
 	var align_l: Dictionary = db.get_alignment("lawful")
 	_assert(String(align_l.get("short_key", "")) == "ALIGNMENT_LAWFUL_SHORT", "O(1) get_alignment('lawful')")
 	var gender_m: Dictionary = db.get_gender("male")
@@ -132,7 +142,17 @@ func test_data_db_integrity_error_detection() -> void:
 			{"id": "male", "name_key": "GENDER_MALE_NAME"},
 		],
 		"skills": [
-			{"id": "valid_skill", "name_key": "SKILL_X_NAME", "desc_key": "SKILL_X_DESC", "trigger_phase": "passive_stat", "unlock_lv": 1, "modifiers": []},
+			{
+				"id": "valid_skill",
+				"name_key": "SKILL_X_NAME",
+				"desc_key": "SKILL_X_DESC",
+				"kind": "PASSIVE",
+				"trigger_phase": "on_stat_calc",
+				"unlock_lv": 1,
+				"cost": {"type": "none", "value": 0},
+				"conditions": [],
+				"modifiers": [],
+			},
 		],
 		"races": [
 			{
@@ -2153,6 +2173,517 @@ func test_combat_repeat_preserved_after_enemy_ambush_and_auto() -> void:
 		ctd.enabled = true
 		main.queue_free()
 		await process_frame
+
+
+## =========================================================
+## SPEC-11 추상 스킬 모디파이어 엔진 (S01~S07) 단위 및 통합 테스트
+## =========================================================
+
+## 32. S01~S07 skills.json 확장 스키마 로드 및 DataDB.validate_all() Enum 오류 탐지 검증
+func test_skill_db_schema_validation() -> void:
+	print("-- test_skill_db_schema_validation --")
+	var db: DataDB = DataDB.new()
+	_assert(db.load_all() == OK, "[S01] DataDB.load_all() loads expanded SPEC-11 skills.json")
+	var errs: Array[String] = db.validate_all()
+	_assert(errs.is_empty(), "[S01] Expanded skills.json passes DataDB.validate_all() with 0 errors (got %s)" % str(errs))
+	_assert(db.get_all_skills().size() >= 10, "[S01] skills.json includes >= 10 representative sample skills")
+
+	# 잘못된 kind / trigger_phase / cost.type / condition.type / op / formula / stack_mode / stat_id 오류 탐지
+	var bad_db: DataDB = DataDB.new()
+	bad_db.load_from_dicts({
+		"alignments": [{"id": "neutral", "name_key": "A", "short_key": "S"}],
+		"genders": [{"id": "neutral", "name_key": "G"}],
+		"skills": [
+			{
+				"id": "bad_skill_1",
+				"name_key": "SKILL_BAD_NAME",
+				"desc_key": "SKILL_BAD_DESC",
+				"kind": "INVALID_KIND",
+				"trigger_phase": "invalid_phase",
+				"unlock_lv": 1,
+				"cost": {"type": "invalid_cost", "value": 1},
+				"conditions": [{"type": "invalid_cond"}],
+				"modifiers": [
+					{
+						"op": "invalid_op",
+						"formula": "invalid_formula",
+						"coeff": 1.0,
+						"stack_mode": "invalid_stack",
+					},
+					{
+						"op": "ac_add",
+						"formula": "stat_ratio",
+						"stat_id": "unknown_stat",
+						"coeff": 1.0,
+						"stack_mode": "add",
+					},
+				],
+			},
+		],
+		"races": [],
+		"classes": [],
+		"monsters_combat": [],
+		"growth_weights": {},
+	})
+	var bad_errs: Array[String] = bad_db.validate_all()
+	var joined: String = "\n".join(bad_errs)
+	_assert(bad_errs.size() >= 8, "[S01] validate_all() catches all invalid skill enum fields (count=%d)" % bad_errs.size())
+	_assert(joined.contains("invalid kind 'INVALID_KIND'"), "[S01] Detects invalid skill kind")
+	_assert(joined.contains("invalid trigger_phase 'invalid_phase'"), "[S02] Detects invalid trigger_phase")
+	_assert(joined.contains("invalid cost.type 'invalid_cost'"), "[S07] Detects invalid cost.type")
+	_assert(joined.contains("invalid condition type 'invalid_cond'"), "[S06] Detects invalid condition type")
+	_assert(joined.contains("invalid modifier op 'invalid_op'"), "[S03] Detects invalid modifier op")
+	_assert(joined.contains("invalid modifier formula 'invalid_formula'"), "[S04] Detects invalid modifier formula")
+	_assert(joined.contains("invalid modifier stack_mode 'invalid_stack'"), "[S05] Detects invalid modifier stack_mode")
+	_assert(joined.contains("requires valid stat_id"), "[S04] Detects invalid stat_id on stat_ratio")
+
+
+## 33. S04(formula 4종 + cap) 및 S05(stack_mode 4종 add/mult/max/override) 검증
+func test_skill_formulas_and_stack_modes() -> void:
+	print("-- test_skill_formulas_and_stack_modes --")
+	var eng: SkillModifierEngine = SkillModifierEngine.new()
+	var gs: GrowthSystem = GrowthSystem.new()
+
+	var ch: CharacterData = _make_test_char("formula_hero", "공식영웅", 100)
+	ch.level = 34 # sqrt(34 - 25) = sqrt(9) = 3.0
+	ch.stats["vit"] = 18
+	var u: CombatUnit = CombatUnit.from_character(ch, 0, null)
+
+	# S04: flat / linear_lv / sqrt_lv / stat_ratio + cap
+	var v_flat: float = eng.eval_formula({"formula": "flat", "coeff": 12.5, "cap": null}, u)
+	_assert(is_equal_approx(v_flat, 12.5), "[S04] flat formula returns coeff (12.5)")
+
+	var v_lin: float = eng.eval_formula({"formula": "linear_lv", "coeff": 2.0, "lv_offset": 10, "cap": null}, u)
+	_assert(is_equal_approx(v_lin, 48.0), "[S04] linear_lv formula (34-10)*2.0 == 48.0")
+
+	var v_lin_cap: float = eng.eval_formula({"formula": "linear_lv", "coeff": 2.0, "lv_offset": 10, "cap": 30.0}, u)
+	_assert(is_equal_approx(v_lin_cap, 30.0), "[S04] linear_lv respects cap == 30.0")
+
+	var v_sqrt: float = eng.eval_formula({"formula": "sqrt_lv", "coeff": 5.0, "lv_offset": 25, "cap": null}, u)
+	var expected_sqrt: float = gs.calc_mastery_bonus(34, 25, 5.0, null)
+	_assert(is_equal_approx(v_sqrt, 15.0) and is_equal_approx(v_sqrt, expected_sqrt), "[S04] sqrt_lv matches GrowthSystem.calc_mastery_bonus (15.0)")
+
+	var v_stat: float = eng.eval_formula({"formula": "stat_ratio", "stat_id": "vit", "coeff": 0.5, "cap": 20.0}, u)
+	_assert(is_equal_approx(v_stat, 9.0), "[S04] stat_ratio VIT(18) * 0.5 == 9.0")
+
+	# S05: stack_mode add / mult / max / override
+	var s_add: float = eng.combine_numeric_modifiers([
+		{"value": 15.0, "stack_mode": "add"},
+		{"value": 25.0, "stack_mode": "add"},
+	], true)
+	_assert(is_equal_approx(s_add, 40.0), "[S05] stack_mode 'add' sums values (15 + 25 = 40)")
+
+	var s_mult: float = eng.combine_numeric_modifiers([
+		{"value": 20.0, "stack_mode": "mult"},
+		{"value": 50.0, "stack_mode": "mult"},
+	], true)
+	# (1.0 * 1.2 * 1.5 - 1.0) * 100 = 80.0%
+	_assert(is_equal_approx(s_mult, 80.0), "[S05] stack_mode 'mult' compounds percentages (+20% * +50% = +80%)")
+
+	var s_add_then_mult: float = eng.combine_numeric_modifiers([
+		{"value": 50.0, "stack_mode": "add"},
+		{"value": 20.0, "stack_mode": "mult"},
+	], true)
+	# (1.5 * 1.2 - 1.0) * 100 = 80.0%
+	_assert(is_equal_approx(s_add_then_mult, 80.0), "[S05] stack_mode 'add' (+50%) then 'mult' (+20%) == +80%")
+
+	var s_max: float = eng.combine_numeric_modifiers([
+		{"value": 25.0, "stack_mode": "max"},
+		{"value": 60.0, "stack_mode": "max"},
+		{"value": 40.0, "stack_mode": "max"},
+	], false)
+	_assert(is_equal_approx(s_max, 60.0), "[S05] stack_mode 'max' selects maximum (60.0)")
+
+	var s_override: float = eng.combine_numeric_modifiers([
+		{"value": 10.0, "stack_mode": "add"},
+		{"value": -5.0, "stack_mode": "override"},
+	], false)
+	_assert(is_equal_approx(s_override, -5.0), "[S05] stack_mode 'override' overwrites accumulated value (-5.0)")
+
+
+## 34. S06(conditions 8종 AND 평가) 및 S07(cost 6종 검증·차감) 검증
+func test_skill_conditions_and_costs() -> void:
+	print("-- test_skill_conditions_and_costs --")
+	var db: DataDB = DataDB.new()
+	db.load_all()
+	var eng: SkillModifierEngine = SkillModifierEngine.new()
+	var st_sys: StatusSystem = StatusSystem.new()
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 11
+
+	var ch: CharacterData = _make_test_char("cond_hero", "조건영웅", 50)
+	ch.race_id = "origin_01"
+	ch.class_id = "class_01"
+	ch.level = 5
+	ch.class_change_count = 0
+	ch.tags = ["humanoid"]
+	ch.set_spell_slot("arcane", 1, 2, 1)
+
+	var u: CombatUnit = CombatUnit.from_character(ch, 0, db)
+	var tgt: CombatUnit = CombatUnit.new()
+	tgt.unit_id = "cond_tgt"
+	tgt.hp = 40
+	tgt.mhp = 40
+	var ctx: Dictionary = {"target": tgt, "data_db": db}
+
+	# S06: 개별 조건 + AND 결합 검증
+	_assert(eng.evaluate_conditions([], u, ctx), "[S06] Empty conditions array evaluates to true")
+	_assert(eng.evaluate_conditions([{"type": "is_innocent"}, {"type": "is_front_row"}, {"type": "has_tag", "params": {"tag": "humanoid"}}], u, ctx), "[S06] AND passes when innocent + front_row + has_tag")
+	ch.class_change_count = 1
+	_assert(not eng.evaluate_conditions([{"type": "is_innocent"}], u, ctx), "[S06] is_innocent returns false after class change")
+	_assert(not eng.evaluate_conditions([{"type": "is_back_row"}], u, ctx), "[S06] is_back_row false for front-row unit")
+	u.is_front_row = false
+	_assert(eng.evaluate_conditions([{"type": "is_back_row"}], u, ctx), "[S06] is_back_row true for back-row unit")
+
+	u.hp = 45 # 90%
+	_assert(not eng.evaluate_conditions([{"type": "hp_below_pct", "params": {"pct": 50.0}}], u, ctx), "[S06] hp_below_pct(50%) false at 90% HP")
+	u.hp = 25 # 50%
+	_assert(eng.evaluate_conditions([{"type": "hp_below_pct", "params": {"pct": 50.0}}], u, ctx), "[S06] hp_below_pct(50%) true at 50% HP")
+
+	_assert(not eng.evaluate_conditions([{"type": "is_hidden"}], u, ctx), "[S06] is_hidden false initially")
+	u.is_hidden = true
+	_assert(eng.evaluate_conditions([{"type": "is_hidden"}], u, ctx), "[S06] is_hidden true when hidden")
+
+	_assert(not eng.evaluate_conditions([{"type": "target_has_status", "params": {"status_id": "poison"}}], u, ctx), "[S06] target_has_status(poison) false on healthy target")
+	st_sys.apply_status(tgt, StatusSystem.StatusId.POISON, 100.0, rng)
+	_assert(eng.evaluate_conditions([{"type": "target_has_status", "params": {"status_id": "poison"}}], u, ctx), "[S06] target_has_status(poison) true on poisoned target")
+	_assert(eng.evaluate_conditions([{"type": "target_has_status", "params": {"status_id": "any"}}], u, ctx), "[S06] target_has_status(any) true on poisoned target")
+
+	_assert(not eng.evaluate_conditions([{"type": "equip_tag", "params": {"tag": "katana"}}], u, ctx), "[S06] equip_tag returns safe false when equipment table unimplemented/unequipped")
+
+	# S07: 6종 비용 검증 및 차감
+	u.hp = 20
+	u.mhp = 50
+	var sk_none: Dictionary = {"id": "c_none", "cost": {"type": "none", "value": 0}}
+	_assert(eng.can_pay_cost(u, sk_none) and eng.pay_cost(u, sk_none, db), "[S07] cost 'none' always succeeds")
+
+	var sk_hp_flat: Dictionary = {"id": "c_hp_flat", "cost": {"type": "hp_flat", "value": 5}}
+	_assert(eng.can_pay_cost(u, sk_hp_flat) and eng.pay_cost(u, sk_hp_flat, db) and u.hp == 15, "[S07] cost 'hp_flat' deducts 5 HP (20 -> 15)")
+	u.hp = 5
+	_assert(not eng.can_pay_cost(u, sk_hp_flat), "[S07] cost 'hp_flat' prevents self-KO when hp <= cost")
+
+	u.hp = 20 # mhp=50 -> 20% = 10 HP
+	var sk_hp_pct: Dictionary = {"id": "c_hp_pct", "cost": {"type": "hp_pct", "value": 20}}
+	_assert(eng.can_pay_cost(u, sk_hp_pct) and eng.pay_cost(u, sk_hp_pct, db) and u.hp == 10, "[S07] cost 'hp_pct' (20% of 50 = 10) deducts 10 HP (20 -> 10)")
+	_assert(not eng.can_pay_cost(u, sk_hp_pct), "[S07] cost 'hp_pct' prevents self-KO when hp == amount")
+
+	var sk_lv_drain: Dictionary = {"id": "c_lv", "cost": {"type": "level_drain", "value": 2}}
+	_assert(eng.can_pay_cost(u, sk_lv_drain) and eng.pay_cost(u, sk_lv_drain, db) and ch.level == 3 and u.level == 3, "[S07] cost 'level_drain' delegates to GrowthSystem (Lv 5 -> 3)")
+	ch.level = 2
+	u.level = 2
+	_assert(not eng.can_pay_cost(u, sk_lv_drain), "[S07] cost 'level_drain' rejected when level <= drain cost")
+
+	var sk_uses: Dictionary = {"id": "c_uses", "cost": {"type": "uses_per_battle", "value": 2}}
+	_assert(eng.get_remaining_uses(u, sk_uses) == 2 and eng.pay_cost(u, sk_uses, db) and eng.get_remaining_uses(u, sk_uses) == 1, "[S07] cost 'uses_per_battle' decrements remaining uses (2 -> 1)")
+	_assert(eng.pay_cost(u, sk_uses, db) and not eng.can_pay_cost(u, sk_uses), "[S07] cost 'uses_per_battle' blocks when uses exhausted")
+
+	var sk_slot: Dictionary = {"id": "c_slot", "cost": {"type": "spell_slot", "value": 1, "params": {"school": "arcane", "tier": 1}}}
+	_assert(eng.can_pay_cost(u, sk_slot) and eng.pay_cost(u, sk_slot, db), "[S07] cost 'spell_slot' consumes CharacterData spell slot")
+	_assert(not eng.can_pay_cost(u, sk_slot), "[S07] cost 'spell_slot' blocks when slot depleted")
+
+
+## 35. S02/S03 전투 훅 통합 검증 (on_stat_calc / on_battle_start / on_before_attack / on_damage_calc / on_after_hit 연격상한 / on_receive_hit 반격·재반격금지 / on_turn_end 재생)
+func test_skill_combat_hooks_passive_and_reaction() -> void:
+	print("-- test_skill_combat_hooks_passive_and_reaction --")
+	var db: DataDB = DataDB.new()
+	db.load_all()
+	var inv: PartyInventory = PartyInventory.new()
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 2027
+
+	# 커스텀 인메모리 DB로 결정적 100% 연격/반격/속성/피격경감까지 정밀 검증
+	var test_skills: Array[Dictionary] = db.get_all_skills()
+	test_skills.append({
+		"id": "test_extra_100",
+		"name_key": "SKILL_DOUBLE_STRIKE_NAME",
+		"desc_key": "SKILL_DOUBLE_STRIKE_DESC",
+		"kind": "PASSIVE",
+		"trigger_phase": "on_after_hit",
+		"unlock_lv": 1,
+		"cost": {"type": "none", "value": 0},
+		"conditions": [],
+		"modifiers": [{"op": "extra_attack_chance", "formula": "flat", "coeff": 100.0, "cap": 100.0, "stack_mode": "add", "params": {}}],
+	})
+	test_skills.append({
+		"id": "test_counter_100",
+		"name_key": "SKILL_COUNTER_STANCE_NAME",
+		"desc_key": "SKILL_COUNTER_STANCE_DESC",
+		"kind": "REACTION",
+		"trigger_phase": "on_receive_hit",
+		"unlock_lv": 1,
+		"cost": {"type": "none", "value": 0},
+		"conditions": [],
+		"modifiers": [{"op": "counter_attack_chance", "formula": "flat", "coeff": 100.0, "cap": 100.0, "stack_mode": "max", "params": {}}],
+	})
+	test_skills.append({
+		"id": "test_fire_amp",
+		"name_key": "SKILL_PHYS_MASTERY_NAME",
+		"desc_key": "SKILL_PHYS_MASTERY_DESC",
+		"kind": "PASSIVE",
+		"trigger_phase": "on_damage_calc",
+		"unlock_lv": 1,
+		"cost": {"type": "none", "value": 0},
+		"conditions": [],
+		"modifiers": [
+			{"op": "element_atk_add", "formula": "flat", "coeff": 50.0, "cap": null, "stack_mode": "add", "params": {"element_id": "fire"}},
+			{"op": "phys_dmg_mult_pct", "formula": "flat", "coeff": 100.0, "cap": null, "stack_mode": "add", "params": {}},
+		],
+	})
+	test_skills.append({
+		"id": "test_fire_shield",
+		"name_key": "SKILL_IRON_BARRIER_NAME",
+		"desc_key": "SKILL_IRON_BARRIER_DESC",
+		"kind": "PASSIVE",
+		"trigger_phase": "on_damage_calc",
+		"unlock_lv": 1,
+		"cost": {"type": "none", "value": 0},
+		"conditions": [],
+		"modifiers": [
+			{"op": "element_def_add", "formula": "flat", "coeff": 100.0, "cap": null, "stack_mode": "add", "params": {"element_id": "fire"}},
+		],
+	})
+	var custom_db: DataDB = DataDB.new()
+	custom_db.load_from_dicts({
+		"alignments": db.get_all_alignments(),
+		"genders": db.get_all_genders(),
+		"skills": test_skills,
+		"races": db.get_all_races(),
+		"classes": db.get_all_classes(),
+		"monsters_combat": db.get_all_monsters_combat(),
+		"growth_weights": db.get_growth_weights(),
+	})
+
+	# 1) on_stat_calc (ac_add / resist_add) + on_battle_start (barrier_stack_grant) + on_turn_end (turn_hp_regen)
+	var hero: CharacterData = _make_test_char("hook_hero", "훅전사", 100)
+	hero.race_id = "origin_01"
+	hero.class_id = "class_01"
+	hero.class_change_count = 0
+	hero.stats["vit"] = 20
+	hero.chp = 60 # 60% HP <= 80% 조건 충족
+
+	var eng: CombatEngine = CombatEngine.new()
+	eng.start_combat([hero], [[{"id": "beast_dummy", "display_name": "야수더미", "ac": 20, "hp_range": [500, 500], "agi": 5, "race_tags": ["beast"], "attacks": [{"count": 1, "min_dmg": 4, "max_dmg": 4, "element": "physical"}]}]], custom_db, inv, true, rng, 0.5)
+	var h_u: CombatUnit = eng.get_unit_by_id("hook_hero")
+	var e_u: CombatUnit = eng.enemy_units[0]
+	h_u.base_dmg_min = 10
+	h_u.base_dmg_max = 10
+	h_u.base_hits = 1
+
+	# on_stat_calc: skill_innocent_grace (-2 AC, +15% all resist)
+	var base_ac: int = h_u.ac
+	h_u.skill_ids = ["skill_innocent_grace", "skill_iron_barrier", "skill_vital_regen"]
+	eng.refresh_unit_stat_modifiers(h_u)
+	eng.apply_battle_start_modifiers(h_u)
+	_assert(h_u.get_effective_ac() == base_ac - 2, "[S03] on_stat_calc ac_add lowers effective AC by 2")
+	_assert(h_u.get_effective_status_resist("sleep") >= 15.0, "[S03] on_stat_calc resist_add('all') boosts status resistance")
+	_assert(int(h_u.barriers.get("drain", 0)) == 1, "[S02/S03] on_battle_start barrier_stack_grant adds 1 drain barrier stack")
+
+	# on_turn_end: skill_vital_regen (VIT 20 * 0.5 = 10 HP 재생)
+	var hp_before_turn_end: int = h_u.hp
+	eng.queue_command("hook_hero", {"action": "defend"})
+	eng.execute_round({e_u.unit_id: {"action": "defend"}})
+	_assert(h_u.hp == hp_before_turn_end + 10, "[S02/S03] on_turn_end turn_hp_regen restores VIT-scaled HP (+10)")
+
+	# 2) on_before_attack: range_override (후열 S 무기 -> L로 확장해 후열 적 타격)
+	h_u.is_front_row = false
+	h_u.weapon_range = "S"
+	e_u.is_front_row = false
+	h_u.skill_ids = []
+	eng.queue_command("hook_hero", {"action": "attack", "target_id": e_u.unit_id})
+	var r_oor: Array[Dictionary] = eng.execute_round({e_u.unit_id: {"action": "defend"}})
+	var h_oor: Dictionary = _find_actor_result(r_oor, "hook_hero")
+	_assert(String(h_oor.get("reason", "")) == "out_of_range", "[S03] Back-row S weapon fails out_of_range without range_override")
+
+	h_u.skill_ids = ["skill_long_reach"]
+	eng.queue_command("hook_hero", {"action": "attack", "target_id": e_u.unit_id, "hit_bonus": 30})
+	var r_reach: Array[Dictionary] = eng.execute_round({e_u.unit_id: {"action": "defend"}})
+	var h_reach: Dictionary = _find_actor_result(r_reach, "hook_hero")
+	_assert(bool(h_reach.get("success", false)) and int(h_reach.get("damage", 0)) > 0, "[S02/S03] on_before_attack range_override('L') allows back-row attack to reach back-row enemy")
+
+	# 3) on_damage_calc: phys_dmg_mult_pct + race_mult_step (beast -> ○ 1.5x) + element_def_add(fire 100% immune)
+	h_u.is_front_row = true
+	e_u.is_front_row = true
+	h_u.skill_ids = ["test_fire_amp", "skill_beast_slayer"]
+	eng.queue_command("hook_hero", {"action": "attack", "target_id": e_u.unit_id, "hit_bonus": 40, "element": "physical"})
+	var r_dmg: Array[Dictionary] = eng.execute_round({e_u.unit_id: {"action": "defend"}})
+	var h_dmg: Dictionary = _find_actor_result(r_dmg, "hook_hero")
+	# base 10 * defending(0.5x -> 5) * (1 + 100%) = 10 * beast_slayer ○(1.5x) = 15
+	_assert(
+		String(h_dmg.get("race_tier", "")) == "○" and int(h_dmg.get("damage", 0)) == 15,
+		"[S02/S03] on_damage_calc applies phys_dmg_mult_pct(+100%%) and race_mult_step(beast -> ○ 1.5x) (dmg=%d)" % int(h_dmg.get("damage", 0))
+	)
+
+	e_u.skill_ids = ["test_fire_shield"]
+	eng.queue_command("hook_hero", {"action": "attack", "target_id": e_u.unit_id, "hit_bonus": 40, "element": "fire"})
+	var r_fire: Array[Dictionary] = eng.execute_round({e_u.unit_id: {"action": "defend"}})
+	var h_fire: Dictionary = _find_actor_result(r_fire, "hook_hero")
+	_assert(bool(h_fire.get("immune", false)) and int(h_fire.get("damage", -1)) == 0, "[S03] on_damage_calc element_def_add(fire +100%) grants fire immunity")
+
+	# 4) on_after_hit 연격(extra_attack_chance=100% -> MAX_EXTRA_ATTACKS=3 상한 엄수)
+	e_u.skill_ids = []
+	h_u.skill_ids = ["test_extra_100"]
+	h_u.base_hits = 4 # 다단 타수로 5% 단일 빗나감 변수 제거, 연격 상한(3) 결정적 검증
+	eng.queue_command("hook_hero", {"action": "attack", "target_id": e_u.unit_id, "hit_bonus": 40})
+	var r_extra: Array[Dictionary] = eng.execute_round({e_u.unit_id: {"action": "defend"}})
+	var h_extra: Dictionary = _find_actor_result(r_extra, "hook_hero")
+	var extra_list: Array = h_extra.get("extra_attacks", []) as Array
+	_assert(extra_list.size() == SkillModifierEngine.MAX_EXTRA_ATTACKS, "[S03] on_after_hit extra_attack_chance triggers and caps cleanly at MAX_EXTRA_ATTACKS=3 (got %d)" % extra_list.size())
+
+	# 5) on_receive_hit 반격(counter_attack_chance=100%) 및 반격에 대한 재반격 금지 + 사거리 미충족 시 반격 불발
+	h_u.skill_ids = ["test_counter_100"]
+	e_u.skill_ids = ["test_counter_100"]
+	e_u.base_hits = 4
+	e_u.hit_bonus = 40
+	h_u.ac = 20
+	e_u.ac = 20
+	var hero_hp_before_counter: int = h_u.hp
+	eng.queue_command("hook_hero", {"action": "attack", "target_id": e_u.unit_id, "hit_bonus": 40})
+	var r_cnt: Array[Dictionary] = eng.execute_round({e_u.unit_id: {"action": "defend"}})
+	var h_cnt: Dictionary = _find_actor_result(r_cnt, "hook_hero")
+	var cnt_res: Dictionary = h_cnt.get("counter_attack", {}) as Dictionary
+	_assert(
+		not cnt_res.is_empty() and bool(cnt_res.get("is_counter", false)) and h_u.hp < hero_hp_before_counter,
+		"[S02/S03] on_receive_hit counter_attack_chance executes counter-attack against attacker"
+	)
+	_assert(
+		(cnt_res.get("counter_attack", {}) as Dictionary).is_empty(),
+		"[S03] Counter-attack strictly forbids re-counter even when both units have 100% counter chance"
+	)
+
+	# 사거리 미충족 시 반격 불발 확인 (아군 후열 L 공격 -> 적 전열 S 무기는 후열 반격 불가)
+	h_u.is_front_row = false
+	h_u.weapon_range = "L"
+	e_u.is_front_row = true
+	e_u.weapon_range = "S"
+	eng.queue_command("hook_hero", {"action": "attack", "target_id": e_u.unit_id, "hit_bonus": 40})
+	var r_no_cnt: Array[Dictionary] = eng.execute_round({e_u.unit_id: {"action": "defend"}})
+	var h_no_cnt: Dictionary = _find_actor_result(r_no_cnt, "hook_hero")
+	_assert(
+		bool(h_no_cnt.get("success", false)) and (h_no_cnt.get("counter_attack", {}) as Dictionary).is_empty(),
+		"[S03] Counter-attack does not trigger when defender cannot reach back-row attacker"
+	)
+
+
+## 36. S01/S03/S07 ACTIVE 스킬 실행, unlock_command 커맨드 해금 및 CombatUI 통합 검증
+func test_skill_active_command_and_unlock() -> void:
+	print("-- test_skill_active_command_and_unlock --")
+	var db: DataDB = DataDB.new()
+	db.load_all()
+	var inv: PartyInventory = PartyInventory.new()
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 3030
+
+	var ch: CharacterData = _make_test_char("act_hero", "액티브영웅", 60)
+	ch.race_id = "origin_01"
+	ch.class_id = "class_01"
+	var eng: CombatEngine = CombatEngine.new()
+	eng.start_combat([ch], [["goblin"]], db, inv, true, rng, 0.5)
+	var u: CombatUnit = eng.get_unit_by_id("act_hero")
+	var gob: CombatUnit = eng.enemy_units[0]
+	gob.hp = 200
+	gob.mhp = 200
+	gob.ac = 20
+	gob.status_resists.clear()
+	u.hit_bonus = 40
+
+	# unlock_command 검증: 기본(class_01)은 hide/steal 미해금 -> skill_shadow_craft 추가 시 해금
+	var base_cmds: Array[String] = eng.get_available_commands("act_hero")
+	_assert(not base_cmds.has("hide") and not base_cmds.has("steal"), "[S03] hide/steal commands locked before unlock_command skill")
+	u.skill_ids.append("skill_shadow_craft")
+	var unlocked_cmds: Array[String] = eng.get_available_commands("act_hero")
+	_assert(unlocked_cmds.has("hide") and unlocked_cmds.has("steal"), "[S02/S03] on_command_select unlock_command unlocks hide & steal")
+
+	# ACTIVE 스킬 실행: skill_blood_slash (HP 5 소모, QUICK 우선순위, +60% 피해)
+	u.skill_ids.append("skill_blood_slash")
+	u.skill_ids.append("skill_aegis_ward")
+	var hp_before: int = u.hp
+	var gob_hp_before: int = gob.hp
+	eng.queue_command("act_hero", {"action": "skill", "skill_id": "skill_blood_slash", "target_id": gob.unit_id})
+	var r1: Array[Dictionary] = eng.execute_round({gob.unit_id: {"action": "defend"}})
+	_assert(u.hp == hp_before - 5 and gob.hp < gob_hp_before, "[S01/S07] ACTIVE skill_blood_slash deducts 5 HP cost and deals physical damage")
+	_assert(String(r1[0].get("actor_id", "")) == "act_hero" and bool(r1[0].get("cost_paid", false)), "[S01] ACTIVE skill respects QUICK priority tier and emits result")
+
+	# ACTIVE 스킬 실행: skill_aegis_ward (uses_per_battle 2 -> 브레스 장벽 부여 & 횟수 소진 시 차단)
+	eng.queue_command("act_hero", {"action": "skill", "skill_id": "skill_aegis_ward"})
+	eng.execute_round({gob.unit_id: {"action": "defend"}})
+	eng.queue_command("act_hero", {"action": "skill", "skill_id": "skill_aegis_ward"})
+	eng.execute_round({gob.unit_id: {"action": "defend"}})
+	_assert(int(u.barriers.get("breath", 0)) == 2, "[S01/S03] ACTIVE skill_aegis_ward grants 2 breath barrier stacks across 2 uses")
+	var third_try: Dictionary = eng.execute_active_skill_for_unit(u, "skill_aegis_ward")
+	_assert(not bool(third_try.get("success", true)) and String(third_try.get("reason", "")) == "cost_unmet", "[S07] ACTIVE skill blocks 3rd use after uses_per_battle=2 exhausted")
+
+	# 전투 종료 시 uses_per_battle 초기화 확인
+	eng.attempt_flee(true)
+	_assert(u.skill_battle_uses.is_empty(), "[S07] skill_battle_uses resets cleanly on combat end")
+
+	# CombatUI 연동 검증: 좌측 [스킬] 메뉴에 ACTIVE 스킬(비용/잔여 횟수) 표시, Enter/Space 조작 및 unlock_command 버튼 게이팅
+	var main_packed: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	if main_packed != null:
+		var main: Node = main_packed.instantiate()
+		root.add_child(main)
+		await process_frame
+		await process_frame
+
+		var combat_mgr: Node = main.get_node("CombatManager")
+		var combat_ui: Control = main.get_node("DebugHUD/CombatUI") as Control
+		var transition: Node = main.get_node("ScreenTransition")
+		var dtc: Resource = transition.get_preset(&"dungeon_to_combat")
+		var ctd: Resource = transition.get_preset(&"combat_to_dungeon")
+		dtc.enabled = false
+		ctd.enabled = false
+		combat_mgr.encounter_banner_duration = 0.0
+		combat_mgr.action_delay = 0.0
+		combat_mgr.log_line_delay = 0.0
+		combat_mgr.flee_chance = 1.0
+
+		combat_mgr.start_combat(["slime"])
+		await process_frame
+		await process_frame
+
+		# 기본 fighter_1: hide/steal 버튼은 unlock_command 미보유로 disabled
+		var btns: Array = combat_ui.get_command_buttons()
+		_assert((btns[5] as Button).disabled and (btns[6] as Button).disabled, "[CombatUI/S03] Hide & Steal command buttons disabled without unlock_command")
+
+		# fighter_1 유닛에 skill_shadow_craft 부여 시 즉시 버튼 해금
+		var slot0_unit: CombatUnit = combat_mgr.get_combat_unit_for_slot(0)
+		slot0_unit.skill_ids.append("skill_shadow_craft")
+		combat_ui._refresh_command_buttons()
+		_assert(not (btns[5] as Button).disabled and not (btns[6] as Button).disabled, "[CombatUI/S03] Hide & Steal command buttons unlock dynamically via skill_shadow_craft")
+
+		# 좌측 [스킬] 진입 (KEY_S -> Skill, KEY_ENTER -> SKILL_SELECT)
+		combat_ui._input(_make_key_event(KEY_S))
+		combat_ui._input(_make_key_event(KEY_ENTER))
+		var sk_entries: Array = combat_ui.get_skill_entries()
+		var sk_btns: Array = combat_ui.get_skill_buttons()
+		var has_data_entry: bool = false
+		for idx_e: int in range(sk_entries.size()):
+			var ent: Dictionary = sk_entries[idx_e] as Dictionary
+			if String(ent.get("kind", "")) == "data":
+				var sk_def: Dictionary = ent.get("skill_def", {}) as Dictionary
+				if String(sk_def.get("id", "")) == "skill_basic_strike":
+					has_data_entry = true
+					_assert((sk_btns[idx_e] as Button).text.contains("3/3"), "[CombatUI/S07] ACTIVE data skill displays remaining uses (3/3)")
+		_assert(has_data_entry, "[CombatUI/S01] CombatUI skill menu lists character's ACTIVE data skills from skills.json")
+
+		# Space 취소 -> COMMAND 복귀
+		combat_ui._input(_make_key_event(KEY_SPACE))
+		_assert(combat_ui._input_sub_mode == 0, "[CombatUI] Space cleanly returns from SKILL_SELECT to COMMAND")
+
+		for _i: int in range(6):
+			if combat_mgr.phase == 2:
+				combat_mgr.submit_command(3) # FLEE
+		await process_frame
+		dtc.enabled = true
+		ctd.enabled = true
+		main.queue_free()
+		await process_frame
+
+
+func _find_actor_result(results: Array[Dictionary], actor_id: String) -> Dictionary:
+	for entry: Dictionary in results:
+		if String(entry.get("actor_id", "")) == actor_id:
+			return entry
+	return {}
 
 
 func _make_key_event(physical_key: Key) -> InputEventKey:

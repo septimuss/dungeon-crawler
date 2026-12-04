@@ -1,19 +1,34 @@
 {
-  "version": 1,
+  "version": 2,
   "items": [
     {
       "id": "skill_phys_mastery",
       "name_key": "SKILL_PHYS_MASTERY_NAME",
       "desc_key": "SKILL_PHYS_MASTERY_DESC",
-      "trigger_phase": "passive_stat",
+      "kind": "PASSIVE",
+      "trigger_phase": "on_damage_calc",
       "unlock_lv": 1,
+      "priority_tier": "NORMAL",
+      "target_scope": "self",
+      "cost": {
+        "type": "none",
+        "value": 0
+      },
+      "conditions": [
+        {
+          "type": "is_front_row"
+        }
+      ],
       "modifiers": [
         {
-          "op": "add_pct",
-          "formula": "linear_lv",
-          "coeff": 2.5,
+          "op": "phys_dmg_mult_pct",
+          "formula": "sqrt_lv",
+          "coeff": 5.0,
           "lv_offset": 0,
-          "cap": 50.0
+          "stat_id": "",
+          "cap": 50.0,
+          "stack_mode": "add",
+          "params": {}
         }
       ]
     },
@@ -21,15 +36,365 @@
       "id": "skill_basic_strike",
       "name_key": "SKILL_BASIC_STRIKE_NAME",
       "desc_key": "SKILL_BASIC_STRIKE_DESC",
-      "trigger_phase": "active_combat",
+      "kind": "ACTIVE",
+      "trigger_phase": "on_damage_calc",
       "unlock_lv": 1,
+      "priority_tier": "NORMAL",
+      "target_scope": "enemy_single",
+      "cost": {
+        "type": "uses_per_battle",
+        "value": 3
+      },
+      "conditions": [],
       "modifiers": [
         {
-          "op": "mul_dmg",
+          "op": "phys_dmg_mult_pct",
           "formula": "flat",
-          "coeff": 1.25,
+          "coeff": 35.0,
           "lv_offset": 0,
-          "cap": 2.0
+          "stat_id": "",
+          "cap": null,
+          "stack_mode": "add",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "id": "skill_iron_barrier",
+      "name_key": "SKILL_IRON_BARRIER_NAME",
+      "desc_key": "SKILL_IRON_BARRIER_DESC",
+      "kind": "PASSIVE",
+      "trigger_phase": "on_battle_start",
+      "unlock_lv": 1,
+      "priority_tier": "BARRIER",
+      "target_scope": "self",
+      "cost": {
+        "type": "none",
+        "value": 0
+      },
+      "conditions": [],
+      "modifiers": [
+        {
+          "op": "barrier_stack_grant",
+          "formula": "flat",
+          "coeff": 1.0,
+          "lv_offset": 0,
+          "stat_id": "",
+          "cap": 3.0,
+          "stack_mode": "add",
+          "params": {
+            "barrier_type": "drain"
+          }
+        }
+      ]
+    },
+    {
+      "id": "skill_double_strike",
+      "name_key": "SKILL_DOUBLE_STRIKE_NAME",
+      "desc_key": "SKILL_DOUBLE_STRIKE_DESC",
+      "kind": "PASSIVE",
+      "trigger_phase": "on_after_hit",
+      "unlock_lv": 1,
+      "priority_tier": "NORMAL",
+      "target_scope": "self",
+      "cost": {
+        "type": "none",
+        "value": 0
+      },
+      "conditions": [
+        {
+          "type": "is_front_row"
+        }
+      ],
+      "modifiers": [
+        {
+          "op": "extra_attack_chance",
+          "formula": "flat",
+          "coeff": 30.0,
+          "lv_offset": 0,
+          "stat_id": "",
+          "cap": 80.0,
+          "stack_mode": "add",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "id": "skill_counter_stance",
+      "name_key": "SKILL_COUNTER_STANCE_NAME",
+      "desc_key": "SKILL_COUNTER_STANCE_DESC",
+      "kind": "REACTION",
+      "trigger_phase": "on_receive_hit",
+      "unlock_lv": 1,
+      "priority_tier": "NORMAL",
+      "target_scope": "self",
+      "cost": {
+        "type": "none",
+        "value": 0
+      },
+      "conditions": [
+        {
+          "type": "is_front_row"
+        }
+      ],
+      "modifiers": [
+        {
+          "op": "counter_attack_chance",
+          "formula": "flat",
+          "coeff": 40.0,
+          "lv_offset": 0,
+          "stat_id": "",
+          "cap": 100.0,
+          "stack_mode": "max",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "id": "skill_vital_regen",
+      "name_key": "SKILL_VITAL_REGEN_NAME",
+      "desc_key": "SKILL_VITAL_REGEN_DESC",
+      "kind": "PASSIVE",
+      "trigger_phase": "on_turn_end",
+      "unlock_lv": 1,
+      "priority_tier": "SLOW",
+      "target_scope": "self",
+      "cost": {
+        "type": "none",
+        "value": 0
+      },
+      "conditions": [
+        {
+          "type": "hp_below_pct",
+          "params": {
+            "pct": 80.0
+          }
+        }
+      ],
+      "modifiers": [
+        {
+          "op": "turn_hp_regen",
+          "formula": "stat_ratio",
+          "coeff": 0.5,
+          "lv_offset": 0,
+          "stat_id": "vit",
+          "cap": 30.0,
+          "stack_mode": "add",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "id": "skill_blood_slash",
+      "name_key": "SKILL_BLOOD_SLASH_NAME",
+      "desc_key": "SKILL_BLOOD_SLASH_DESC",
+      "kind": "ACTIVE",
+      "trigger_phase": "on_damage_calc",
+      "unlock_lv": 1,
+      "priority_tier": "QUICK",
+      "target_scope": "enemy_single",
+      "cost": {
+        "type": "hp_flat",
+        "value": 5
+      },
+      "conditions": [],
+      "modifiers": [
+        {
+          "op": "phys_dmg_mult_pct",
+          "formula": "flat",
+          "coeff": 60.0,
+          "lv_offset": 0,
+          "stat_id": "",
+          "cap": null,
+          "stack_mode": "add",
+          "params": {}
+        },
+        {
+          "op": "status_inflict_add",
+          "formula": "flat",
+          "coeff": 40.0,
+          "lv_offset": 0,
+          "stat_id": "",
+          "cap": 100.0,
+          "stack_mode": "add",
+          "params": {
+            "effect_id": "poison"
+          }
+        }
+      ]
+    },
+    {
+      "id": "skill_aegis_ward",
+      "name_key": "SKILL_AEGIS_WARD_NAME",
+      "desc_key": "SKILL_AEGIS_WARD_DESC",
+      "kind": "ACTIVE",
+      "trigger_phase": "on_battle_start",
+      "unlock_lv": 1,
+      "priority_tier": "BARRIER",
+      "target_scope": "self",
+      "cost": {
+        "type": "uses_per_battle",
+        "value": 2
+      },
+      "conditions": [],
+      "modifiers": [
+        {
+          "op": "barrier_stack_grant",
+          "formula": "flat",
+          "coeff": 1.0,
+          "lv_offset": 0,
+          "stat_id": "",
+          "cap": 3.0,
+          "stack_mode": "add",
+          "params": {
+            "barrier_type": "breath"
+          }
+        }
+      ]
+    },
+    {
+      "id": "skill_shadow_craft",
+      "name_key": "SKILL_SHADOW_CRAFT_NAME",
+      "desc_key": "SKILL_SHADOW_CRAFT_DESC",
+      "kind": "PASSIVE",
+      "trigger_phase": "on_command_select",
+      "unlock_lv": 1,
+      "priority_tier": "NORMAL",
+      "target_scope": "self",
+      "cost": {
+        "type": "none",
+        "value": 0
+      },
+      "conditions": [],
+      "modifiers": [
+        {
+          "op": "unlock_command",
+          "formula": "flat",
+          "coeff": 1.0,
+          "lv_offset": 0,
+          "stat_id": "",
+          "cap": null,
+          "stack_mode": "override",
+          "params": {
+            "command": "hide"
+          }
+        },
+        {
+          "op": "unlock_command",
+          "formula": "flat",
+          "coeff": 1.0,
+          "lv_offset": 0,
+          "stat_id": "",
+          "cap": null,
+          "stack_mode": "override",
+          "params": {
+            "command": "steal"
+          }
+        }
+      ]
+    },
+    {
+      "id": "skill_innocent_grace",
+      "name_key": "SKILL_INNOCENT_GRACE_NAME",
+      "desc_key": "SKILL_INNOCENT_GRACE_DESC",
+      "kind": "PASSIVE",
+      "trigger_phase": "on_stat_calc",
+      "unlock_lv": 1,
+      "priority_tier": "NORMAL",
+      "target_scope": "self",
+      "cost": {
+        "type": "none",
+        "value": 0
+      },
+      "conditions": [
+        {
+          "type": "is_innocent"
+        }
+      ],
+      "modifiers": [
+        {
+          "op": "ac_add",
+          "formula": "flat",
+          "coeff": -2.0,
+          "lv_offset": 0,
+          "stat_id": "",
+          "cap": null,
+          "stack_mode": "add",
+          "params": {}
+        },
+        {
+          "op": "resist_add",
+          "formula": "flat",
+          "coeff": 15.0,
+          "lv_offset": 0,
+          "stat_id": "",
+          "cap": 50.0,
+          "stack_mode": "add",
+          "params": {
+            "status_id": "all"
+          }
+        }
+      ]
+    },
+    {
+      "id": "skill_long_reach",
+      "name_key": "SKILL_LONG_REACH_NAME",
+      "desc_key": "SKILL_LONG_REACH_DESC",
+      "kind": "PASSIVE",
+      "trigger_phase": "on_before_attack",
+      "unlock_lv": 1,
+      "priority_tier": "NORMAL",
+      "target_scope": "self",
+      "cost": {
+        "type": "none",
+        "value": 0
+      },
+      "conditions": [
+        {
+          "type": "is_back_row"
+        }
+      ],
+      "modifiers": [
+        {
+          "op": "range_override",
+          "formula": "flat",
+          "coeff": 1.0,
+          "lv_offset": 0,
+          "stat_id": "",
+          "cap": null,
+          "stack_mode": "override",
+          "params": {
+            "range": "L"
+          }
+        }
+      ]
+    },
+    {
+      "id": "skill_beast_slayer",
+      "name_key": "SKILL_BEAST_SLAYER_NAME",
+      "desc_key": "SKILL_BEAST_SLAYER_DESC",
+      "kind": "PASSIVE",
+      "trigger_phase": "on_damage_calc",
+      "unlock_lv": 1,
+      "priority_tier": "NORMAL",
+      "target_scope": "self",
+      "cost": {
+        "type": "none",
+        "value": 0
+      },
+      "conditions": [],
+      "modifiers": [
+        {
+          "op": "race_mult_step",
+          "formula": "flat",
+          "coeff": 1.0,
+          "lv_offset": 0,
+          "stat_id": "",
+          "cap": 3.0,
+          "stack_mode": "add",
+          "params": {
+            "race_tag": "beast"
+          }
         }
       ]
     }

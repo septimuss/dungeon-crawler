@@ -317,7 +317,8 @@ func submit_command(
 	action_type: ActionType,
 	target_index: int = -1,
 	action_name: String = "",
-	skill_data: SkillData = null
+	skill_data: SkillData = null,
+	data_skill_id: String = ""
 ) -> bool:
 	if phase != Phase.INPUT_PHASE:
 		return false
@@ -327,6 +328,7 @@ func submit_command(
 		return false
 
 	var resolved_target: int = target_index
+	var resolved_data_skill_def: Dictionary = {}
 	if action_type in [ActionType.ATTACK, ActionType.AMBUSH, ActionType.DISARM, ActionType.STEAL]:
 		if resolved_target < 0 or resolved_target >= enemies.size() or not enemies[resolved_target].is_alive():
 			var alive_enemies: Array[int] = get_alive_enemy_indices()
@@ -334,29 +336,58 @@ func submit_command(
 				return false
 			resolved_target = alive_enemies[0]
 	elif action_type == ActionType.SKILL:
-		if skill_data == null:
+		if skill_data != null:
+			match skill_data.target_type:
+				SkillData.TargetType.ENEMY_SINGLE:
+					if resolved_target < 0 or resolved_target >= enemies.size() or not enemies[resolved_target].is_alive():
+						var alive_enemies: Array[int] = get_alive_enemy_indices()
+						if alive_enemies.is_empty():
+							return false
+						resolved_target = alive_enemies[0]
+				SkillData.TargetType.ALLY_SINGLE:
+					var target_ally_check: CharacterData = party_manager.get_member_at(resolved_target)
+					if target_ally_check == null or not target_ally_check.is_alive():
+						var alive_allies: Array[int] = party_manager.get_alive_indices()
+						if alive_allies.is_empty():
+							return false
+						resolved_target = alive_allies[0]
+				_:
+					resolved_target = -1
+		elif not data_skill_id.is_empty():
+			var db_ref: DataDB = game_state.data_db if game_state != null else combat_engine.data_db
+			if db_ref == null or not db_ref.is_loaded():
+				return false
+			resolved_data_skill_def = db_ref.get_skill(data_skill_id)
+			if resolved_data_skill_def.is_empty():
+				return false
+			if not can_use_data_skill(member_idx, resolved_data_skill_def):
+				return false
+			var scope: String = String(resolved_data_skill_def.get("target_scope", "self"))
+			match scope:
+				"enemy_single", "enemy_group":
+					if resolved_target < 0 or resolved_target >= enemies.size() or not enemies[resolved_target].is_alive():
+						var alive_enemies: Array[int] = get_alive_enemy_indices()
+						if alive_enemies.is_empty():
+							return false
+						resolved_target = alive_enemies[0]
+				"ally_single":
+					var t_ally_check: CharacterData = party_manager.get_member_at(resolved_target)
+					if t_ally_check == null or not t_ally_check.is_alive():
+						var alive_allies: Array[int] = party_manager.get_alive_indices()
+						if alive_allies.is_empty():
+							return false
+						resolved_target = alive_allies[0]
+				_:
+					resolved_target = -1
+		else:
 			return false
-		match skill_data.target_type:
-			SkillData.TargetType.ENEMY_SINGLE:
-				if resolved_target < 0 or resolved_target >= enemies.size() or not enemies[resolved_target].is_alive():
-					var alive_enemies: Array[int] = get_alive_enemy_indices()
-					if alive_enemies.is_empty():
-						return false
-					resolved_target = alive_enemies[0]
-			SkillData.TargetType.ALLY_SINGLE:
-				var target_ally_check: CharacterData = party_manager.get_member_at(resolved_target)
-				if target_ally_check == null or not target_ally_check.is_alive():
-					var alive_allies: Array[int] = party_manager.get_alive_indices()
-					if alive_allies.is_empty():
-						return false
-					resolved_target = alive_allies[0]
-			_:
-				resolved_target = -1
 
 	var resolved_action_name: String = action_name
 	if resolved_action_name.is_empty():
 		if action_type == ActionType.SKILL and skill_data != null and not skill_data.display_name.is_empty():
 			resolved_action_name = LocalizationManager.t(skill_data.display_name)
+		elif action_type == ActionType.SKILL and not resolved_data_skill_def.is_empty():
+			resolved_action_name = LocalizationManager.t(String(resolved_data_skill_def.get("name_key", data_skill_id)))
 		else:
 			resolved_action_name = get_default_action_name(action_type)
 
@@ -365,6 +396,7 @@ func submit_command(
 		"target_index": resolved_target,
 		"action_name": resolved_action_name,
 		"skill": skill_data,
+		"data_skill_id": data_skill_id,
 	}
 	# C12: 플레이어 커맨드 히스토리 보존 (CombatEngine 연동)
 	var actor_ch: CharacterData = party_manager.get_member_at(member_idx)
@@ -376,6 +408,7 @@ func submit_command(
 			"target_index": resolved_target,
 			"action_name": resolved_action_name,
 			"skill": skill_data,
+			"skill_id": data_skill_id,
 		}, true)
 	_input_cursor += 1
 
@@ -404,6 +437,58 @@ func is_member_hidden(slot_idx: int) -> bool:
 	return bool(_hidden_members.get(slot_idx, false))
 
 
+func get_combat_unit_for_slot(slot_idx: int) -> CombatUnit:
+	if party_manager == null:
+		return null
+	var ch: CharacterData = party_manager.get_member_at(slot_idx)
+	if ch == null:
+		return null
+	var uid: String = ch.id if not ch.id.is_empty() else ("ally_%d" % slot_idx)
+	return combat_engine.get_unit_by_id(uid)
+
+
+## SPEC-11: 해당 파티 슬롯이 보유한 skills.json ACTIVE 스킬 목록 조회
+func get_active_data_skills_for_slot(slot_idx: int) -> Array[Dictionary]:
+	var u: CombatUnit = get_combat_unit_for_slot(slot_idx)
+	if u == null:
+		return []
+	var db_ref: DataDB = game_state.data_db if game_state != null else combat_engine.data_db
+	return combat_engine.skill_engine.get_unit_active_skills(u, db_ref)
+
+
+## SPEC-11: 해당 파티 슬롯의 ACTIVE 스킬 비용·조건 충족 여부 조회
+func can_use_data_skill(slot_idx: int, skill_def: Dictionary) -> bool:
+	var u: CombatUnit = get_combat_unit_for_slot(slot_idx)
+	if u == null or skill_def.is_empty():
+		return false
+	var ch: CharacterData = party_manager.get_member_at(slot_idx)
+	if ch != null:
+		u.hp = clampi(ch.chp, 0, u.mhp)
+	if not combat_engine.skill_engine.can_pay_cost(u, skill_def):
+		return false
+	var conds: Array = skill_def.get("conditions", []) as Array if skill_def.get("conditions", null) is Array else []
+	if conds.is_empty():
+		return true
+	var db_ref: DataDB = game_state.data_db if game_state != null else combat_engine.data_db
+	var first_enemy: CombatUnit = combat_engine.enemy_units[0] if not combat_engine.enemy_units.is_empty() else null
+	return combat_engine.skill_engine.evaluate_conditions(conds, u, {"target": first_enemy, "data_db": db_ref})
+
+
+func get_data_skill_remaining_uses(slot_idx: int, skill_def: Dictionary) -> int:
+	var u: CombatUnit = get_combat_unit_for_slot(slot_idx)
+	if u == null:
+		return -1
+	return combat_engine.skill_engine.get_remaining_uses(u, skill_def)
+
+
+## SPEC-11: on_command_select / unlock_command 기반 커맨드 해금 여부 조회
+func is_command_unlocked_for_slot(slot_idx: int, command_name: String) -> bool:
+	var u: CombatUnit = get_combat_unit_for_slot(slot_idx)
+	if u == null:
+		return false
+	return combat_engine.is_command_unlocked(u.unit_id, command_name)
+
+
 func has_repeat_commands() -> bool:
 	return combat_engine.has_last_player_commands()
 
@@ -423,7 +508,8 @@ func submit_repeat_commands() -> bool:
 			var t_idx: int = int(rec.get("target_index", -1))
 			var a_name: String = String(rec.get("action_name", ""))
 			var sk: SkillData = rec.get("skill", null) as SkillData
-			if not submit_command(a_type, t_idx, a_name, sk):
+			var data_sk_id: String = String(rec.get("skill_id", ""))
+			if not submit_command(a_type, t_idx, a_name, sk, data_sk_id):
 				submit_command(ActionType.ATTACK)
 		else:
 			submit_command(ActionType.ATTACK)
@@ -713,7 +799,7 @@ func _execute_ally_turn(member_idx: int, session_id: int) -> bool:
 				return true
 
 		ActionType.SKILL:
-			return await _execute_ally_skill(ally, cmd, session_id)
+			return await _execute_ally_skill(member_idx, ally, cmd, session_id)
 
 		ActionType.DEFEND:
 			battle_log_cleared.emit()
@@ -834,9 +920,12 @@ func _execute_ally_turn(member_idx: int, session_id: int) -> bool:
 	return false
 
 
-func _execute_ally_skill(ally: CharacterData, cmd: Dictionary, session_id: int) -> bool:
+func _execute_ally_skill(member_idx: int, ally: CharacterData, cmd: Dictionary, session_id: int) -> bool:
 	var skill: SkillData = cmd.get("skill", null) as SkillData
 	if skill == null:
+		var data_skill_id: String = String(cmd.get("data_skill_id", ""))
+		if not data_skill_id.is_empty():
+			return await _execute_ally_data_skill(member_idx, ally, data_skill_id, cmd, session_id)
 		return false
 
 	var raw_skill_name: String = (
@@ -1037,6 +1126,105 @@ func _execute_ally_skill(ally: CharacterData, cmd: Dictionary, session_id: int) 
 
 				if not await _wait_vfx_tail(skill.vfx_duration, session_id):
 					return true
+
+	return false
+
+
+func _execute_ally_data_skill(
+	member_idx: int,
+	ally: CharacterData,
+	data_skill_id: String,
+	cmd: Dictionary,
+	session_id: int
+) -> bool:
+	var actor_u: CombatUnit = get_combat_unit_for_slot(member_idx)
+	var db_ref: DataDB = game_state.data_db if game_state != null else combat_engine.data_db
+	if actor_u == null or db_ref == null or not db_ref.is_loaded():
+		return false
+
+	var sk_def: Dictionary = db_ref.get_skill(data_skill_id)
+	if sk_def.is_empty():
+		return false
+
+	var skill_name: String = LocalizationManager.t(String(sk_def.get("name_key", data_skill_id)))
+	battle_log_cleared.emit()
+	battle_log_line.emit(ally.display_name, COLOR_LOG_ACTOR)
+	if not await _wait_log_step(session_id):
+		return true
+	battle_log_line.emit(skill_name, COLOR_ALLY_ACTION)
+	if not await _wait_log_step(session_id):
+		return true
+
+	# CombatUnit 현재 HP 동기화
+	actor_u.hp = clampi(ally.chp, 0, actor_u.mhp)
+	for e_i: int in range(mini(enemies.size(), combat_engine.enemy_units.size())):
+		combat_engine.enemy_units[e_i].hp = enemies[e_i].chp
+
+	var scope: String = String(sk_def.get("target_scope", "self"))
+	var target_idx: int = int(cmd.get("target_index", -1))
+	var preferred_tid: String = ""
+	if scope in ["enemy_single", "enemy_group"]:
+		if target_idx < 0 or target_idx >= enemies.size() or not enemies[target_idx].is_alive():
+			var alive_e: Array[int] = get_alive_enemy_indices()
+			if alive_e.is_empty():
+				_finish_victory(session_id)
+				return true
+			target_idx = alive_e[0]
+		if target_idx < combat_engine.enemy_units.size():
+			preferred_tid = combat_engine.enemy_units[target_idx].unit_id
+	elif scope == "ally_single":
+		var t_ally_u: CombatUnit = get_combat_unit_for_slot(target_idx)
+		if t_ally_u != null:
+			preferred_tid = t_ally_u.unit_id
+
+	var res: Dictionary = combat_engine.execute_active_skill_for_unit(actor_u, data_skill_id, preferred_tid)
+	if not bool(res.get("success", false)):
+		if String(res.get("reason", "")) == "cost_unmet":
+			var fail_msg: String = LocalizationManager.t("COMBAT_LOG_SKILL_COST_FAIL", {"actor": ally.display_name, "skill": skill_name})
+			battle_log_line.emit(fail_msg, COLOR_DEFEAT)
+			_log(fail_msg, COLOR_ALLY_ACTION)
+		return false
+
+	# 비용 차감(HP/Lv 등) 결과 파티원 반영
+	ally.chp = clampi(actor_u.hp, 0, ally.mhp)
+	party_manager.party_updated.emit()
+
+	var dmg_total: int = int(res.get("damage", 0))
+	if scope in ["enemy_single", "enemy_group", "enemy_all"] and target_idx >= 0 and target_idx < enemies.size():
+		var target_enemy: EnemyInstance = enemies[target_idx]
+		var applied_dmg: int = target_enemy.take_damage(dmg_total)
+		var defeated: bool = not target_enemy.is_alive()
+		enemy_damaged.emit(target_idx, applied_dmg, defeated)
+		combat_state_changed.emit()
+		battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_DAMAGE", {"damage": applied_dmg}), COLOR_LOG_DAMAGE)
+		_log(
+			LocalizationManager.t("COMBAT_DETAIL_ATTACK", {
+				"actor": ally.display_name,
+				"skill": skill_name,
+				"target": target_enemy.display_name,
+				"damage": applied_dmg,
+			}),
+			COLOR_ALLY_ACTION
+		)
+		if defeated:
+			if not await _wait_log_step(session_id):
+				return true
+			battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_DEFEAT", {"target": target_enemy.display_name}), COLOR_VICTORY)
+		if get_alive_enemy_indices().is_empty():
+			if not await _wait_log_step(session_id):
+				return true
+			_finish_victory(session_id)
+			return true
+	elif int(res.get("heal", 0)) > 0:
+		var h_amt: int = int(res["heal"])
+		ally_healed.emit(member_idx, h_amt)
+		combat_state_changed.emit()
+		battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_HEAL_TARGET", {"target": ally.display_name, "heal": h_amt}), COLOR_LOG_HEAL)
+	elif not (res.get("barriers_granted", {}) as Dictionary).is_empty():
+		var b_map: Dictionary = res["barriers_granted"] as Dictionary
+		for b_type_raw: Variant in b_map.keys():
+			var b_msg: String = LocalizationManager.t("COMBAT_LOG_BARRIER_BLOCK", {"target": ally.display_name, "type": String(b_type_raw)})
+			battle_log_line.emit(b_msg, COLOR_ALLY_ACTION)
 
 	return false
 

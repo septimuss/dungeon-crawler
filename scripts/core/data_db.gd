@@ -8,6 +8,65 @@ extends RefCounted
 const DEFAULT_BASE_DIR: String = "res://data/master"
 const STAT_KEYS: Array[String] = ["str", "int", "pie", "vit", "agi", "luc"]
 const VALID_TIER_TAGS: Array[String] = ["basic", "advanced"]
+const VALID_SKILL_KINDS: Array[String] = ["PASSIVE", "ACTIVE", "REACTION"]
+const VALID_TRIGGER_PHASES: Array[String] = [
+	"on_stat_calc",
+	"on_battle_start",
+	"on_command_select",
+	"on_before_attack",
+	"on_damage_calc",
+	"on_after_hit",
+	"on_receive_hit",
+	"on_turn_end",
+]
+const VALID_PRIORITY_TIERS: Array[String] = ["QUICK", "BARRIER", "NORMAL", "SLOW"]
+const VALID_TARGET_SCOPES: Array[String] = [
+	"self",
+	"ally_single",
+	"ally_all",
+	"enemy_single",
+	"enemy_all",
+	"enemy_group",
+]
+const VALID_COST_TYPES: Array[String] = [
+	"none",
+	"hp_flat",
+	"hp_pct",
+	"level_drain",
+	"uses_per_battle",
+	"spell_slot",
+]
+const VALID_CONDITION_TYPES: Array[String] = [
+	"is_innocent",
+	"has_tag",
+	"is_front_row",
+	"is_back_row",
+	"hp_below_pct",
+	"is_hidden",
+	"target_has_status",
+	"equip_tag",
+]
+const VALID_MODIFIER_OPS: Array[String] = [
+	"ac_add",
+	"hits_add",
+	"hit_rate_add",
+	"resist_add",
+	"element_atk_add",
+	"element_def_add",
+	"race_mult_step",
+	"phys_dmg_mult_pct",
+	"spell_dmg_mult_pct",
+	"dmg_taken_mult_pct",
+	"extra_attack_chance",
+	"counter_attack_chance",
+	"barrier_stack_grant",
+	"status_inflict_add",
+	"range_override",
+	"unlock_command",
+	"turn_hp_regen",
+]
+const VALID_FORMULAS: Array[String] = ["flat", "linear_lv", "sqrt_lv", "stat_ratio"]
+const VALID_STACK_MODES: Array[String] = ["add", "mult", "max", "override"]
 
 var _races: Dictionary = {}
 var _classes: Dictionary = {}
@@ -194,11 +253,81 @@ func _validate_skills(errors: Array[String]) -> void:
 		_require_non_empty_string(entry, "id", ctx, errors)
 		_require_non_empty_string(entry, "name_key", ctx, errors)
 		_require_non_empty_string(entry, "desc_key", ctx, errors)
+		_require_non_empty_string(entry, "kind", ctx, errors)
 		_require_non_empty_string(entry, "trigger_phase", ctx, errors)
+
+		var kind_val: String = String(entry.get("kind", ""))
+		if not kind_val.is_empty() and not VALID_SKILL_KINDS.has(kind_val):
+			errors.append("%s: invalid kind '%s' (expected %s)." % [ctx, kind_val, str(VALID_SKILL_KINDS)])
+
+		var phase_val: String = String(entry.get("trigger_phase", ""))
+		if not phase_val.is_empty() and not VALID_TRIGGER_PHASES.has(phase_val):
+			errors.append("%s: invalid trigger_phase '%s' (expected %s)." % [ctx, phase_val, str(VALID_TRIGGER_PHASES)])
+
+		if entry.has("priority_tier") and not String(entry.get("priority_tier", "")).is_empty():
+			var pt_val: String = String(entry.get("priority_tier", ""))
+			if not VALID_PRIORITY_TIERS.has(pt_val):
+				errors.append("%s: invalid priority_tier '%s'." % [ctx, pt_val])
+
+		if entry.has("target_scope") and not String(entry.get("target_scope", "")).is_empty():
+			var ts_val: String = String(entry.get("target_scope", ""))
+			if not VALID_TARGET_SCOPES.has(ts_val):
+				errors.append("%s: invalid target_scope '%s'." % [ctx, ts_val])
+
 		if not entry.has("unlock_lv"):
 			errors.append("%s: missing required key 'unlock_lv'." % ctx)
+
+		# cost 검증 (S07)
+		var cost_raw: Variant = entry.get("cost", null)
+		if not (cost_raw is Dictionary):
+			errors.append("%s: missing or invalid 'cost' dictionary." % ctx)
+		else:
+			var cost_dict: Dictionary = cost_raw as Dictionary
+			var cost_type: String = String(cost_dict.get("type", ""))
+			if cost_type.is_empty() or not VALID_COST_TYPES.has(cost_type):
+				errors.append("%s.cost: invalid cost.type '%s' (expected %s)." % [ctx, cost_type, str(VALID_COST_TYPES)])
+
+		# conditions 검증 (S06)
+		var conds_raw: Variant = entry.get("conditions", null)
+		if not (conds_raw is Array):
+			errors.append("%s: missing or invalid 'conditions' array." % ctx)
+		else:
+			var c_idx: int = 0
+			for raw_cond: Variant in (conds_raw as Array):
+				var c_ctx: String = "%s.conditions[%d]" % [ctx, c_idx]
+				if not (raw_cond is Dictionary):
+					errors.append("%s: condition must be a Dictionary." % c_ctx)
+				else:
+					var cond_type: String = String((raw_cond as Dictionary).get("type", ""))
+					if cond_type.is_empty() or not VALID_CONDITION_TYPES.has(cond_type):
+						errors.append("%s: invalid condition type '%s'." % [c_ctx, cond_type])
+				c_idx += 1
+
+		# modifiers 검증 (S03, S04, S05)
 		if not entry.has("modifiers") or not (entry["modifiers"] is Array):
 			errors.append("%s: missing or invalid 'modifiers' array." % ctx)
+		else:
+			var m_idx: int = 0
+			for raw_mod: Variant in (entry["modifiers"] as Array):
+				var m_ctx: String = "%s.modifiers[%d]" % [ctx, m_idx]
+				if not (raw_mod is Dictionary):
+					errors.append("%s: modifier must be a Dictionary." % m_ctx)
+				else:
+					var mod: Dictionary = raw_mod as Dictionary
+					var op_val: String = String(mod.get("op", ""))
+					if op_val.is_empty() or not VALID_MODIFIER_OPS.has(op_val):
+						errors.append("%s: invalid modifier op '%s'." % [m_ctx, op_val])
+					var formula_val: String = String(mod.get("formula", ""))
+					if formula_val.is_empty() or not VALID_FORMULAS.has(formula_val):
+						errors.append("%s: invalid modifier formula '%s'." % [m_ctx, formula_val])
+					if formula_val == "stat_ratio":
+						var st_id: String = String(mod.get("stat_id", ""))
+						if not STAT_KEYS.has(st_id):
+							errors.append("%s: formula 'stat_ratio' requires valid stat_id (got '%s')." % [m_ctx, st_id])
+					var stack_val: String = String(mod.get("stack_mode", ""))
+					if stack_val.is_empty() or not VALID_STACK_MODES.has(stack_val):
+						errors.append("%s: invalid modifier stack_mode '%s'." % [m_ctx, stack_val])
+				m_idx += 1
 
 
 func _validate_races(errors: Array[String]) -> void:

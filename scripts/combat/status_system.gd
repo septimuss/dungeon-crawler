@@ -41,6 +41,14 @@ static func get_status_key(status: StatusId) -> String:
 	return String(STATUS_KEYS.get(status, "unknown"))
 
 
+static func get_status_id_from_key(status_key: String) -> int:
+	var k: String = status_key.to_lower()
+	for sid: Variant in STATUS_KEYS.keys():
+		if String(STATUS_KEYS[sid]) == k:
+			return int(sid)
+	return -1
+
+
 static func is_incapacitated_for_steal(unit: CombatUnit) -> bool:
 	if unit == null or not unit.is_alive():
 		return false
@@ -80,7 +88,7 @@ func apply_status(
 
 	var r: RandomNumberGenerator = rng if rng != null else _make_default_rng()
 	var st_key: String = get_status_key(status)
-	var resist_pct: float = float(target.status_resists.get(st_key, 0.0)) + target.get_buff_value("status_resist")
+	var resist_pct: float = target.get_effective_status_resist(st_key)
 	var eff_chance: float = clampf(base_chance_pct - resist_pct, 0.0, 100.0)
 
 	if eff_chance <= 0.0:
@@ -223,7 +231,7 @@ func resolve_special_attack(
 		}
 
 	var r: RandomNumberGenerator = rng if rng != null else _make_default_rng()
-	var resist_pct: float = float(target.special_resists.get(special_type, 0.0))
+	var resist_pct: float = target.get_effective_special_resist(special_type)
 	var eff_chance: float = clampf(base_chance_pct - resist_pct, 0.0, 100.0)
 	if eff_chance <= 0.0 or (eff_chance < 100.0 and (r.randf() * 100.0) >= eff_chance):
 		return {

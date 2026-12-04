@@ -35,6 +35,7 @@ const ENEMY_AMBUSH_THRESHOLD: float = 0.85
 var damage_calc: DamageCalculator = DamageCalculator.new()
 var status_sys: StatusSystem = StatusSystem.new()
 var steal_sys: StealSystem = StealSystem.new()
+var skill_engine: SkillModifierEngine = SkillModifierEngine.new()
 
 var ally_units: Array[CombatUnit] = []
 var summon_unit: CombatUnit = null
@@ -52,6 +53,7 @@ var outcome: String = ""
 
 var _queued_commands: Dictionary = {}       # unit_id -> CommandDict
 var _last_player_commands: Dictionary = {}  # unit_id -> CommandDict (적 기습/행동불가 턴 이후에도 보존)
+var _round_extra_attacks: Dictionary = {}   # unit_id -> int (라운드당 연격 상한 MAX_EXTRA_ATTACKS 적용)
 
 
 func start_combat(
@@ -126,7 +128,17 @@ func start_combat_from_slots(
 				enemy_seq += 1
 		enemy_groups.append(group_units)
 
-	# 3. 선제/기습 판정 (C08: 경계 활성화 시 적 기습 원천 차단)
+	# 3. SPEC-11 스킬 수집 + on_stat_calc + on_battle_start 실행
+	var initial_units: Array[CombatUnit] = []
+	initial_units.append_array(ally_units)
+	initial_units.append_array(enemy_units)
+	for u: CombatUnit in initial_units:
+		u.reset_battle_skill_state()
+		skill_engine.sync_unit_skills(u, data_db)
+		refresh_unit_stat_modifiers(u)
+		apply_battle_start_modifiers(u)
+
+	# 4. 선제/기습 판정 (C08: 경계 활성화 시 적 기습 원천 차단)
 	var roll: float = force_ambush_roll if force_ambush_roll >= 0.0 else rng.randf()
 	if roll < ALLY_PREEMPTIVE_THRESHOLD:
 		ambush_state = AmbushState.ALLY_PREEMPTIVE
@@ -230,8 +242,81 @@ func summon_ally(monster_id: String, p_data_db: DataDB = null) -> CombatUnit:
 	su.is_front_row = true
 	summon_unit = su
 	ally_units.append(su)
+	skill_engine.sync_unit_skills(su, data_db)
+	refresh_unit_stat_modifiers(su)
+	apply_battle_start_modifiers(su)
 	_emit_log("summon_join", {"unit_id": su.unit_id, "name": su.display_name})
 	return su
+
+
+## SPEC-11: on_stat_calc 페이즈 평가 및 유닛 파생 모디파이어 캐시 갱신
+func refresh_unit_stat_modifiers(unit: CombatUnit) -> Dictionary:
+	if unit == null:
+		return {}
+	var eval_res: Dictionary = skill_engine.evaluate_phase(unit, "on_stat_calc", data_db, {"data_db": data_db})
+	var scalars: Dictionary = eval_res.get("scalars", {}) as Dictionary
+	unit.mod_ac_add = int(round(float(scalars.get("ac_add", 0.0))))
+	unit.mod_hits_add = int(round(float(scalars.get("hits_add", 0.0))))
+	unit.mod_hit_rate_add = int(round(float(scalars.get("hit_rate_add", 0.0))))
+	unit.mod_resist_add = (eval_res.get("resist_add", {}) as Dictionary).duplicate(true)
+	unit.mod_element_atk_add = (eval_res.get("element_atk_add", {}) as Dictionary).duplicate(true)
+	unit.mod_element_def_add = (eval_res.get("element_def_add", {}) as Dictionary).duplicate(true)
+	unit.mod_race_mult_step = (eval_res.get("race_mult_step", {}) as Dictionary).duplicate(true)
+	unit.mod_range_override = String(eval_res.get("range_override", ""))
+	unit.unlocked_commands = skill_engine.get_unlocked_commands(unit, data_db, {"data_db": data_db})
+	return eval_res
+
+
+## SPEC-11: on_battle_start 페이즈 평가 (초기 방어 장벽 부여 등)
+func apply_battle_start_modifiers(unit: CombatUnit) -> Dictionary:
+	if unit == null or not unit.is_alive():
+		return {}
+	var eval_res: Dictionary = skill_engine.evaluate_phase(unit, "on_battle_start", data_db, {"data_db": data_db})
+	var barrier_grants: Dictionary = eval_res.get("barrier_stack_grant", {}) as Dictionary
+	for b_type_raw: Variant in barrier_grants.keys():
+		var b_type: String = String(b_type_raw)
+		var stacks: int = int(barrier_grants[b_type_raw])
+		if stacks > 0:
+			var total_stacks: int = status_sys.add_barrier(unit, b_type, stacks)
+			_emit_log("barrier_added", {
+				"actor_id": unit.unit_id,
+				"target_id": unit.unit_id,
+				"barrier_type": b_type,
+				"stacks": total_stacks,
+				"source": "on_battle_start",
+			})
+	return eval_res
+
+
+## SPEC-11: on_command_select 기반 유닛별 사용 가능 커맨드 목록(unlock_command 반영)
+func get_available_commands(unit_id: String) -> Array[String]:
+	var unit: CombatUnit = get_unit_by_id(unit_id)
+	if unit == null:
+		return []
+	if unit.kind == CombatUnit.UnitKind.SUMMON:
+		return ["attack", "skill", "defend"]
+	var cmds: Array[String] = ["attack", "skill", "defend", "item", "flee"]
+	var unlocked: Array[String] = skill_engine.get_unlocked_commands(unit, data_db, {"data_db": data_db})
+	unit.unlocked_commands = unlocked
+	for u_cmd: String in unlocked:
+		if not cmds.has(u_cmd):
+			cmds.append(u_cmd)
+	if unit.is_hidden and not cmds.has("ambush"):
+		cmds.append("ambush")
+	if unlocked.has("steal") and not cmds.has("disarm"):
+		cmds.append("disarm")
+	return cmds
+
+
+func is_command_unlocked(unit_id: String, command_name: String) -> bool:
+	return get_available_commands(unit_id).has(command_name.to_lower())
+
+
+func get_unit_active_skills(unit_id: String) -> Array[Dictionary]:
+	var unit: CombatUnit = get_unit_by_id(unit_id)
+	if unit == null:
+		return []
+	return skill_engine.get_unit_active_skills(unit, data_db)
 
 
 func unsummon_ally() -> void:
@@ -261,7 +346,14 @@ func queue_command(unit_id: String, command: Dictionary, record_history: bool = 
 	var cmd_copy: Dictionary = command.duplicate(true)
 	cmd_copy["unit_id"] = unit_id
 	if not cmd_copy.has("priority_tier"):
-		cmd_copy["priority_tier"] = _default_priority_for_action(action)
+		var resolved_tier: int = _default_priority_for_action(action)
+		if action == "skill" and data_db != null and data_db.is_loaded():
+			var sk_id: String = String(cmd_copy.get("skill_id", ""))
+			if not sk_id.is_empty():
+				var sk_def: Dictionary = data_db.get_skill(sk_id)
+				if not sk_def.is_empty():
+					resolved_tier = SkillModifierEngine.priority_tier_from_string(String(sk_def.get("priority_tier", "NORMAL")))
+		cmd_copy["priority_tier"] = resolved_tier
 	_queued_commands[unit_id] = cmd_copy
 
 	if record_history and unit.kind == CombatUnit.UnitKind.PARTY_MEMBER:
@@ -383,6 +475,7 @@ func execute_round(enemy_commands: Dictionary = {}) -> Array[Dictionary]:
 		return results
 
 	round_num += 1
+	_round_extra_attacks.clear()
 	round_started.emit(round_num)
 
 	# 1. 라운드 커맨드 통합 (선제/기습 시 라운드 1 한쪽 진영만 행동 — _last_player_commands 절대 미초기화!)
@@ -456,7 +549,7 @@ func execute_round(enemy_commands: Dictionary = {}) -> Array[Dictionary]:
 			_end_combat("wiped")
 			break
 
-	# 4. 턴 종료 맹독 데미지 & 상태이상 자연 회복 (C05)
+	# 4. 턴 종료 맹독 데미지, 상태이상 자연 회복 (C05) 및 on_turn_end 스킬 모디파이어 (SPEC-11)
 	if is_active:
 		var all_units: Array[CombatUnit] = []
 		all_units.append_array(ally_units)
@@ -472,6 +565,20 @@ func execute_round(enemy_commands: Dictionary = {}) -> Array[Dictionary]:
 				var rec: Array[int] = status_sys.process_turn_end_recovery(u, data_db, rng)
 				if not rec.is_empty():
 					_emit_log("status_recovered", {"unit_id": u.unit_id, "recovered": rec})
+			if u.is_alive():
+				var turn_end_mods: Dictionary = skill_engine.evaluate_phase(u, "on_turn_end", data_db, {"data_db": data_db})
+				var te_scalars: Dictionary = turn_end_mods.get("scalars", {}) as Dictionary
+				var regen_amt: int = int(round(float(te_scalars.get("turn_hp_regen", 0.0))))
+				if regen_amt > 0:
+					var actual_heal: int = u.heal(regen_amt)
+					if actual_heal > 0:
+						_emit_log("turn_hp_regen", {"unit_id": u.unit_id, "heal": actual_heal})
+				var te_barriers: Dictionary = turn_end_mods.get("barrier_stack_grant", {}) as Dictionary
+				for b_raw: Variant in te_barriers.keys():
+					var b_stacks: int = int(te_barriers[b_raw])
+					if b_stacks > 0:
+						var total_b: int = status_sys.add_barrier(u, String(b_raw), b_stacks)
+						_emit_log("barrier_added", {"actor_id": u.unit_id, "target_id": u.unit_id, "barrier_type": String(b_raw), "stacks": total_b})
 
 		if summon_unit != null and summon_unit.is_unsummoned:
 			unsummon_ally()
@@ -568,53 +675,93 @@ func _execute_unit_command(actor: CombatUnit, cmd: Dictionary) -> Dictionary:
 			return {"actor_id": actor.unit_id, "action": action, "success": false}
 
 
-func _exec_physical_attack(actor: CombatUnit, cmd: Dictionary, is_ambush_cmd: bool) -> Dictionary:
+func _exec_physical_attack(
+	actor: CombatUnit,
+	cmd: Dictionary,
+	is_ambush_cmd: bool,
+	is_counter: bool = false,
+	extra_attack_depth: int = 0,
+	active_skill_def: Dictionary = {}
+) -> Dictionary:
 	var target: CombatUnit = _resolve_hostile_target(actor, String(cmd.get("target_id", "")))
 	if target == null:
 		return {"actor_id": actor.unit_id, "action": "attack", "success": false, "reason": "no_target"}
 
-	# 혼란(CONFUSE)/매료(CHARM) 시 대상 변조
-	if status_sys.has_status(actor, StatusSystem.StatusId.CHARM):
-		var same_side: Array[CombatUnit] = get_living_allies() if actor.side == CombatUnit.Side.ALLY else get_living_enemies()
-		if not same_side.is_empty():
-			target = same_side[rng.randi() % same_side.size()]
-	elif status_sys.has_status(actor, StatusSystem.StatusId.CONFUSE):
-		var everyone: Array[CombatUnit] = []
-		everyone.append_array(get_living_allies())
-		everyone.append_array(get_living_enemies())
-		if not everyone.is_empty():
-			target = everyone[rng.randi() % everyone.size()]
+	# 혼란(CONFUSE)/매료(CHARM) 시 대상 변조 (반격 제외)
+	if not is_counter:
+		if status_sys.has_status(actor, StatusSystem.StatusId.CHARM):
+			var same_side: Array[CombatUnit] = get_living_allies() if actor.side == CombatUnit.Side.ALLY else get_living_enemies()
+			if not same_side.is_empty():
+				target = same_side[rng.randi() % same_side.size()]
+		elif status_sys.has_status(actor, StatusSystem.StatusId.CONFUSE):
+			var everyone: Array[CombatUnit] = []
+			everyone.append_array(get_living_allies())
+			everyone.append_array(get_living_enemies())
+			if not everyone.is_empty():
+				target = everyone[rng.randi() % everyone.size()]
+
+	var extra_defs: Array[Dictionary] = []
+	if not active_skill_def.is_empty():
+		extra_defs.append(active_skill_def)
+	var atk_ctx: Dictionary = {"target": target, "data_db": data_db}
+
+	# SPEC-11: on_before_attack 페이즈 평가 (명중/타수 보정 및 range_override)
+	var before_mods: Dictionary = skill_engine.evaluate_phase(actor, "on_before_attack", data_db, atk_ctx, extra_defs)
+	var before_scalars: Dictionary = before_mods.get("scalars", {}) as Dictionary
+	var eff_range_override: String = String(before_mods.get("range_override", ""))
 
 	# C01: 사거리 필터 검사 (아군/적 모두 준수, 혼란/매료 예외)
 	var check_range: bool = bool(cmd.get("check_range", true))
-	if check_range and actor.side != target.side and not damage_calc.can_reach_target(actor, target):
+	if check_range and actor.side != target.side and not damage_calc.can_reach_target(actor, target, eff_range_override):
 		_emit_log("out_of_range", {"actor_id": actor.unit_id, "target_id": target.unit_id})
 		return {"actor_id": actor.unit_id, "action": "attack", "target_id": target.unit_id, "success": false, "reason": "out_of_range"}
 
 	var was_hidden: bool = actor.is_hidden
 	var used_ambush: bool = is_ambush_cmd or was_hidden
 
+	var eff_hits: int = maxi(1, actor.get_effective_hits() + int(round(float(before_scalars.get("hits_add", 0.0)))))
+	var eff_hit_bonus: int = int(cmd.get("hit_bonus", 0)) + int(round(float(before_scalars.get("hit_rate_add", 0.0))))
+
 	var hit_res: Dictionary = damage_calc.resolve_physical_hits(
 		actor,
 		target,
-		actor.base_hits,
-		int(cmd.get("hit_bonus", 0)),
+		eff_hits,
+		eff_hit_bonus,
 		actor.base_dmg_min,
 		actor.base_dmg_max,
 		rng
 	)
 	var raw_total: int = int(hit_res.get("total_damage", 0))
+	var hits_landed: int = int(hit_res.get("hits_landed", 0))
 	var elem_id: String = String(cmd.get("element", actor.attack_element))
-	var atk_elem_pct: float = float(actor.element_attack_pct.get(elem_id, 0.0))
-	var tgt_elem_res: float = float(target.element_resists.get(elem_id, 0.0))
-	var race_tier: String = _resolve_best_race_tier(actor, target)
+
+	# SPEC-11: on_damage_calc 페이즈 평가 (물리 배율, 피격 경감, 속성 공·방%, 종족 배가 스텝)
+	var atk_dmg_mods: Dictionary = skill_engine.evaluate_phase(actor, "on_damage_calc", data_db, atk_ctx, extra_defs)
+	var def_dmg_mods: Dictionary = skill_engine.evaluate_phase(target, "on_damage_calc", data_db, {"target": actor, "data_db": data_db})
+	var atk_scalars: Dictionary = atk_dmg_mods.get("scalars", {}) as Dictionary
+	var def_scalars: Dictionary = def_dmg_mods.get("scalars", {}) as Dictionary
+
+	var phys_mult_pct: float = float(atk_scalars.get("phys_dmg_mult_pct", 0.0))
+	var dmg_taken_pct: float = float(def_scalars.get("dmg_taken_mult_pct", 0.0))
+	var atk_elem_pct: float = (
+		float(actor.element_attack_pct.get(elem_id, 0.0))
+		+ float(actor.mod_element_atk_add.get(elem_id, 0.0))
+		+ float((atk_dmg_mods.get("element_atk_add", {}) as Dictionary).get(elem_id, 0.0))
+	)
+	var tgt_elem_res: float = (
+		float(target.element_resists.get(elem_id, 0.0))
+		+ float(target.mod_element_def_add.get(elem_id, 0.0))
+		+ float((def_dmg_mods.get("element_def_add", {}) as Dictionary).get(elem_id, 0.0))
+	)
+	var race_tier: String = _resolve_effective_race_tier(actor, target, atk_dmg_mods.get("race_mult_step", {}) as Dictionary)
 
 	var final_dmg: int = 0
 	var absorbed: bool = false
 	var immune: bool = false
 	if raw_total > 0:
+		var scaled_raw: float = float(raw_total) * maxf(0.0, 1.0 + phys_mult_pct / 100.0) * maxf(0.0, 1.0 + dmg_taken_pct / 100.0)
 		var mult_res: Dictionary = damage_calc.apply_element_and_race_multipliers(
-			float(raw_total),
+			scaled_raw,
 			elem_id,
 			atk_elem_pct,
 			tgt_elem_res,
@@ -629,21 +776,77 @@ func _exec_physical_attack(actor: CombatUnit, cmd: Dictionary, is_ambush_cmd: bo
 			target.take_damage(final_dmg)
 
 	# C08: 기습 공격 실행 후 숨기 상태 해제
-	if was_hidden:
+	if was_hidden and not is_counter:
 		actor.is_hidden = false
+
+	var inflicted_effects: Array[Dictionary] = []
+	var extra_attacks: Array[Dictionary] = []
+	var counter_result: Dictionary = {}
+
+	# SPEC-11: on_after_hit 페이즈 평가 (상태이상/특수공격 부여 + 연격 extra_attack_chance)
+	if hits_landed > 0 and actor.is_alive():
+		var after_mods: Dictionary = skill_engine.evaluate_phase(actor, "on_after_hit", data_db, atk_ctx, extra_defs)
+		var after_scalars: Dictionary = after_mods.get("scalars", {}) as Dictionary
+		if target.is_alive():
+			inflicted_effects = _apply_inflict_modifiers(actor, target, after_mods.get("status_inflict_add", {}) as Dictionary)
+
+		# 연격(extra_attack_chance): 반격 중 제외 & 라운드당 MAX_EXTRA_ATTACKS 상한 엄수
+		if not is_counter and target.is_alive() and actor.is_alive():
+			var used_extras: int = int(_round_extra_attacks.get(actor.unit_id, 0))
+			var extra_chance: float = clampf(float(after_scalars.get("extra_attack_chance", 0.0)), 0.0, 100.0)
+			if extra_chance > 0.0 and used_extras < SkillModifierEngine.MAX_EXTRA_ATTACKS and extra_attack_depth < SkillModifierEngine.MAX_EXTRA_ATTACKS:
+				if extra_chance >= 100.0 or (rng.randf() * 100.0) < extra_chance:
+					_round_extra_attacks[actor.unit_id] = used_extras + 1
+					_emit_log("extra_attack", {"actor_id": actor.unit_id, "target_id": target.unit_id, "depth": extra_attack_depth + 1})
+					var follow_cmd: Dictionary = {
+						"action": "attack",
+						"target_id": target.unit_id,
+						"check_range": check_range,
+						"hit_bonus": int(cmd.get("hit_bonus", 0)),
+					}
+					var ex_res: Dictionary = _exec_physical_attack(actor, follow_cmd, false, false, extra_attack_depth + 1)
+					extra_attacks.append(ex_res)
+					if ex_res.has("extra_attacks") and ex_res["extra_attacks"] is Array:
+						for nested: Variant in (ex_res["extra_attacks"] as Array):
+							if nested is Dictionary:
+								extra_attacks.append(nested as Dictionary)
+
+	# SPEC-11: on_receive_hit 페이즈 평가 (생존 + 사거리 충족 시 반격 1회, 재반격 금지)
+	if hits_landed > 0 and not is_counter and target.is_alive() and actor.is_alive() and actor.side != target.side:
+		var recv_mods: Dictionary = skill_engine.evaluate_phase(target, "on_receive_hit", data_db, {"target": actor, "data_db": data_db})
+		var recv_scalars: Dictionary = recv_mods.get("scalars", {}) as Dictionary
+		var counter_chance: float = clampf(float(recv_scalars.get("counter_attack_chance", 0.0)), 0.0, 100.0)
+		var counter_range_override: String = String(recv_mods.get("range_override", ""))
+		if counter_chance > 0.0 and damage_calc.can_reach_target(target, actor, counter_range_override):
+			if counter_chance >= 100.0 or (rng.randf() * 100.0) < counter_chance:
+				_emit_log("counter_attack", {"actor_id": target.unit_id, "target_id": actor.unit_id})
+				counter_result = _exec_physical_attack(
+					target,
+					{"action": "attack", "target_id": actor.unit_id, "check_range": true},
+					false,
+					true,
+					0
+				)
 
 	var res: Dictionary = {
 		"actor_id": actor.unit_id,
 		"target_id": target.unit_id,
-		"action": "ambush" if used_ambush else "attack",
-		"ambush_bonus_applied": was_hidden,
+		"action": "counter" if is_counter else ("ambush" if used_ambush else "attack"),
+		"is_counter": is_counter,
+		"ambush_bonus_applied": was_hidden and not is_counter,
 		"hits_attempted": int(hit_res["hits_attempted"]),
-		"hits_landed": int(hit_res["hits_landed"]),
+		"hits_landed": hits_landed,
 		"damage": final_dmg,
 		"absorbed": absorbed,
 		"immune": immune,
+		"race_tier": race_tier,
+		"phys_dmg_mult_pct": phys_mult_pct,
+		"dmg_taken_mult_pct": dmg_taken_pct,
+		"inflicted_effects": inflicted_effects,
+		"extra_attacks": extra_attacks,
+		"counter_attack": counter_result,
 		"target_alive": target.is_alive(),
-		"success": int(hit_res["hits_landed"]) > 0,
+		"success": hits_landed > 0,
 	}
 	_emit_log("physical_attack", res)
 	return res
@@ -686,16 +889,36 @@ func _exec_steal(actor: CombatUnit, cmd: Dictionary) -> Dictionary:
 
 
 func _exec_skill(actor: CombatUnit, cmd: Dictionary) -> Dictionary:
+	var skill_id: String = String(cmd.get("skill_id", ""))
+	if not skill_id.is_empty() and data_db != null and data_db.is_loaded():
+		return _exec_data_skill(actor, skill_id, cmd)
+
 	var elem_id: String = String(cmd.get("element", "fire"))
 	var power: float = float(cmd.get("power", 12.0))
 	var target: CombatUnit = _resolve_hostile_target(actor, String(cmd.get("target_id", "")))
 	if target == null:
 		return {"actor_id": actor.unit_id, "action": "skill", "success": false}
 
-	var atk_elem_pct: float = float(actor.element_attack_pct.get(elem_id, 0.0))
-	var tgt_elem_res: float = float(target.element_resists.get(elem_id, 0.0))
-	var race_tier: String = _resolve_best_race_tier(actor, target)
-	var mult_res: Dictionary = damage_calc.apply_element_and_race_multipliers(power, elem_id, atk_elem_pct, tgt_elem_res, race_tier)
+	var atk_dmg_mods: Dictionary = skill_engine.evaluate_phase(actor, "on_damage_calc", data_db, {"target": target, "data_db": data_db})
+	var def_dmg_mods: Dictionary = skill_engine.evaluate_phase(target, "on_damage_calc", data_db, {"target": actor, "data_db": data_db})
+	var atk_scalars: Dictionary = atk_dmg_mods.get("scalars", {}) as Dictionary
+	var def_scalars: Dictionary = def_dmg_mods.get("scalars", {}) as Dictionary
+	var spell_mult_pct: float = float(atk_scalars.get("spell_dmg_mult_pct", 0.0))
+	var dmg_taken_pct: float = float(def_scalars.get("dmg_taken_mult_pct", 0.0))
+
+	var atk_elem_pct: float = (
+		float(actor.element_attack_pct.get(elem_id, 0.0))
+		+ float(actor.mod_element_atk_add.get(elem_id, 0.0))
+		+ float((atk_dmg_mods.get("element_atk_add", {}) as Dictionary).get(elem_id, 0.0))
+	)
+	var tgt_elem_res: float = (
+		float(target.element_resists.get(elem_id, 0.0))
+		+ float(target.mod_element_def_add.get(elem_id, 0.0))
+		+ float((def_dmg_mods.get("element_def_add", {}) as Dictionary).get(elem_id, 0.0))
+	)
+	var race_tier: String = _resolve_effective_race_tier(actor, target, atk_dmg_mods.get("race_mult_step", {}) as Dictionary)
+	var scaled_power: float = power * maxf(0.0, 1.0 + spell_mult_pct / 100.0) * maxf(0.0, 1.0 + dmg_taken_pct / 100.0)
+	var mult_res: Dictionary = damage_calc.apply_element_and_race_multipliers(scaled_power, elem_id, atk_elem_pct, tgt_elem_res, race_tier)
 
 	var dmg: int = int(mult_res["damage"])
 	if bool(mult_res["absorbed"]) and dmg < 0:
@@ -717,6 +940,221 @@ func _exec_skill(actor: CombatUnit, cmd: Dictionary) -> Dictionary:
 	return res
 
 
+## SPEC-11: skills.json 기반 ACTIVE 스킬 범용 실행기 (고유명사 하드코딩 없음)
+func execute_active_skill_for_unit(actor: CombatUnit, skill_id: String, preferred_target_id: String = "") -> Dictionary:
+	return _exec_data_skill(actor, skill_id, {"action": "skill", "skill_id": skill_id, "target_id": preferred_target_id})
+
+
+func _exec_data_skill(actor: CombatUnit, skill_id: String, cmd: Dictionary) -> Dictionary:
+	if actor == null or not actor.is_alive() or data_db == null or not data_db.is_loaded():
+		return {"actor_id": actor.unit_id if actor != null else "", "action": "skill", "skill_id": skill_id, "success": false, "reason": "invalid_context"}
+
+	var sk_def: Dictionary = data_db.get_skill(skill_id)
+	if sk_def.is_empty():
+		return {"actor_id": actor.unit_id, "action": "skill", "skill_id": skill_id, "success": false, "reason": "unknown_skill"}
+
+	var target_scope: String = String(sk_def.get("target_scope", "self"))
+	var preferred_tid: String = String(cmd.get("target_id", ""))
+	var primary_target: CombatUnit = null
+	if target_scope in ["enemy_single", "enemy_all", "enemy_group"]:
+		primary_target = _resolve_hostile_target(actor, preferred_tid)
+	elif target_scope == "ally_single":
+		primary_target = _resolve_ally_target(actor, preferred_tid)
+	else:
+		primary_target = actor
+
+	var eval_ctx: Dictionary = {"target": primary_target, "data_db": data_db}
+	var conds: Array = sk_def.get("conditions", []) as Array if sk_def.get("conditions", null) is Array else []
+	if not skill_engine.evaluate_conditions(conds, actor, eval_ctx):
+		return {"actor_id": actor.unit_id, "action": "skill", "skill_id": skill_id, "success": false, "reason": "condition_unmet"}
+
+	if not skill_engine.can_pay_cost(actor, sk_def):
+		_emit_log("skill_cost_failed", {"actor_id": actor.unit_id, "skill_id": skill_id})
+		return {"actor_id": actor.unit_id, "action": "skill", "skill_id": skill_id, "success": false, "reason": "cost_unmet"}
+
+	var cost_type: String = String((sk_def.get("cost", {}) as Dictionary).get("type", "none"))
+	if not skill_engine.pay_cost(actor, sk_def, data_db):
+		return {"actor_id": actor.unit_id, "action": "skill", "skill_id": skill_id, "success": false, "reason": "cost_unmet"}
+	if cost_type == "level_drain":
+		skill_engine.sync_unit_skills(actor, data_db)
+		refresh_unit_stat_modifiers(actor)
+
+	var sk_mods: Dictionary = skill_engine.evaluate_skill_modifiers(actor, sk_def, eval_ctx)
+	var scalars: Dictionary = sk_mods.get("scalars", {}) as Dictionary
+	var barrier_grants: Dictionary = sk_mods.get("barrier_stack_grant", {}) as Dictionary
+	var status_inflicts: Dictionary = sk_mods.get("status_inflict_add", {}) as Dictionary
+
+	var res: Dictionary = {
+		"actor_id": actor.unit_id,
+		"action": "skill",
+		"skill_id": skill_id,
+		"target_scope": target_scope,
+		"cost_paid": true,
+		"damage": 0,
+		"heal": 0,
+		"barriers_granted": {},
+		"inflicted_effects": [],
+		"success": true,
+	}
+
+	# 1. 방어 장벽 부여 (barrier_stack_grant)
+	if not barrier_grants.is_empty():
+		var b_targets: Array[CombatUnit] = _resolve_scope_targets(actor, target_scope, preferred_tid)
+		for bt: CombatUnit in b_targets:
+			for b_raw: Variant in barrier_grants.keys():
+				var b_type: String = String(b_raw)
+				var b_stacks: int = int(barrier_grants[b_raw])
+				if b_stacks > 0:
+					var total_b: int = status_sys.add_barrier(bt, b_type, b_stacks)
+					(res["barriers_granted"] as Dictionary)[b_type] = total_b
+					_emit_log("barrier_added", {"actor_id": actor.unit_id, "target_id": bt.unit_id, "barrier_type": b_type, "stacks": total_b})
+
+	# 2. HP 회복 (turn_hp_regen on ACTIVE skill)
+	var heal_val: int = int(round(float(scalars.get("turn_hp_regen", 0.0))))
+	if heal_val > 0:
+		var h_targets: Array[CombatUnit] = _resolve_scope_targets(actor, target_scope, preferred_tid)
+		var total_healed: int = 0
+		for ht: CombatUnit in h_targets:
+			total_healed += ht.heal(heal_val)
+		res["heal"] = total_healed
+
+	# 3. AC 버프 (ac_add on ACTIVE skill)
+	var ac_delta: float = float(scalars.get("ac_add", 0.0))
+	if not is_zero_approx(ac_delta):
+		var buff_targets: Array[CombatUnit] = _resolve_scope_targets(actor, target_scope, preferred_tid)
+		for bt: CombatUnit in buff_targets:
+			status_sys.apply_buff(bt, "ac", ac_delta, -20.0 if ac_delta < 0.0 else 20.0)
+
+	# 4. 물리 공격형 액티브 스킬 (phys_dmg_mult_pct / hits_add / hit_rate_add)
+	var is_hostile_scope: bool = target_scope in ["enemy_single", "enemy_all", "enemy_group"]
+	var has_phys_op: bool = scalars.has("phys_dmg_mult_pct") or scalars.has("hits_add") or scalars.has("hit_rate_add")
+	if is_hostile_scope and has_phys_op:
+		var targets: Array[CombatUnit] = _resolve_scope_targets(actor, target_scope, preferred_tid)
+		var total_dmg: int = 0
+		var attack_results: Array[Dictionary] = []
+		for tgt: CombatUnit in targets:
+			if not tgt.is_alive():
+				continue
+			var atk_cmd: Dictionary = cmd.duplicate(true)
+			atk_cmd["target_id"] = tgt.unit_id
+			var atk_res: Dictionary = _exec_physical_attack(actor, atk_cmd, false, false, 0, sk_def)
+			attack_results.append(atk_res)
+			total_dmg += int(atk_res.get("damage", 0))
+			res["target_id"] = tgt.unit_id
+		res["damage"] = total_dmg
+		res["attack_results"] = attack_results
+		if not attack_results.is_empty():
+			res["hits_landed"] = int(attack_results[0].get("hits_landed", 0))
+			res["inflicted_effects"] = attack_results[0].get("inflicted_effects", [])
+	elif is_hostile_scope and (scalars.has("spell_dmg_mult_pct") or not (sk_mods.get("element_atk_add", {}) as Dictionary).is_empty()):
+		# 주문 피해형 액티브 스킬
+		var targets: Array[CombatUnit] = _resolve_scope_targets(actor, target_scope, preferred_tid)
+		var base_power: float = float(cmd.get("power", 12.0))
+		var elem_id: String = String(cmd.get("element", "fire"))
+		var elem_adds: Dictionary = sk_mods.get("element_atk_add", {}) as Dictionary
+		if not elem_adds.is_empty():
+			elem_id = String(elem_adds.keys()[0])
+		var total_sp_dmg: int = 0
+		for tgt: CombatUnit in targets:
+			if not tgt.is_alive():
+				continue
+			var sp_atk_mods: Dictionary = skill_engine.evaluate_phase(actor, "on_damage_calc", data_db, {"target": tgt, "data_db": data_db}, [sk_def])
+			var sp_def_mods: Dictionary = skill_engine.evaluate_phase(tgt, "on_damage_calc", data_db, {"target": actor, "data_db": data_db})
+			var sp_mult: float = float((sp_atk_mods.get("scalars", {}) as Dictionary).get("spell_dmg_mult_pct", 0.0))
+			var dt_mult: float = float((sp_def_mods.get("scalars", {}) as Dictionary).get("dmg_taken_mult_pct", 0.0))
+			var ea_pct: float = float(actor.element_attack_pct.get(elem_id, 0.0)) + float(actor.mod_element_atk_add.get(elem_id, 0.0)) + float((sp_atk_mods.get("element_atk_add", {}) as Dictionary).get(elem_id, 0.0))
+			var ed_pct: float = float(tgt.element_resists.get(elem_id, 0.0)) + float(tgt.mod_element_def_add.get(elem_id, 0.0)) + float((sp_def_mods.get("element_def_add", {}) as Dictionary).get(elem_id, 0.0))
+			var r_tier: String = _resolve_effective_race_tier(actor, tgt, sp_atk_mods.get("race_mult_step", {}) as Dictionary)
+			var m_res: Dictionary = damage_calc.apply_element_and_race_multipliers(
+				base_power * maxf(0.0, 1.0 + sp_mult / 100.0) * maxf(0.0, 1.0 + dt_mult / 100.0),
+				elem_id,
+				ea_pct,
+				ed_pct,
+				r_tier
+			)
+			var d_amt: int = int(m_res["damage"])
+			if bool(m_res["absorbed"]) and d_amt < 0:
+				tgt.heal(-d_amt)
+			elif d_amt > 0:
+				tgt.take_damage(d_amt)
+			total_sp_dmg += d_amt
+			res["target_id"] = tgt.unit_id
+		res["damage"] = total_sp_dmg
+	elif is_hostile_scope and not status_inflicts.is_empty():
+		var targets: Array[CombatUnit] = _resolve_scope_targets(actor, target_scope, preferred_tid)
+		var all_inf: Array[Dictionary] = []
+		for tgt: CombatUnit in targets:
+			if tgt.is_alive():
+				all_inf.append_array(_apply_inflict_modifiers(actor, tgt, status_inflicts))
+		res["inflicted_effects"] = all_inf
+
+	_emit_log("active_skill", res)
+	return res
+
+
+func _resolve_scope_targets(actor: CombatUnit, scope: String, preferred_tid: String) -> Array[CombatUnit]:
+	var out: Array[CombatUnit] = []
+	match scope:
+		"self":
+			out.append(actor)
+		"ally_single":
+			out.append(_resolve_ally_target(actor, preferred_tid))
+		"ally_all":
+			out = get_living_allies() if actor.side == CombatUnit.Side.ALLY else get_living_enemies()
+		"enemy_single":
+			var t: CombatUnit = _resolve_hostile_target(actor, preferred_tid)
+			if t != null:
+				out.append(t)
+		"enemy_all":
+			out = get_living_enemies() if actor.side == CombatUnit.Side.ALLY else get_living_allies()
+		"enemy_group":
+			var t_grp: CombatUnit = _resolve_hostile_target(actor, preferred_tid)
+			if t_grp != null:
+				var pool: Array[CombatUnit] = get_living_enemies() if actor.side == CombatUnit.Side.ALLY else get_living_allies()
+				for u: CombatUnit in pool:
+					if u.group_index == t_grp.group_index:
+						out.append(u)
+		_:
+			out.append(actor)
+	return out
+
+
+func _apply_inflict_modifiers(actor: CombatUnit, target: CombatUnit, inflict_map: Dictionary) -> Array[Dictionary]:
+	var triggered_list: Array[Dictionary] = []
+	if target == null or not target.is_alive() or inflict_map.is_empty():
+		return triggered_list
+
+	for eff_raw: Variant in inflict_map.keys():
+		if not target.is_alive():
+			break
+		var eff_id: String = String(eff_raw).to_lower()
+		var chance: float = float(inflict_map[eff_raw])
+		if chance <= 0.0:
+			continue
+		if eff_id in ["instant_death", "behead", "level_drain", "breath"]:
+			var sp_res: Dictionary = status_sys.resolve_special_attack(actor, target, eff_id, chance, data_db, rng)
+			if bool(sp_res.get("triggered", false)) or bool(sp_res.get("blocked_by_barrier", false)):
+				triggered_list.append(sp_res)
+				_emit_log("special_attack", sp_res)
+				if eff_id == "level_drain" and bool(sp_res.get("triggered", false)):
+					skill_engine.sync_unit_skills(target, data_db)
+					refresh_unit_stat_modifiers(target)
+		else:
+			var st_id: int = StatusSystem.get_status_id_from_key(eff_id)
+			if st_id >= 0:
+				var ok: bool = status_sys.apply_status(target, st_id as StatusSystem.StatusId, chance, rng)
+				if ok:
+					var st_ev: Dictionary = {
+						"effect_id": eff_id,
+						"status_id": st_id,
+						"target_id": target.unit_id,
+						"triggered": true,
+					}
+					triggered_list.append(st_ev)
+					_emit_log("status_inflicted", st_ev)
+	return triggered_list
+
+
 func _end_combat(final_outcome: String) -> void:
 	if not is_active:
 		return
@@ -727,9 +1165,10 @@ func _end_combat(final_outcome: String) -> void:
 	if summon_unit != null:
 		unsummon_ally()
 
-	# C06: 전투 종료 시 버프/디버프 초기화 & 파티원 상태 동기화
+	# C06/S07: 전투 종료 시 버프/디버프 및 전투당 스킬 사용 횟수 초기화 & 파티원 상태 동기화
 	for u: CombatUnit in ally_units:
 		status_sys.clear_all_buffs(u)
+		u.skill_battle_uses.clear()
 		u.is_hidden = false
 		u.is_guarding = false
 		u.sync_to_character()
@@ -803,6 +1242,22 @@ func _resolve_best_race_tier(attacker: CombatUnit, target: CombatUnit) -> String
 				best_mult = mult
 				best_tier = tier
 	return best_tier
+
+
+## SPEC-11: 기본 종족 배가 등급에 on_stat_calc + on_damage_calc의 race_mult_step 스텝을 가산한다.
+func _resolve_effective_race_tier(attacker: CombatUnit, target: CombatUnit, phase_steps: Dictionary) -> String:
+	var base_tier: String = _resolve_best_race_tier(attacker, target)
+	var total_steps: int = int(attacker.mod_race_mult_step.get("all", 0)) + int(phase_steps.get("all", 0))
+	var max_tag_step: int = 0
+	for tag: String in target.race_tags:
+		var t_key: String = tag.to_lower()
+		var s: int = int(attacker.mod_race_mult_step.get(t_key, 0)) + int(phase_steps.get(t_key, 0))
+		if s > max_tag_step:
+			max_tag_step = s
+	total_steps += max_tag_step
+	if total_steps == 0:
+		return base_tier
+	return SkillModifierEngine.step_race_tier(base_tier, total_steps)
 
 
 func _default_priority_for_action(action: String) -> int:

@@ -11,3 +11,23 @@ SKILL_PHYS_MASTERY_NAME,물리 숙련,Physical Mastery
 SKILL_PHYS_MASTERY_DESC,레벨에 비례해 물리 공격력을 강화하는 패시브 기술.,Passive skill that increases physical attack scaling with level.
 SKILL_BASIC_STRIKE_NAME,기본 강격,Basic Strike
 SKILL_BASIC_STRIKE_DESC,적 1체에게 안정적인 물리 타격을 가한다.,Deals a steady physical strike to 1 enemy.
+SKILL_IRON_BARRIER_NAME,철벽 결계,Iron Barrier
+SKILL_IRON_BARRIER_DESC,전투 개시 시 드레인 방어 장벽 스택을 1 얻는다.,Grants 1 drain barrier stack at the start of battle.
+SKILL_DOUBLE_STRIKE_NAME,연격,Double Strike
+SKILL_DOUBLE_STRIKE_DESC,전열에서 공격 명중 시 확률적으로 추가 타격을 가한다.,Chance to perform an extra physical attack after hitting from the front row.
+SKILL_COUNTER_STANCE_NAME,반격 태세,Counter Stance
+SKILL_COUNTER_STANCE_DESC,전열에서 피격 시 생존 상태라면 확률적으로 반격한다.,Chance to counter-attack when hit in the front row while alive.
+SKILL_VITAL_REGEN_NAME,생명 재생,Vital Regeneration
+SKILL_VITAL_REGEN_DESC,HP가 80% 이하일 때 턴 종료 시 VIT 비례 HP를 회복한다.,Regenerates HP scaled by VIT at turn end when HP is at or below 80%.
+SKILL_BLOOD_SLASH_NAME,혈참,Blood Slash
+SKILL_BLOOD_SLASH_DESC,HP를 소모해 강력한 선제 물리 일격과 맹독을 가한다.,Consumes HP to deliver a quick heavy slash with a chance to inflict poison.
+SKILL_AEGIS_WARD_NAME,수호 장막,Aegis Ward
+SKILL_AEGIS_WARD_DESC,브레스 공격을 1회 무효화하는 방어 장벽 스택을 부여한다.,Grants 1 breath barrier stack that blocks a breath attack.
+SKILL_SHADOW_CRAFT_NAME,그림자 술법,Shadow Craft
+SKILL_SHADOW_CRAFT_DESC,전투 중 숨기와 훔치기 커맨드를 해금한다.,Unlocks the Hide and Steal combat commands.
+SKILL_INNOCENT_GRACE_NAME,순수의 가호,Innocent Grace
+SKILL_INNOCENT_GRACE_DESC,무전직 상태에서 AC와 모든 상태이상 내성이 강화된다.,Improves AC and all status resistances while innocent (no class changes).
+SKILL_LONG_REACH_NAME,장거리 사격,Long Reach
+SKILL_LONG_REACH_DESC,후열에서 공격 시 무기 사거리를 L로 확장한다.,Extends weapon range to L when attacking from the back row.
+SKILL_BEAST_SLAYER_NAME,야수 사냥꾼,Beast Slayer
+SKILL_BEAST_SLAYER_DESC,야수 종족 대상 공격 시 종족 배가 단계를 1단계 상향한다.,Raises the race damage multiplier tier by 1 step against beast enemies.

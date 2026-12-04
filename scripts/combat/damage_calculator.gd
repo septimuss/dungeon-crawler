@@ -23,11 +23,11 @@ const AMBUSH_HIT_BONUS: int = 8
 const AMBUSH_DAMAGE_MULT: float = 1.5
 
 
-## C01: 사거리 S/M/L 전열·후열 공격 가능 여부 판정
-func can_reach_target(attacker: CombatUnit, target: CombatUnit) -> bool:
+## C01: 사거리 S/M/L 전열·후열 공격 가능 여부 판정 (SPEC-11 range_override 반영)
+func can_reach_target(attacker: CombatUnit, target: CombatUnit, range_override: String = "") -> bool:
 	if attacker == null or target == null:
 		return false
-	var range_tag: String = attacker.weapon_range.to_upper()
+	var range_tag: String = attacker.get_effective_range(range_override)
 	match range_tag:
 		"L":
 			return true
@@ -48,7 +48,7 @@ func calc_hit_chance_pct(attacker: CombatUnit, target: CombatUnit, hit_bonus: in
 	var eff_ac: int = target.get_effective_ac()
 	var eff_hit: int = (
 		hit_bonus
-		+ attacker.hit_bonus
+		+ attacker.get_effective_hit_bonus()
 		+ int(round(attacker.get_buff_value("hit")))
 		+ int(attacker.level / 2)
 		+ (AMBUSH_HIT_BONUS if attacker.is_hidden else 0)

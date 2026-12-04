@@ -18,6 +18,24 @@ enum UnitKind {
 
 const DEAD_STATUS_KEY: int = 8 # StatusSystem.StatusId.DEAD 와 일치
 
+const STATUS_NAME_TO_ID: Dictionary = {
+	"sleep": 0,
+	"poison": 1,
+	"paralyze": 2,
+	"silence": 3,
+	"confuse": 4,
+	"charm": 5,
+	"petrify": 6,
+	"fear": 7,
+	"dead": 8,
+}
+
+const RANGE_RANK: Dictionary = {
+	"S": 0,
+	"M": 1,
+	"L": 2,
+}
+
 var unit_id: String = ""
 var display_name: String = ""
 var side: CombatUnit.Side = CombatUnit.Side.ALLY
@@ -62,6 +80,19 @@ var barriers: Dictionary = {
 
 var stealable_items: Array[Dictionary] = []
 var equipment_unlocked: bool = false
+
+# SPEC-11: 스킬 모디파이어 엔진 연동 상태 및 on_stat_calc 파생 보정치
+var skill_ids: Array[String] = []
+var skill_battle_uses: Dictionary = {} # skill_id -> int (전투 종료 시 초기화)
+var unlocked_commands: Array[String] = []
+var mod_ac_add: int = 0
+var mod_hits_add: int = 0
+var mod_hit_rate_add: int = 0
+var mod_resist_add: Dictionary = {}      # status_or_special_id | "all" -> float
+var mod_element_atk_add: Dictionary = {} # element_id -> float
+var mod_element_def_add: Dictionary = {} # element_id -> float
+var mod_race_mult_step: Dictionary = {}  # race_tag | "all" -> int
+var mod_range_override: String = ""
 
 
 static func from_character(ch: CharacterData, slot_idx: int, data_db: DataDB = null) -> CombatUnit:
@@ -221,6 +252,39 @@ func can_act() -> bool:
 	return true
 
 
+func get_stat(stat_id: String) -> int:
+	if source_character != null:
+		return source_character.get_stat(stat_id)
+	var m_stats: Variant = monster_def.get("stats", null)
+	if m_stats is Dictionary and (m_stats as Dictionary).has(stat_id):
+		return int((m_stats as Dictionary)[stat_id])
+	match stat_id:
+		"agi":
+			return agi
+		"luc":
+			return luc
+		"str":
+			return base_dmg_max
+		"vit":
+			return maxi(1, int(mhp / 4))
+		_:
+			return 0
+
+
+func has_status(status_key_or_id: Variant) -> bool:
+	if status_key_or_id is int:
+		return status_effects.has(int(status_key_or_id))
+	var key_str: String = String(status_key_or_id).to_lower()
+	if key_str == "any":
+		for raw_k: Variant in status_effects.keys():
+			if int(raw_k) != DEAD_STATUS_KEY:
+				return true
+		return false
+	if STATUS_NAME_TO_ID.has(key_str):
+		return status_effects.has(int(STATUS_NAME_TO_ID[key_str]))
+	return false
+
+
 func get_buff_value(buff_id: String) -> float:
 	if not buffs.has(buff_id):
 		return 0.0
@@ -231,11 +295,62 @@ func get_buff_value(buff_id: String) -> float:
 
 
 func get_effective_ac() -> int:
-	return ac + int(round(get_buff_value("ac")))
+	return ac + mod_ac_add + int(round(get_buff_value("ac")))
 
 
 func get_effective_agi() -> int:
 	return maxi(1, agi + int(round(get_buff_value("agi"))))
+
+
+func get_effective_hits() -> int:
+	return maxi(1, base_hits + mod_hits_add)
+
+
+func get_effective_hit_bonus() -> int:
+	return hit_bonus + mod_hit_rate_add
+
+
+func get_effective_range(extra_override: String = "") -> String:
+	var best: String = weapon_range.to_upper()
+	if not RANGE_RANK.has(best):
+		best = "S"
+	for cand_raw: String in [mod_range_override, extra_override]:
+		var cand: String = cand_raw.to_upper()
+		if RANGE_RANK.has(cand) and int(RANGE_RANK[cand]) > int(RANGE_RANK[best]):
+			best = cand
+	return best
+
+
+func get_effective_status_resist(status_key: String) -> float:
+	var k: String = status_key.to_lower()
+	return (
+		float(status_resists.get(k, 0.0))
+		+ float(mod_resist_add.get(k, 0.0))
+		+ float(mod_resist_add.get("all", 0.0))
+		+ get_buff_value("status_resist")
+	)
+
+
+func get_effective_special_resist(special_type: String) -> float:
+	var k: String = special_type.to_lower()
+	return (
+		float(special_resists.get(k, 0.0))
+		+ float(mod_resist_add.get(k, 0.0))
+		+ float(mod_resist_add.get("all", 0.0))
+	)
+
+
+func reset_battle_skill_state() -> void:
+	skill_battle_uses.clear()
+	unlocked_commands.clear()
+	mod_ac_add = 0
+	mod_hits_add = 0
+	mod_hit_rate_add = 0
+	mod_resist_add.clear()
+	mod_element_atk_add.clear()
+	mod_element_def_add.clear()
+	mod_race_mult_step.clear()
+	mod_range_override = ""
 
 
 func get_allowed_commands() -> Array[String]:

@@ -203,6 +203,17 @@ COMBAT_LOG_BARRIER_BLOCK,{target}의 장벽이 {type}을(를) 막았습니다!,{
 COMBAT_LOG_SUMMON_JOIN,소환수 {name}이(가) 전장에 합류했습니다!,Summoned {name} joined the battle!
 COMBAT_LOG_SUMMON_GONE,소환수 {name}이(가) 소멸했습니다.,Summoned {name} vanished.
 COMBAT_LOG_WIPE_RESTORE,파티가 전멸했습니다. 던전 진입 직전 상태로 복원합니다.,Party wiped out. Restoring pre-entry snapshot.
+COMBAT_LOG_EXTRA_ATTACK,{actor}의 연격 발동!,{actor}'s Extra Attack triggers!
+COMBAT_LOG_COUNTER_ATTACK,{actor}의 반격!,{actor} counter-attacks!
+COMBAT_LOG_HP_REGEN,{actor}의 HP가 {heal} 재생되었습니다.,{actor} regenerates {heal} HP.
+COMBAT_LOG_SKILL_COST_FAIL,{actor}의 {skill} 비용이 부족합니다.,{actor} cannot pay the cost for {skill}.
+UI_SKILL_COST_UNAVAILABLE,사용 조건 또는 비용이 부족합니다. (Space: 돌아가기),Skill cost or condition not met. (Space: Back)
+UI_SKILL_COST_USES,잔여 {rem}/{max},Uses {rem}/{max}
+UI_SKILL_COST_HP,HP {value},HP {value}
+UI_SKILL_COST_HP_PCT,HP {value}%,HP {value}%
+UI_SKILL_COST_LV,Lv -{value},Lv -{value}
+UI_SKILL_COST_SLOT,슬롯 {tier}단,Tier {tier} Slot
+UI_SKILL_COST_FREE,무소모,Free
 EVENT_ENTER_FLOOR,{floor}에 입장했습니다.,Entered {floor}.
 EVENT_DOOR_OPEN,문을 열고 지나갑니다.,Opened the door and passed through.
 EVENT_STAIRS_MOVE,계단을 이용해 {floor}(으)로 이동했습니다.,Used the stairs to reach {floor}.
