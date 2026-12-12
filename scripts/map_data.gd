@@ -231,10 +231,22 @@ const FLOORS: Dictionary = {
 				"type": "message",
 				"trigger": "on_interact",
 				"once": false,
+				"prop_scene": "res://assets/models/forest/event_flower.glb",
+				"prop_fallback": "glow_flower",
+				"prop_offset": Vector3(0.42, 0.0, -0.38),
+				"prop_light_color": Color(0.360784, 0.882353, 0.901961, 1.0),
+				"prop_light_energy": 0.85,
+				"prop_light_range": 3.2,
 				"data": {
 					"text": "EVENT_EMERALD_FOREST_F1_PLAQUE",
 				},
 			},
+		},
+		"surface_tags": {
+			Vector2i(8, 3): "swamp",
+			Vector2i(9, 3): "swamp",
+			Vector2i(10, 3): "swamp",
+			Vector2i(10, 4): "swamp",
 		},
 	},
 }
@@ -311,6 +323,21 @@ static func get_event(floor_id: int, grid_pos: Vector2i) -> Dictionary:
 	if events.has(grid_pos):
 		return events[grid_pos]
 	return {}
+
+
+static func get_floor_surface_tags(floor_id: int) -> Dictionary:
+	var data: Dictionary = get_floor_data(floor_id)
+	var raw: Variant = data.get("surface_tags", {})
+	return raw as Dictionary if raw is Dictionary else {}
+
+
+static func get_surface_tag(grid_pos: Vector2i, floor_id: int = START_FLOOR) -> String:
+	var tags: Dictionary = get_floor_surface_tags(floor_id)
+	if tags.has(grid_pos):
+		var tag_str: String = String(tags[grid_pos]).strip_edges()
+		if not tag_str.is_empty():
+			return tag_str
+	return "default"
 
 
 static func is_in_bounds(grid_pos: Vector2i) -> bool:

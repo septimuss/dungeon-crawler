@@ -1,0 +1,4 @@
+# Put raw external/AI 3D .glb assets (prefixed with bank*, tree*, corner*, prop*, event*) here.
+# Run:
+#   "D:\Blender Foundation\Blender 5.3\blender.exe" -b --factory-startup -P tools/blender/normalize_raw_glb.py -- --input tools/blender/raw --output assets/models/forest
+# Note: Large raw source .glb files should stay untracked (ignored via .gitignore if added locally).

@@ -164,7 +164,17 @@ func _apply_world_environment(biome: Dictionary, is_outdoor: bool) -> void:
 	env.fog_depth_end = float(biome.get("fog_depth_end", 13.0))
 	env.fog_sky_affect = float(biome.get("fog_sky_affect", 0.25 if is_outdoor else 1.0))
 
-	# 단일 WorldEnvironment HDR Glow 설정 (UI 텍스트 번짐 방지 임계값 1.05)
+	# 단일 WorldEnvironment SSAO 설정 (Forward+ 벽 굴곡·뿌리·바닥 이음새 입체 음영)
+	var ssao_on: bool = bool(biome.get("ssao_enabled", false))
+	env.ssao_enabled = ssao_on
+	if ssao_on:
+		env.ssao_radius = float(biome.get("ssao_radius", 0.85 if is_outdoor else 0.70))
+		env.ssao_intensity = float(biome.get("ssao_intensity", 1.6 if is_outdoor else 1.2))
+		env.ssao_power = float(biome.get("ssao_power", 1.5 if is_outdoor else 1.4))
+		env.ssao_detail = float(biome.get("ssao_detail", 0.4 if is_outdoor else 0.35))
+		env.ssao_horizon = float(biome.get("ssao_horizon", 0.06))
+
+	# 단일 WorldEnvironment HDR Glow 설정 (UI 텍스트 번짐 방지 임계값 1.05, background_canvas_max_layer = 2 불변)
 	env.glow_enabled = true
 	env.glow_hdr_threshold = DEFAULT_GLOW_HDR_THRESHOLD
 	env.glow_intensity = DEFAULT_GLOW_INTENSITY
@@ -184,9 +194,10 @@ func _apply_sun_light(biome: Dictionary) -> void:
 	var sun_enabled: bool = bool(biome.get("sun_enabled", false))
 	directional_light.visible = sun_enabled
 	if sun_enabled:
-		directional_light.light_color = biome.get("sun_color", Color(1.0, 0.94, 0.80, 1.0))
-		directional_light.light_energy = float(biome.get("sun_energy", 1.35))
+		directional_light.light_color = biome.get("sun_color", Color(1.0, 0.941176, 0.811765, 1.0))
+		directional_light.light_energy = float(biome.get("sun_energy", 1.45))
 		directional_light.shadow_enabled = bool(biome.get("sun_shadow_enabled", true))
+		directional_light.shadow_blur = float(biome.get("sun_shadow_blur", 1.4))
 		directional_light.rotation_degrees = biome.get("sun_rotation_degrees", Vector3(-42.0, -32.0, 0.0))
 
 

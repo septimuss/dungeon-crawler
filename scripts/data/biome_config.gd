@@ -1,8 +1,31 @@
 class_name BiomeConfig
-extends RefCounted
+extends Resource
 
-## 바이옴별 시각 설정(실내/야외 여부, 텍스처 경로, 폴백 색상, 하늘/안개/조명 파라미터) 정의 및 조회.
+## 바이옴별 시각 설정(실내/야외 여부, 텍스처 경로, 폴백 색상, 하늘/안개/조명 파라미터, 모듈형 3D 경계 슬롯) 정의 및 조회.
 ## 새 바이옴(예: 사막, 폐허 등)은 BIOMES 딕셔너리에 항목을 추가하는 것만으로 확장할 수 있다.
+
+@export var use_modular_edges: bool = false
+@export var edge_region_size: int = 5
+@export var modular_wall_paths: PackedStringArray = PackedStringArray()
+@export var modular_tree_paths: PackedStringArray = PackedStringArray()
+@export_range(0, 100) var modular_tree_density_pct: int = 52
+@export var modular_tree_min_spacing: float = 1.2
+@export var keep_procedural_canopy_with_modular_trees: bool = true
+@export var modular_outer_corner_paths: PackedStringArray = PackedStringArray()
+@export var modular_canopy_paths: PackedStringArray = PackedStringArray()
+@export var modular_canopy_height_offset: float = 2.85
+@export_range(1, 16) var modular_canopy_cards_per_tree: int = 8
+@export var modular_canopy_scale_multiplier: float = 1.45
+@export var modular_canopy_corridor_inward_offset: float = 0.45
+@export var modular_bank_foliage_enabled: bool = true
+@export_range(0, 100) var modular_bank_foliage_density_pct: int = 65
+@export var modular_base_prop_paths: PackedStringArray = PackedStringArray()
+@export_range(0, 100) var modular_base_prop_density_pct: int = 38
+@export var swamp_floor_color: Color = Color(0.301961, 0.419608, 0.321569, 1.0)
+@export_range(0.0, 1.0, 0.01) var swamp_floor_roughness: float = 0.22
+@export var ssao_enabled: bool = true
+@export var ssao_radius: float = 0.85
+@export var ssao_intensity: float = 1.6
 
 const DEFAULT_BIOME_ID: String = "dungeon"
 
@@ -44,6 +67,31 @@ const BIOMES: Dictionary = {
 		"torch_enabled": true,
 		"torch_energy": 1.8,
 		"god_ray_color": Color(1.0, 0.94, 0.72, 0.12),
+		"use_modular_edges": false,
+		"edge_region_size": 5,
+		"modular_wall_paths": [],
+		"modular_tree_paths": [],
+		"modular_tree_density_pct": 52,
+		"modular_tree_min_spacing": 1.2,
+		"keep_procedural_canopy_with_modular_trees": true,
+		"modular_outer_corner_paths": [],
+		"modular_canopy_paths": [],
+		"modular_canopy_height_offset": 2.85,
+		"modular_canopy_cards_per_tree": 8,
+		"modular_canopy_scale_multiplier": 1.45,
+		"modular_canopy_corridor_inward_offset": 0.45,
+		"modular_bank_foliage_enabled": false,
+		"modular_bank_foliage_density_pct": 65,
+		"modular_base_prop_paths": [],
+		"modular_base_prop_density_pct": 38,
+		"swamp_floor_color": Color(0.301961, 0.419608, 0.321569, 1.0),
+		"swamp_floor_roughness": 0.22,
+		"ssao_enabled": true,
+		"ssao_radius": 0.70,
+		"ssao_intensity": 1.2,
+		"ssao_power": 1.4,
+		"ssao_detail": 0.35,
+		"ssao_horizon": 0.06,
 	},
 	"forest": {
 		"id": "forest",
@@ -72,7 +120,7 @@ const BIOMES: Dictionary = {
 		"ground_horizon_color": Color(0.55, 0.68, 0.66, 1.0),
 		"sky_curve": 0.18,
 		"ambient_light_color": Color(0.58, 0.72, 0.64, 1.0),
-		"ambient_light_energy": 0.55,
+		"ambient_light_energy": 0.50,
 		"ambient_sky_contribution": 0.6,
 		"fog_enabled": true,
 		"fog_color": Color(0.55, 0.68, 0.66, 1.0),
@@ -82,13 +130,46 @@ const BIOMES: Dictionary = {
 		"fog_depth_end": 28.0,
 		"fog_sky_affect": 0.2,
 		"sun_enabled": true,
-		"sun_color": Color(1.0, 0.94, 0.80, 1.0),
-		"sun_energy": 1.35,
+		"sun_color": Color(1.0, 0.941176, 0.811765, 1.0),
+		"sun_energy": 1.45,
 		"sun_rotation_degrees": Vector3(-42.0, -32.0, 0.0),
 		"sun_shadow_enabled": true,
+		"sun_shadow_blur": 1.4,
 		"torch_enabled": false,
 		"torch_energy": 0.0,
 		"god_ray_color": Color(1.0, 0.94, 0.72, 0.12),
+		"use_modular_edges": true,
+		"edge_region_size": 5,
+		"modular_wall_paths": [
+			"res://assets/models/forest/bank_a.glb",
+			"res://assets/models/forest/bank_b.glb",
+			"res://assets/models/forest/bank_c.glb",
+		],
+		"modular_tree_paths": [
+			"res://assets/models/forest/tree_a.glb",
+			"res://assets/models/forest/tree_b.glb",
+		],
+		"modular_tree_density_pct": 52,
+		"modular_tree_min_spacing": 1.2,
+		"keep_procedural_canopy_with_modular_trees": true,
+		"modular_outer_corner_paths": ["res://assets/models/forest/corner_outer.glb"],
+		"modular_canopy_paths": ["res://assets/models/forest/canopy.glb"],
+		"modular_canopy_height_offset": 2.85,
+		"modular_canopy_cards_per_tree": 8,
+		"modular_canopy_scale_multiplier": 1.45,
+		"modular_canopy_corridor_inward_offset": 0.45,
+		"modular_bank_foliage_enabled": true,
+		"modular_bank_foliage_density_pct": 65,
+		"modular_base_prop_paths": ["res://assets/models/forest/prop_tuft_a.glb"],
+		"modular_base_prop_density_pct": 38,
+		"swamp_floor_color": Color(0.301961, 0.419608, 0.321569, 1.0),
+		"swamp_floor_roughness": 0.22,
+		"ssao_enabled": true,
+		"ssao_radius": 0.85,
+		"ssao_intensity": 1.6,
+		"ssao_power": 1.5,
+		"ssao_detail": 0.4,
+		"ssao_horizon": 0.06,
 	},
 }
 
@@ -145,3 +226,50 @@ static func get_normal_map_path(albedo_path: String) -> String:
 	if ext.is_empty():
 		return base + "_normal"
 	return "%s_normal.%s" % [base, ext]
+
+
+static func from_biome_dict(biome: Dictionary) -> BiomeConfig:
+	var cfg: BiomeConfig = BiomeConfig.new()
+	cfg.use_modular_edges = bool(biome.get("use_modular_edges", false))
+	cfg.edge_region_size = maxi(int(biome.get("edge_region_size", DungeonEdgePlanner.DEFAULT_REGION_SIZE)), 1)
+	cfg.modular_wall_paths = _to_packed_string_array(biome.get("modular_wall_paths", PackedStringArray()))
+	cfg.modular_tree_paths = _to_packed_string_array(biome.get("modular_tree_paths", PackedStringArray()))
+	cfg.modular_tree_density_pct = clampi(int(biome.get("modular_tree_density_pct", DungeonEdgePlanner.DEFAULT_TREE_DENSITY_PCT)), 0, 100)
+	cfg.modular_tree_min_spacing = maxf(float(biome.get("modular_tree_min_spacing", DungeonEdgePlanner.DEFAULT_MIN_TREE_SPACING)), 0.0)
+	cfg.keep_procedural_canopy_with_modular_trees = bool(biome.get("keep_procedural_canopy_with_modular_trees", true))
+	cfg.modular_outer_corner_paths = _to_packed_string_array(biome.get("modular_outer_corner_paths", PackedStringArray()))
+	cfg.modular_canopy_paths = _to_packed_string_array(biome.get("modular_canopy_paths", PackedStringArray()))
+	cfg.modular_canopy_height_offset = float(biome.get("modular_canopy_height_offset", 2.85))
+	cfg.modular_canopy_cards_per_tree = clampi(int(biome.get("modular_canopy_cards_per_tree", 8)), 1, 16)
+	cfg.modular_canopy_scale_multiplier = maxf(float(biome.get("modular_canopy_scale_multiplier", 1.45)), 0.25)
+	cfg.modular_canopy_corridor_inward_offset = maxf(float(biome.get("modular_canopy_corridor_inward_offset", 0.45)), 0.0)
+	cfg.modular_bank_foliage_enabled = bool(biome.get("modular_bank_foliage_enabled", false))
+	cfg.modular_bank_foliage_density_pct = clampi(int(biome.get("modular_bank_foliage_density_pct", 65)), 0, 100)
+	cfg.modular_base_prop_paths = _to_packed_string_array(biome.get("modular_base_prop_paths", PackedStringArray()))
+	cfg.modular_base_prop_density_pct = clampi(int(biome.get("modular_base_prop_density_pct", DungeonEdgePlanner.DEFAULT_BASE_PROP_DENSITY_PCT)), 0, 100)
+	var raw_swamp_col: Variant = biome.get("swamp_floor_color", Color(0.301961, 0.419608, 0.321569, 1.0))
+	cfg.swamp_floor_color = raw_swamp_col as Color if raw_swamp_col is Color else Color(0.301961, 0.419608, 0.321569, 1.0)
+	cfg.swamp_floor_roughness = clampf(float(biome.get("swamp_floor_roughness", 0.22)), 0.0, 1.0)
+	cfg.ssao_enabled = bool(biome.get("ssao_enabled", true))
+	cfg.ssao_radius = maxf(float(biome.get("ssao_radius", 0.85)), 0.05)
+	cfg.ssao_intensity = maxf(float(biome.get("ssao_intensity", 1.6)), 0.0)
+	return cfg
+
+
+static func get_modular_config(biome_id: String) -> BiomeConfig:
+	return from_biome_dict(get_biome(biome_id))
+
+
+static func _to_packed_string_array(raw: Variant) -> PackedStringArray:
+	var out: PackedStringArray = PackedStringArray()
+	if raw is PackedStringArray:
+		for item: String in (raw as PackedStringArray):
+			out.append(item)
+	elif raw is Array:
+		for item: Variant in (raw as Array):
+			out.append(String(item))
+	elif raw is String:
+		var s: String = (raw as String).strip_edges()
+		if not s.is_empty():
+			out.append(s)
+	return out

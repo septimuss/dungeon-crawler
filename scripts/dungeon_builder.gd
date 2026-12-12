@@ -15,6 +15,7 @@ const EVENT_MARKER_COLOR: Color = Color(0.26, 0.64, 0.40)
 
 const GENERATED_NODE_NAMES: Array[String] = [
 	"FloorMesh",
+	"SwampFloorMesh",
 	"CeilingMesh",
 	"WallMesh",
 	"DoorMesh",
@@ -37,8 +38,25 @@ const GENERATED_NODE_NAMES: Array[String] = [
 
 var current_built_floor: int = MapData.START_FLOOR
 var current_biome_id: String = BiomeConfig.DEFAULT_BIOME_ID
+var last_default_floor_quad_count: int = 0
+var last_swamp_floor_quad_count: int = 0
+var last_wall_quad_count: int = 0
+var last_door_height: float = 0.0
+var last_modular_plan: Dictionary = {}
+var last_canopy_transforms: Array[Transform3D] = []
+var last_event_marker_positions: Array[Vector2i] = []
+
+var _biome_modular_overrides: Dictionary = {}
+var _modular_wall_mesh_overrides: Array[Mesh] = []
+var _modular_tree_mesh_overrides: Array[Mesh] = []
+var _modular_corner_mesh_overrides: Array[Mesh] = []
+var _modular_canopy_mesh_overrides: Array[Mesh] = []
+var _modular_base_prop_mesh_overrides: Array[Mesh] = []
+var _event_prop_nodes: Dictionary = {}
+var _local_asset_registry: AssetRegistry = null
 
 var floor_mesh_instance: MeshInstance3D
+var swamp_floor_mesh_instance: MeshInstance3D
 var ceiling_mesh_instance: MeshInstance3D
 var wall_mesh_instance: MeshInstance3D
 var door_mesh_instance: MeshInstance3D
@@ -54,6 +72,61 @@ var outdoor_props_root: Node3D
 func _ready() -> void:
 	var initial_floor: int = game_state.current_floor if game_state != null else MapData.START_FLOOR
 	build_floor(initial_floor)
+
+
+func _exit_tree() -> void:
+	if _local_asset_registry != null:
+		_local_asset_registry.clear_cache()
+
+
+func set_biome_modular_override(biome_id: String, config: BiomeConfig) -> void:
+	if biome_id.is_empty():
+		return
+	if config == null:
+		_biome_modular_overrides.erase(biome_id)
+	else:
+		_biome_modular_overrides[biome_id] = config
+
+
+func clear_biome_modular_overrides() -> void:
+	_biome_modular_overrides.clear()
+
+
+func set_modular_mesh_overrides(wall_meshes: Array[Mesh], tree_meshes: Array[Mesh] = []) -> void:
+	_modular_wall_mesh_overrides = wall_meshes.duplicate()
+	_modular_tree_mesh_overrides = tree_meshes.duplicate()
+
+
+func set_modular_detail_mesh_overrides(
+	corner_meshes: Array[Mesh] = [],
+	canopy_meshes: Array[Mesh] = [],
+	base_prop_meshes: Array[Mesh] = []
+) -> void:
+	_modular_corner_mesh_overrides = corner_meshes.duplicate()
+	_modular_canopy_mesh_overrides = canopy_meshes.duplicate()
+	_modular_base_prop_mesh_overrides = base_prop_meshes.duplicate()
+
+
+func clear_modular_mesh_overrides() -> void:
+	_modular_wall_mesh_overrides.clear()
+	_modular_tree_mesh_overrides.clear()
+	_modular_corner_mesh_overrides.clear()
+	_modular_canopy_mesh_overrides.clear()
+	_modular_base_prop_mesh_overrides.clear()
+
+
+func get_event_prop_node(event_id: String) -> Node3D:
+	if _event_prop_nodes.has(event_id):
+		var node: Variant = _event_prop_nodes[event_id]
+		if is_instance_valid(node) and node is Node3D:
+			return node as Node3D
+	return null
+
+
+func set_event_prop_visible(event_id: String, is_visible: bool) -> void:
+	var node: Node3D = get_event_prop_node(event_id)
+	if node != null:
+		node.visible = is_visible
 
 
 func build_dungeon() -> void:
@@ -74,7 +147,41 @@ func build_floor(floor_id: int) -> void:
 	current_biome_id = resolved_biome_id
 	_clear_existing_meshes()
 
+	var modular_cfg: BiomeConfig = _resolve_modular_edge_config(resolved_biome_id, biome)
+	var use_modular_edges: bool = modular_cfg.use_modular_edges
+	var modular_wall_meshes: Array[Mesh] = []
+	var modular_tree_meshes: Array[Mesh] = []
+	var modular_corner_meshes: Array[Mesh] = []
+	var modular_canopy_meshes: Array[Mesh] = []
+	var modular_base_prop_meshes: Array[Mesh] = []
+	var modular_plan: Dictionary = {}
+	var modular_edge_lookup: Dictionary = {}
+
+	if use_modular_edges:
+		modular_wall_meshes = _resolve_module_meshes(modular_cfg.modular_wall_paths, _modular_wall_mesh_overrides)
+		modular_tree_meshes = _resolve_module_meshes(modular_cfg.modular_tree_paths, _modular_tree_mesh_overrides)
+		modular_corner_meshes = _resolve_module_meshes(modular_cfg.modular_outer_corner_paths, _modular_corner_mesh_overrides)
+		modular_canopy_meshes = _resolve_module_meshes(modular_cfg.modular_canopy_paths, _modular_canopy_mesh_overrides)
+		modular_base_prop_meshes = _resolve_module_meshes(modular_cfg.modular_base_prop_paths, _modular_base_prop_mesh_overrides)
+		modular_plan = DungeonEdgePlanner.generate(
+			floor_id,
+			tile_size,
+			modular_cfg.edge_region_size,
+			modular_cfg.modular_tree_density_pct,
+			modular_cfg.modular_tree_min_spacing,
+			[],
+			maxi(modular_wall_meshes.size(), 1),
+			maxi(modular_tree_meshes.size(), 1),
+			maxi(modular_corner_meshes.size(), 1),
+			modular_cfg.modular_base_prop_density_pct,
+			maxi(modular_base_prop_meshes.size(), 1)
+		)
+		last_modular_plan = modular_plan
+		if not modular_wall_meshes.is_empty():
+			modular_edge_lookup = modular_plan.get("edge_lookup", {}) as Dictionary
+
 	var floor_st: SurfaceTool = SurfaceTool.new()
+	var swamp_floor_st: SurfaceTool = SurfaceTool.new()
 	var ceiling_st: SurfaceTool = SurfaceTool.new()
 	var wall_st: SurfaceTool = SurfaceTool.new()
 	var door_st: SurfaceTool = SurfaceTool.new()
@@ -83,6 +190,7 @@ func build_floor(floor_id: int) -> void:
 	var event_marker_st: SurfaceTool = SurfaceTool.new()
 
 	floor_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	swamp_floor_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	if not is_outdoor:
 		ceiling_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	wall_st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -92,8 +200,13 @@ func build_floor(floor_id: int) -> void:
 	event_marker_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 	var half: float = tile_size * 0.5
-	var h: float = wall_height * outdoor_wall_height_scale if is_outdoor else wall_height
+	var outdoor_wall_height: float = wall_height * outdoor_wall_height_scale
+	var wall_h: float = outdoor_wall_height if is_outdoor else wall_height
+	var door_height: float = wall_height * float(biome.get("wall_height_scale", 1.0)) if is_outdoor else wall_height
+	last_door_height = door_height
 	var floor_quads: int = 0
+	var swamp_floor_quads: int = 0
+	var swamp_cells: Array[Vector2i] = []
 	var ceiling_quads: int = 0
 	var wall_quads: int = 0
 	var door_quads: int = 0
@@ -121,41 +234,50 @@ func build_floor(floor_id: int) -> void:
 			var se_f: Vector3 = Vector3(x1, 0.0, z1)
 			var sw_f: Vector3 = Vector3(x0, 0.0, z1)
 
-			# 벽 상단 / 천장 꼭짓점 (y = h)
-			var nw_c: Vector3 = Vector3(x0, h, z0)
-			var ne_c: Vector3 = Vector3(x1, h, z0)
-			var se_c: Vector3 = Vector3(x1, h, z1)
-			var sw_c: Vector3 = Vector3(x0, h, z1)
+			# 벽 상단 / 천장 꼭짓점 (y = wall_h)
+			var nw_c: Vector3 = Vector3(x0, wall_h, z0)
+			var ne_c: Vector3 = Vector3(x1, wall_h, z0)
+			var se_c: Vector3 = Vector3(x1, wall_h, z1)
+			var sw_c: Vector3 = Vector3(x0, wall_h, z1)
 
-			# 1. 바닥 쿼드 (노멀 +Y)
-			_add_quad(floor_st, nw_f, ne_f, se_f, sw_f, Vector3.UP)
-			floor_quads += 1
+			# 1. 바닥 쿼드 (노멀 +Y) — surface_tag == "swamp"는 SwampFloorMesh로 완전 분리(동일 평면 중복 0개)
+			if MapData.get_surface_tag(pos, floor_id) == "swamp":
+				_add_quad(swamp_floor_st, nw_f, ne_f, se_f, sw_f, Vector3.UP)
+				swamp_floor_quads += 1
+				swamp_cells.append(pos)
+			else:
+				_add_quad(floor_st, nw_f, ne_f, se_f, sw_f, Vector3.UP)
+				floor_quads += 1
 
 			# 2. 천장 쿼드 (실내 바이옴에서만 생성, 야외 시 하늘 개방)
 			if not is_outdoor:
 				_add_quad(ceiling_st, sw_c, se_c, ne_c, nw_c, Vector3.DOWN)
 				ceiling_quads += 1
 
-			# 3. 인접 4방향이 벽(1)이거나 맵 범위 밖일 때만 벽면 쿼드 생성
-			if MapData.is_wall(Vector2i(gx, gy - 1), floor_id):
+			# 3. 인접 4방향이 벽(1)이거나 맵 범위 밖일 때만 벽면 쿼드 생성 (모듈 벽 활성 시 해당 노출면 생략)
+			if MapData.is_wall(Vector2i(gx, gy - 1), floor_id) and not modular_edge_lookup.has(Vector3i(gx, gy, 0)):
 				_add_quad(wall_st, nw_c, ne_c, ne_f, nw_f, Vector3.BACK)
 				wall_quads += 1
 
-			if MapData.is_wall(Vector2i(gx, gy + 1), floor_id):
+			if MapData.is_wall(Vector2i(gx, gy + 1), floor_id) and not modular_edge_lookup.has(Vector3i(gx, gy, 2)):
 				_add_quad(wall_st, se_c, sw_c, sw_f, se_f, Vector3.FORWARD)
 				wall_quads += 1
 
-			if MapData.is_wall(Vector2i(gx + 1, gy), floor_id):
+			if MapData.is_wall(Vector2i(gx + 1, gy), floor_id) and not modular_edge_lookup.has(Vector3i(gx, gy, 1)):
 				_add_quad(wall_st, ne_c, se_c, se_f, ne_f, Vector3.LEFT)
 				wall_quads += 1
 
-			if MapData.is_wall(Vector2i(gx - 1, gy), floor_id):
+			if MapData.is_wall(Vector2i(gx - 1, gy), floor_id) and not modular_edge_lookup.has(Vector3i(gx, gy, 3)):
 				_add_quad(wall_st, sw_c, nw_c, nw_f, sw_f, Vector3.RIGHT)
 				wall_quads += 1
 
-			# 4. 문(2) 타일인 경우 인접 벽 방향에 맞춰 타일 중앙에 양면 얇은 문짝 생성
+			# 4. 문(2) 타일인 경우 인접 벽 방향에 맞춰 타일 중앙에 양면 얇은 문짝 생성 (door_height 독립 유지)
 			if MapData.is_door(pos, floor_id):
-				door_quads += _add_door_geometry(door_st, pos, floor_id, cx, cz, x0, x1, z0, z1, h)
+				door_quads += _add_door_geometry(door_st, pos, floor_id, cx, cz, x0, x1, z0, z1, door_height)
+
+	last_default_floor_quad_count = floor_quads
+	last_swamp_floor_quad_count = swamp_floor_quads
+	last_wall_quad_count = wall_quads
 
 	# 5. 층별 이벤트(계단 단차 / 상호작용 표식) 바닥 메시 생성
 	var events: Dictionary = MapData.get_floor_events(floor_id)
@@ -177,7 +299,9 @@ func build_floor(floor_id: int) -> void:
 		elif ev_type == "town_exit":
 			stairs_up_quads += _add_stairs_marker(stairs_up_st, cx, cz)
 		elif String(ev.get("trigger", "")) == "on_interact":
-			event_marker_quads += _add_event_plinth_marker(event_marker_st, cx, cz)
+			if not (use_modular_edges and _will_spawn_3d_event_prop(ev)):
+				event_marker_quads += _add_event_plinth_marker(event_marker_st, cx, cz)
+				last_event_marker_positions.append(ev_pos)
 
 	var floor_mat: StandardMaterial3D = _create_biome_material(resolved_biome_id, "floor")
 	var wall_mat: StandardMaterial3D = _create_biome_material(resolved_biome_id, "wall")
@@ -187,6 +311,11 @@ func build_floor(floor_id: int) -> void:
 	var event_marker_mat: StandardMaterial3D = _create_solid_material(EVENT_MARKER_COLOR)
 
 	floor_mesh_instance = _finalize_mesh_node("FloorMesh", floor_st, floor_quads, floor_mat)
+	if swamp_floor_quads > 0:
+		var swamp_mat: StandardMaterial3D = _create_swamp_floor_material(resolved_biome_id, modular_cfg)
+		swamp_floor_mesh_instance = _finalize_mesh_node("SwampFloorMesh", swamp_floor_st, swamp_floor_quads, swamp_mat)
+	else:
+		swamp_floor_mesh_instance = null
 	if not is_outdoor:
 		var ceiling_mat: StandardMaterial3D = _create_biome_material(resolved_biome_id, "ceiling")
 		ceiling_mesh_instance = _finalize_mesh_node("CeilingMesh", ceiling_st, ceiling_quads, ceiling_mat)
@@ -198,9 +327,38 @@ func build_floor(floor_id: int) -> void:
 	stairs_up_mesh_instance = _finalize_mesh_node("StairsUpMesh", stairs_up_st, stairs_up_quads, stairs_up_mat)
 	event_marker_mesh_instance = _finalize_mesh_node("EventMarkerMesh", event_marker_st, event_marker_quads, event_marker_mat)
 
-	# 6. 야외 바이옴 전용 숲 프롭 / 외부 3D 프롭 / 햇살 빛줄기 생성
+	# 6. 야외 바이옴 전용 숲 프롭 / 모듈형 3D 경계·디테일 레이어 / 외부 3D 프롭 / 햇살 빛줄기 생성
 	if is_outdoor:
-		_build_outdoor_layer(floor_id, resolved_biome_id, biome)
+		if use_modular_edges:
+			_build_modular_outdoor_layer(
+				floor_id,
+				resolved_biome_id,
+				biome,
+				modular_cfg,
+				modular_plan,
+				modular_wall_meshes,
+				modular_tree_meshes,
+				modular_corner_meshes,
+				modular_canopy_meshes,
+				modular_base_prop_meshes,
+				swamp_cells
+			)
+		else:
+			_build_outdoor_layer(floor_id, resolved_biome_id, biome)
+	elif use_modular_edges:
+		_build_modular_props_container(
+			floor_id,
+			modular_cfg,
+			modular_plan,
+			modular_wall_meshes,
+			modular_tree_meshes,
+			modular_corner_meshes,
+			modular_canopy_meshes,
+			modular_base_prop_meshes
+		)
+		_build_event_props(floor_id)
+		if not swamp_cells.is_empty():
+			_build_swamp_surface_effects(swamp_cells, modular_cfg)
 
 	floor_built.emit(floor_id, resolved_biome_id)
 
@@ -210,9 +368,10 @@ func _clear_existing_meshes() -> void:
 		var existing: Node = get_node_or_null(node_name)
 		if existing != null:
 			remove_child(existing)
-			existing.queue_free()
+			existing.free()
 
 	floor_mesh_instance = null
+	swamp_floor_mesh_instance = null
 	ceiling_mesh_instance = null
 	wall_mesh_instance = null
 	door_mesh_instance = null
@@ -223,6 +382,604 @@ func _clear_existing_meshes() -> void:
 	foliage_multimesh_instance = null
 	god_ray_mesh_instance = null
 	outdoor_props_root = null
+	last_default_floor_quad_count = 0
+	last_swamp_floor_quad_count = 0
+	last_wall_quad_count = 0
+	last_door_height = 0.0
+	last_modular_plan = {}
+	last_canopy_transforms.clear()
+	last_event_marker_positions.clear()
+	_event_prop_nodes.clear()
+
+
+func _resolve_modular_edge_config(biome_id: String, biome: Dictionary) -> BiomeConfig:
+	if _biome_modular_overrides.has(biome_id):
+		var override_cfg: Variant = _biome_modular_overrides[biome_id]
+		if override_cfg is BiomeConfig:
+			return override_cfg as BiomeConfig
+	return BiomeConfig.from_biome_dict(biome)
+
+
+func _get_asset_registry() -> AssetRegistry:
+	if game_state != null and game_state.asset_registry != null:
+		return game_state.asset_registry
+	if _local_asset_registry == null:
+		_local_asset_registry = AssetRegistry.new()
+	return _local_asset_registry
+
+
+func _resolve_module_meshes(paths: PackedStringArray, overrides: Array[Mesh]) -> Array[Mesh]:
+	var result: Array[Mesh] = []
+	if not overrides.is_empty():
+		for m: Mesh in overrides:
+			if m != null:
+				result.append(m)
+		return result
+
+	if paths.is_empty():
+		return result
+
+	var registry: AssetRegistry = _get_asset_registry()
+	for path: String in paths:
+		var loaded: Mesh = registry.load_static_module_mesh(path)
+		if loaded != null:
+			result.append(loaded)
+	return result
+
+
+func _ensure_outdoor_props_root() -> Node3D:
+	if outdoor_props_root != null and is_instance_valid(outdoor_props_root):
+		return outdoor_props_root
+	var root: Node3D = Node3D.new()
+	root.name = "OutdoorProps"
+	add_child(root)
+	outdoor_props_root = root
+	return root
+
+
+func _build_modular_outdoor_layer(
+	floor_id: int,
+	biome_id: String,
+	biome: Dictionary,
+	modular_cfg: BiomeConfig,
+	modular_plan: Dictionary,
+	wall_meshes: Array[Mesh],
+	tree_meshes: Array[Mesh],
+	corner_meshes: Array[Mesh],
+	canopy_meshes: Array[Mesh],
+	base_prop_meshes: Array[Mesh],
+	swamp_cells: Array[Vector2i]
+) -> void:
+	_build_modular_props_container(
+		floor_id,
+		modular_cfg,
+		modular_plan,
+		wall_meshes,
+		tree_meshes,
+		corner_meshes,
+		canopy_meshes,
+		base_prop_meshes
+	)
+
+	var has_modular_trees: bool = not tree_meshes.is_empty()
+	if not has_modular_trees:
+		_build_procedural_trunks(floor_id, biome_id)
+		_build_procedural_canopy(floor_id, biome_id)
+	elif canopy_meshes.is_empty() and modular_cfg.keep_procedural_canopy_with_modular_trees:
+		var planned_trees: Array = modular_plan.get("trees", []) as Array
+		_build_procedural_canopy_for_trees(biome_id, planned_trees, tree_meshes, modular_cfg)
+
+	if modular_cfg.modular_bank_foliage_enabled:
+		_build_modular_bank_foliage(floor_id, biome_id, modular_cfg, modular_plan)
+
+	_build_event_props(floor_id)
+	if not swamp_cells.is_empty():
+		_build_swamp_surface_effects(swamp_cells, modular_cfg)
+
+	if enable_god_rays:
+		_build_god_rays(floor_id, biome)
+
+
+func _build_modular_props_container(
+	floor_id: int,
+	modular_cfg: BiomeConfig,
+	modular_plan: Dictionary,
+	wall_meshes: Array[Mesh],
+	tree_meshes: Array[Mesh],
+	corner_meshes: Array[Mesh],
+	canopy_meshes: Array[Mesh],
+	base_prop_meshes: Array[Mesh]
+) -> void:
+	var has_modular_canopy: bool = (not tree_meshes.is_empty()) and (not canopy_meshes.is_empty())
+	if (
+		wall_meshes.is_empty()
+		and tree_meshes.is_empty()
+		and corner_meshes.is_empty()
+		and base_prop_meshes.is_empty()
+		and not has_modular_canopy
+	):
+		return
+
+	var root: Node3D = _ensure_outdoor_props_root()
+
+	if not wall_meshes.is_empty():
+		var walls_root: Node3D = Node3D.new()
+		walls_root.name = "ModularWalls"
+		root.add_child(walls_root)
+		var edges: Array = modular_plan.get("edges", []) as Array
+		_populate_modular_multimeshes(walls_root, edges, wall_meshes)
+
+	if not tree_meshes.is_empty():
+		var trees_root: Node3D = Node3D.new()
+		trees_root.name = "ModularTrees"
+		root.add_child(trees_root)
+		var trees: Array = modular_plan.get("trees", []) as Array
+		_populate_modular_multimeshes(trees_root, trees, tree_meshes)
+
+	if not corner_meshes.is_empty():
+		var corners_root: Node3D = Node3D.new()
+		corners_root.name = "ModularCorners"
+		root.add_child(corners_root)
+		var corners: Array = modular_plan.get("outer_corners", []) as Array
+		_populate_modular_multimeshes(corners_root, corners, corner_meshes)
+
+	if has_modular_canopy:
+		var canopy_root: Node3D = Node3D.new()
+		canopy_root.name = "ModularCanopy"
+		root.add_child(canopy_root)
+		var trees: Array = modular_plan.get("trees", []) as Array
+		var canopy_items: Array = _build_modular_canopy_items(floor_id, trees, tree_meshes, canopy_meshes, modular_cfg)
+		_populate_modular_multimeshes(canopy_root, canopy_items, canopy_meshes)
+
+	if not base_prop_meshes.is_empty():
+		var props_root: Node3D = Node3D.new()
+		props_root.name = "ModularEdgeProps"
+		root.add_child(props_root)
+		var edge_props: Array = modular_plan.get("edge_props", []) as Array
+		_populate_modular_multimeshes(props_root, edge_props, base_prop_meshes)
+
+
+func _compute_canopy_y_for_tree(
+	tree_item: Dictionary,
+	tree_meshes: Array[Mesh],
+	modular_cfg: BiomeConfig
+) -> float:
+	if modular_cfg.modular_canopy_height_offset > 0.0:
+		return maxf(modular_cfg.modular_canopy_height_offset, 2.55)
+	var mesh_count: int = tree_meshes.size()
+	var variant_idx: int = posmod(int(tree_item.get("variant", 0)), maxi(mesh_count, 1))
+	var ref_mesh: Mesh = tree_meshes[variant_idx] if variant_idx < mesh_count else null
+	var top_y: float = ref_mesh.get_aabb().end.y if ref_mesh != null else 4.2
+	return clampf(top_y * 0.72, 2.55, 3.8)
+
+
+func _will_spawn_3d_event_prop(ev: Dictionary) -> bool:
+	var prop_scene_path: String = String(ev.get("prop_scene", "")).strip_edges()
+	var prop_fallback: String = String(ev.get("prop_fallback", "")).strip_edges()
+	if prop_scene_path.is_empty() and prop_fallback.is_empty():
+		return false
+	if not prop_scene_path.is_empty():
+		if _get_asset_registry().load_prop_scene(prop_scene_path) != null:
+			return true
+	return prop_fallback == "glow_flower"
+
+
+func _build_modular_bank_foliage(
+	floor_id: int,
+	biome_id: String,
+	modular_cfg: BiomeConfig,
+	modular_plan: Dictionary
+) -> void:
+	var density_pct: int = clampi(modular_cfg.modular_bank_foliage_density_pct, 0, 100)
+	if density_pct <= 0:
+		return
+
+	var tex_paths: Array[String] = BiomeConfig.get_texture_paths(biome_id, "foliage")
+	var loaded_info: Dictionary = _load_first_available_texture_info(tex_paths)
+	var foliage_tex: Texture2D = loaded_info.get("texture", null) as Texture2D
+	if foliage_tex == null:
+		return
+
+	var reserved_set: Dictionary = {}
+	for r_raw: Variant in (modular_plan.get("reserved", []) as Array):
+		if r_raw is Vector2i:
+			reserved_set[r_raw as Vector2i] = true
+
+	var edges: Array = modular_plan.get("edges", []) as Array
+	var items: Array = []
+
+	for edge_raw: Variant in edges:
+		if not (edge_raw is Dictionary):
+			continue
+		var edge: Dictionary = edge_raw as Dictionary
+		var p: Vector2i = edge.get("p", Vector2i.ZERO) as Vector2i
+		var dir_idx: int = int(edge.get("dir", 0))
+		if MapData.is_door(p, floor_id) or reserved_set.has(p):
+			continue
+		if DungeonEdgePlanner.seed_for(floor_id, p, dir_idx, 307) % 100 >= density_pct:
+			continue
+
+		var edge_xf: Transform3D = edge.get("xf", Transform3D.IDENTITY) as Transform3D
+		var area: Vector2i = edge.get("area", Vector2i.ZERO) as Vector2i
+
+		# 1. 벽 윗선(Y = 1.52~1.72m) 덤불 알파 컷아웃 카드 1~2장
+		var top_count: int = 2 if (DungeonEdgePlanner.seed_for(floor_id, p, dir_idx, 311) % 100 < 55) else 1
+		for k: int in range(top_count):
+			var hx: float = float(DungeonEdgePlanner.seed_for(floor_id, p, dir_idx, 313 + k * 19) % 10001) / 10000.0
+			var hy: float = float(DungeonEdgePlanner.seed_for(floor_id, p, dir_idx, 317 + k * 19) % 10001) / 10000.0
+			var hz: float = float(DungeonEdgePlanner.seed_for(floor_id, p, dir_idx, 331 + k * 19) % 10001) / 10000.0
+			var ht: float = float(DungeonEdgePlanner.seed_for(floor_id, p, dir_idx, 337 + k * 19) % 10001) / 10000.0
+			var hs: float = float(DungeonEdgePlanner.seed_for(floor_id, p, dir_idx, 347 + k * 19) % 10001) / 10000.0
+
+			var lx: float = lerpf(-0.65, 0.65, hx)
+			var ly: float = lerpf(1.52, 1.72, hy)
+			var lz: float = -lerpf(0.08, 0.18, hz)
+			var tilt_x: float = lerpf(-0.314, 0.314, ht) # ±18 deg
+			var yaw_y: float = lerpf(-0.38, 0.38, hs)
+			var card_s: float = lerpf(0.85, 1.22, hs)
+			var local_basis: Basis = Basis.from_euler(Vector3(tilt_x, yaw_y, 0.0)).scaled(Vector3(card_s, card_s * 0.92, 1.0))
+			var world_xf: Transform3D = edge_xf * Transform3D(local_basis, Vector3(lx, ly, lz))
+			items.append({
+				"area": area,
+				"variant": 0,
+				"xf": world_xf,
+			})
+
+		# 2. 벽 밑동(Y = 0.14~0.24m, 통로 돌출 <= 0.30m) 풀/덤불 카드 1장
+		var bx: float = float(DungeonEdgePlanner.seed_for(floor_id, p, dir_idx, 353) % 10001) / 10000.0
+		var by: float = float(DungeonEdgePlanner.seed_for(floor_id, p, dir_idx, 359) % 10001) / 10000.0
+		var bz: float = float(DungeonEdgePlanner.seed_for(floor_id, p, dir_idx, 367) % 10001) / 10000.0
+		var bs: float = float(DungeonEdgePlanner.seed_for(floor_id, p, dir_idx, 373) % 10001) / 10000.0
+
+		var base_lx: float = lerpf(-0.60, 0.60, bx)
+		var base_ly: float = lerpf(0.14, 0.24, by)
+		var base_lz: float = -lerpf(0.18, 0.28, bz)
+		var base_yaw: float = lerpf(-0.32, 0.32, bs)
+		var base_pitch: float = lerpf(0.14, 0.28, by)
+		var base_basis: Basis = Basis.from_euler(Vector3(base_pitch, base_yaw, 0.0)).scaled(
+			Vector3(lerpf(0.72, 1.02, bs), lerpf(0.42, 0.62, by), 1.0)
+		)
+		var base_world_xf: Transform3D = edge_xf * Transform3D(base_basis, Vector3(base_lx, base_ly, base_lz))
+		items.append({
+			"area": area,
+			"variant": 0,
+			"xf": base_world_xf,
+		})
+
+	if items.is_empty():
+		return
+
+	var foliage_mat: StandardMaterial3D = StandardMaterial3D.new()
+	foliage_mat.albedo_texture = foliage_tex
+	foliage_mat.albedo_color = Color(0.86, 0.94, 0.82, 1.0)
+	foliage_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	foliage_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	foliage_mat.alpha_scissor_threshold = 0.48
+	foliage_mat.roughness = 0.90
+	foliage_mat.metallic = 0.0
+	if use_pixel_filter:
+		foliage_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	else:
+		foliage_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+
+	var bank_foliage_mesh: QuadMesh = QuadMesh.new()
+	bank_foliage_mesh.size = Vector2(0.88, 0.68)
+	bank_foliage_mesh.material = foliage_mat
+
+	var root: Node3D = _ensure_outdoor_props_root()
+	var bf_root: Node3D = Node3D.new()
+	bf_root.name = "ModularBankFoliage"
+	root.add_child(bf_root)
+	_populate_modular_multimeshes(bf_root, items, [bank_foliage_mesh] as Array[Mesh])
+
+
+func _build_modular_canopy_items(
+	floor_id: int,
+	trees: Array,
+	tree_meshes: Array[Mesh],
+	canopy_meshes: Array[Mesh],
+	modular_cfg: BiomeConfig
+) -> Array:
+	var items: Array = []
+	var canopy_count: int = maxi(canopy_meshes.size(), 1)
+	for tree_raw: Variant in trees:
+		if not (tree_raw is Dictionary):
+			continue
+		var t: Dictionary = tree_raw as Dictionary
+		var wall: Vector2i = t.get("wall", Vector2i.ZERO) as Vector2i
+		var dir_idx: int = int(t.get("dir", 0))
+		var xf: Transform3D = t.get("xf", Transform3D.IDENTITY) as Transform3D
+		var canopy_y: float = _compute_canopy_y_for_tree(t, tree_meshes, modular_cfg)
+		var c_xf: Transform3D = Transform3D(xf.basis, Vector3(xf.origin.x, canopy_y, xf.origin.z))
+		var c_variant: int = DungeonEdgePlanner.seed_for(floor_id, wall, dir_idx, 193) % canopy_count
+		items.append({
+			"area": t.get("area", Vector2i.ZERO) as Vector2i,
+			"variant": c_variant,
+			"xf": c_xf,
+		})
+	return items
+
+
+func _build_event_props(floor_id: int) -> void:
+	var events: Dictionary = MapData.get_floor_events(floor_id)
+	if events.is_empty():
+		return
+
+	var sorted_positions: Array[Vector2i] = []
+	for ev_key: Variant in events.keys():
+		if ev_key is Vector2i:
+			sorted_positions.append(ev_key as Vector2i)
+	sorted_positions.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return a.y < b.y if a.y != b.y else a.x < b.x
+	)
+
+	var registry: AssetRegistry = _get_asset_registry()
+	var event_props_root: Node3D = null
+
+	for ev_pos: Vector2i in sorted_positions:
+		var ev: Dictionary = events[ev_pos] as Dictionary
+		var prop_scene_path: String = String(ev.get("prop_scene", "")).strip_edges()
+		var prop_fallback: String = String(ev.get("prop_fallback", "")).strip_edges()
+		if prop_scene_path.is_empty() and prop_fallback.is_empty():
+			continue
+
+		var ev_id: String = String(ev.get("id", "event_%d_%d" % [ev_pos.x, ev_pos.y])).strip_edges()
+		if ev_id.is_empty():
+			ev_id = "event_%d_%d" % [ev_pos.x, ev_pos.y]
+
+		var packed: PackedScene = registry.load_prop_scene(prop_scene_path) if not prop_scene_path.is_empty() else null
+		if packed == null and prop_fallback != "glow_flower":
+			continue
+
+		if event_props_root == null:
+			var root: Node3D = _ensure_outdoor_props_root()
+			event_props_root = Node3D.new()
+			event_props_root.name = "EventProps"
+			root.add_child(event_props_root)
+
+		var holder: Node3D = Node3D.new()
+		holder.name = ev_id
+		var raw_offset: Variant = ev.get("prop_offset", Vector3.ZERO)
+		var prop_offset: Vector3 = raw_offset as Vector3 if raw_offset is Vector3 else Vector3.ZERO
+		holder.position = MapData.grid_to_world(ev_pos, tile_size, 0.0) + prop_offset
+
+		if packed != null:
+			var inst: Node = packed.instantiate()
+			if inst != null:
+				holder.add_child(inst)
+			var light_energy: float = float(ev.get("prop_light_energy", 0.65))
+			if light_energy > 0.0:
+				var raw_col: Variant = ev.get("prop_light_color", Color(0.270588, 0.780392, 0.850980, 1.0))
+				var glow_col: Color = raw_col as Color if raw_col is Color else Color(0.270588, 0.780392, 0.850980, 1.0)
+				var glow_light: OmniLight3D = OmniLight3D.new()
+				glow_light.name = "EventPropLight"
+				glow_light.position = Vector3(0.0, 0.85, -0.10)
+				glow_light.light_color = glow_col
+				glow_light.light_energy = light_energy
+				glow_light.omni_range = float(ev.get("prop_light_range", 3.2))
+				glow_light.shadow_enabled = false
+				holder.add_child(glow_light)
+		else:
+			_build_glow_flower_fallback(holder, ev)
+
+		event_props_root.add_child(holder)
+		_event_prop_nodes[ev_id] = holder
+
+
+func _build_glow_flower_fallback(holder: Node3D, ev: Dictionary) -> void:
+	var raw_col: Variant = ev.get("prop_light_color", Color(0.360784, 0.882353, 0.901961, 1.0))
+	var glow_col: Color = raw_col as Color if raw_col is Color else Color(0.360784, 0.882353, 0.901961, 1.0)
+	var light_energy: float = float(ev.get("prop_light_energy", 0.85))
+	var light_range: float = float(ev.get("prop_light_range", 3.2))
+
+	var stem_mat: StandardMaterial3D = StandardMaterial3D.new()
+	stem_mat.albedo_color = Color(0.16, 0.36, 0.20, 1.0)
+	stem_mat.roughness = 0.85
+
+	# 하단 줄기
+	var lower_stem_mesh: CylinderMesh = CylinderMesh.new()
+	lower_stem_mesh.radial_segments = 6
+	lower_stem_mesh.rings = 1
+	lower_stem_mesh.top_radius = 0.025
+	lower_stem_mesh.bottom_radius = 0.04
+	lower_stem_mesh.height = 0.56
+	var lower_stem: MeshInstance3D = MeshInstance3D.new()
+	lower_stem.name = "StemLower"
+	lower_stem.mesh = lower_stem_mesh
+	lower_stem.material_override = stem_mat
+	lower_stem.position = Vector3(0.0, 0.27, 0.0)
+	lower_stem.rotation_degrees = Vector3(0.0, 0.0, 10.0)
+	holder.add_child(lower_stem)
+
+	# 상단 아치형 줄기
+	var upper_stem_mesh: CylinderMesh = CylinderMesh.new()
+	upper_stem_mesh.radial_segments = 6
+	upper_stem_mesh.rings = 1
+	upper_stem_mesh.top_radius = 0.016
+	upper_stem_mesh.bottom_radius = 0.024
+	upper_stem_mesh.height = 0.34
+	var upper_stem: MeshInstance3D = MeshInstance3D.new()
+	upper_stem.name = "StemUpper"
+	upper_stem.mesh = upper_stem_mesh
+	upper_stem.material_override = stem_mat
+	upper_stem.position = Vector3(-0.08, 0.67, 0.0)
+	upper_stem.rotation_degrees = Vector3(0.0, 0.0, 34.0)
+	holder.add_child(upper_stem)
+
+	# 발광 종꽃 봉오리
+	var bud_mat: StandardMaterial3D = StandardMaterial3D.new()
+	bud_mat.albedo_color = glow_col
+	bud_mat.emission_enabled = true
+	bud_mat.emission = glow_col
+	bud_mat.emission_energy_multiplier = 1.6
+	bud_mat.roughness = 0.35
+
+	var bud_mesh: SphereMesh = SphereMesh.new()
+	bud_mesh.radial_segments = 10
+	bud_mesh.rings = 6
+	bud_mesh.radius = 0.11
+	bud_mesh.height = 0.24
+	var bud_node: MeshInstance3D = MeshInstance3D.new()
+	bud_node.name = "GlowBud"
+	bud_node.mesh = bud_mesh
+	bud_node.material_override = bud_mat
+	bud_node.position = Vector3(-0.18, 0.74, 0.0)
+	holder.add_child(bud_node)
+
+	# 은은한 포인트 라이트
+	var glow_light: OmniLight3D = OmniLight3D.new()
+	glow_light.name = "GlowLight"
+	glow_light.position = Vector3(-0.18, 0.76, 0.0)
+	glow_light.light_color = glow_col
+	glow_light.light_energy = light_energy
+	glow_light.omni_range = light_range
+	glow_light.shadow_enabled = false
+	holder.add_child(glow_light)
+
+
+func _build_swamp_surface_effects(swamp_cells: Array[Vector2i], modular_cfg: BiomeConfig) -> void:
+	if swamp_cells.is_empty():
+		return
+
+	var root: Node3D = _ensure_outdoor_props_root()
+	var effects_root: Node3D = Node3D.new()
+	effects_root.name = "SurfaceEffects"
+	root.add_child(effects_root)
+
+	var min_x: float = INF
+	var max_x: float = -INF
+	var min_z: float = INF
+	var max_z: float = -INF
+	var half: float = tile_size * 0.5
+	for cell: Vector2i in swamp_cells:
+		var w: Vector3 = MapData.grid_to_world(cell, tile_size, 0.0)
+		min_x = minf(min_x, w.x - half)
+		max_x = maxf(max_x, w.x + half)
+		min_z = minf(min_z, w.z - half)
+		max_z = maxf(max_z, w.z + half)
+
+	var center: Vector3 = Vector3((min_x + max_x) * 0.5, 0.03, (min_z + max_z) * 0.5)
+	var extents: Vector3 = Vector3(
+		maxf((max_x - min_x) * 0.45, 0.25),
+		0.02,
+		maxf((max_z - min_z) * 0.45, 0.25)
+	)
+
+	var bubble_mesh: SphereMesh = SphereMesh.new()
+	bubble_mesh.radial_segments = 6
+	bubble_mesh.rings = 3
+	bubble_mesh.radius = 0.04
+	bubble_mesh.height = 0.08
+
+	var bubble_mat: StandardMaterial3D = StandardMaterial3D.new()
+	bubble_mat.albedo_color = modular_cfg.swamp_floor_color.lightened(0.45)
+	bubble_mat.albedo_color.a = 0.65
+	bubble_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bubble_mat.roughness = 0.15
+	bubble_mat.emission_enabled = true
+	bubble_mat.emission = modular_cfg.swamp_floor_color.lightened(0.25)
+	bubble_mat.emission_energy_multiplier = 0.45
+	bubble_mesh.material = bubble_mat
+
+	var bubbles: CPUParticles3D = CPUParticles3D.new()
+	bubbles.name = "SwampBubbles"
+	bubbles.position = center
+	bubbles.mesh = bubble_mesh
+	bubbles.amount = clampi(swamp_cells.size() * 6, 8, 48)
+	bubbles.lifetime = 2.0
+	bubbles.preprocess = 0.5
+	bubbles.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	bubbles.emission_box_extents = extents
+	bubbles.direction = Vector3.UP
+	bubbles.spread = 15.0
+	bubbles.gravity = Vector3(0.0, 0.12, 0.0)
+	bubbles.initial_velocity_min = 0.08
+	bubbles.initial_velocity_max = 0.22
+	bubbles.scale_amount_min = 0.6
+	bubbles.scale_amount_max = 1.25
+	bubbles.emitting = true
+	effects_root.add_child(bubbles)
+
+
+func _create_swamp_floor_material(biome_id: String, modular_cfg: BiomeConfig) -> StandardMaterial3D:
+	var mat: StandardMaterial3D = _create_biome_material(biome_id, "floor")
+	mat.albedo_color = modular_cfg.swamp_floor_color
+	mat.roughness = modular_cfg.swamp_floor_roughness
+	mat.metallic = 0.05
+	return mat
+
+
+func _populate_modular_multimeshes(parent: Node3D, items: Array, meshes: Array[Mesh]) -> void:
+	if items.is_empty() or meshes.is_empty():
+		return
+
+	var mesh_count: int = meshes.size()
+	var grouped: Dictionary = {}
+	for item_raw: Variant in items:
+		if not (item_raw is Dictionary):
+			continue
+		var item: Dictionary = item_raw as Dictionary
+		var area: Vector2i = item.get("area", Vector2i.ZERO) as Vector2i
+		var variant: int = posmod(int(item.get("variant", 0)), mesh_count)
+		var xf: Transform3D = item.get("xf", Transform3D.IDENTITY) as Transform3D
+		var key: Vector3i = Vector3i(area.x, area.y, variant)
+		if not grouped.has(key):
+			grouped[key] = []
+		(grouped[key] as Array).append(xf)
+
+	var sorted_keys: Array[Vector3i] = []
+	for k: Variant in grouped.keys():
+		if k is Vector3i:
+			sorted_keys.append(k as Vector3i)
+	sorted_keys.sort_custom(_compare_region_variant_key)
+
+	for key: Vector3i in sorted_keys:
+		var rx: int = key.x
+		var ry: int = key.y
+		var variant: int = key.z
+		var transforms: Array = grouped[key] as Array
+		if transforms.is_empty():
+			continue
+
+		var mesh: Mesh = meshes[variant]
+		if mesh == null:
+			continue
+
+		var mm: MultiMesh = MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		mm.instance_count = transforms.size()
+
+		var mesh_aabb: AABB = mesh.get_aabb()
+		var has_bounds: bool = false
+		var bounds: AABB = AABB()
+		for i: int in range(transforms.size()):
+			var xf: Transform3D = transforms[i] as Transform3D
+			mm.set_instance_transform(i, xf)
+			var inst_aabb: AABB = xf * mesh_aabb
+			if not has_bounds:
+				bounds = inst_aabb
+				has_bounds = true
+			else:
+				bounds = bounds.merge(inst_aabb)
+
+		var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
+		mmi.name = "Area_%d_%d_V%d" % [rx, ry, variant]
+		mmi.multimesh = mm
+		if has_bounds:
+			var padded: AABB = bounds.grow(0.01)
+			mm.custom_aabb = padded
+			mmi.custom_aabb = padded
+
+		parent.add_child(mmi)
+
+
+static func _compare_region_variant_key(a: Vector3i, b: Vector3i) -> bool:
+	if a.y != b.y:
+		return a.y < b.y
+	if a.x != b.x:
+		return a.x < b.x
+	return a.z < b.z
 
 
 func _build_outdoor_layer(floor_id: int, biome_id: String, biome: Dictionary) -> void:
@@ -316,12 +1073,16 @@ func _build_external_outdoor_props(floor_id: int, prop_scenes: Array[PackedScene
 
 
 func _build_procedural_forest_props(floor_id: int, biome_id: String) -> void:
+	_build_procedural_trunks(floor_id, biome_id)
+	_build_procedural_canopy(floor_id, biome_id)
+
+
+func _build_procedural_trunks(floor_id: int, biome_id: String) -> void:
 	var wall_tiles: Array[Vector2i] = _collect_visible_wall_tiles(floor_id)
 	if wall_tiles.is_empty():
 		return
 
 	var trunk_transforms: Array[Transform3D] = []
-	var foliage_transforms: Array[Transform3D] = []
 	var trunk_base_height: float = wall_height * 1.9
 
 	for pos: Vector2i in wall_tiles:
@@ -347,31 +1108,9 @@ func _build_procedural_forest_props(floor_id: int, biome_id: String) -> void:
 		var trunk_origin: Vector3 = Vector3(tx, (trunk_base_height * height_scale) * 0.5 - 0.05, tz)
 		trunk_transforms.append(Transform3D(trunk_basis, trunk_origin))
 
-		# 수관/덩굴 교차 알파 카드 배치 (y = wall_height * 1.05 ~ 1.65)
-		var canopy_pull: float = tile_size * 0.24
-		var fx: float = tx + pull.x * canopy_pull
-		var fz: float = tz + pull.y * canopy_pull
-		var lower_y: float = wall_height * lerpf(1.05, 1.24, _hash_float(pos.x, pos.y, 53))
-		var upper_y: float = wall_height * lerpf(1.42, 1.65, _hash_float(pos.x, pos.y, 59))
-		var card_scale: float = lerpf(0.96, 1.24, _hash_float(pos.x, pos.y, 61))
-		var base_yaw: float = _hash_float(pos.x, pos.y, 67) * TAU
+	if trunk_transforms.is_empty():
+		return
 
-		# 하단 수관(교차 2장: 벽 상단 직각 엣지 완화 + 덩굴 늘어짐)
-		for k: int in range(2):
-			var yaw: float = base_yaw + float(k) * (PI * 0.5)
-			var pitch: float = lerpf(-0.14, 0.14, _hash_float(pos.x, pos.y, 71 + k * 7))
-			var f_basis: Basis = Basis.from_euler(Vector3(pitch, yaw, 0.0)).scaled(Vector3.ONE * card_scale)
-			foliage_transforms.append(Transform3D(f_basis, Vector3(fx, lower_y, fz)))
-
-		# 상단 캐노피(교차 2장: 나무줄기 꼭대기를 자연스럽게 덮는 숲 실루엣)
-		var upper_scale: float = card_scale * lerpf(1.08, 1.32, _hash_float(pos.x, pos.y, 83))
-		for k: int in range(2):
-			var yaw: float = base_yaw + (PI * 0.25) + float(k) * (PI * 0.5)
-			var pitch: float = lerpf(-0.22, 0.22, _hash_float(pos.x, pos.y, 89 + k * 5))
-			var f_basis: Basis = Basis.from_euler(Vector3(pitch, yaw, 0.0)).scaled(Vector3.ONE * upper_scale)
-			foliage_transforms.append(Transform3D(f_basis, Vector3(tx, upper_y, tz)))
-
-	# 1. TrunkMultiMesh 생성 (팔각 원기둥)
 	var trunk_mesh: CylinderMesh = CylinderMesh.new()
 	trunk_mesh.radial_segments = 8
 	trunk_mesh.rings = 1
@@ -396,7 +1135,128 @@ func _build_procedural_forest_props(floor_id: int, biome_id: String) -> void:
 	add_child(trunk_node)
 	trunk_multimesh_instance = trunk_node
 
-	# 2. FoliageMultiMesh 생성 (양면 ALPHA_SCISSOR 교차 QuadMesh)
+
+func _build_procedural_canopy(floor_id: int, biome_id: String) -> void:
+	var wall_tiles: Array[Vector2i] = _collect_visible_wall_tiles(floor_id)
+	if wall_tiles.is_empty():
+		return
+
+	var foliage_transforms: Array[Transform3D] = []
+	for pos: Vector2i in wall_tiles:
+		var cx: float = float(pos.x) * tile_size
+		var cz: float = float(pos.y) * tile_size
+		var pull: Vector2 = _get_walkable_pull_vector(pos, floor_id)
+
+		var edge_bias: float = lerpf(0.20, 0.34, _hash_float(pos.x, pos.y, 11)) * tile_size
+		var jitter_x: float = (_hash_float(pos.x, pos.y, 17) - 0.5) * tile_size * 0.24
+		var jitter_z: float = (_hash_float(pos.x, pos.y, 23) - 0.5) * tile_size * 0.24
+		var tx: float = cx + pull.x * edge_bias + jitter_x
+		var tz: float = cz + pull.y * edge_bias + jitter_z
+
+		# 수관/덩굴 교차 알파 카드 배치 (y = wall_height * 1.05 ~ 1.65)
+		var canopy_pull: float = tile_size * 0.24
+		var fx: float = tx + pull.x * canopy_pull
+		var fz: float = tz + pull.y * canopy_pull
+		var lower_y: float = wall_height * lerpf(1.05, 1.24, _hash_float(pos.x, pos.y, 53))
+		var upper_y: float = wall_height * lerpf(1.42, 1.65, _hash_float(pos.x, pos.y, 59))
+		var card_scale: float = lerpf(0.96, 1.24, _hash_float(pos.x, pos.y, 61))
+		var base_yaw: float = _hash_float(pos.x, pos.y, 67) * TAU
+
+		# 하단 수관(교차 2장: 벽 상단 직각 엣지 완화 + 덩굴 늘어짐)
+		for k: int in range(2):
+			var yaw: float = base_yaw + float(k) * (PI * 0.5)
+			var pitch: float = lerpf(-0.14, 0.14, _hash_float(pos.x, pos.y, 71 + k * 7))
+			var f_basis: Basis = Basis.from_euler(Vector3(pitch, yaw, 0.0)).scaled(Vector3.ONE * card_scale)
+			foliage_transforms.append(Transform3D(f_basis, Vector3(fx, lower_y, fz)))
+
+		# 상단 캐노피(교차 2장: 나무줄기 꼭대기를 자연스럽게 덮는 숲 실루엣)
+		var upper_scale: float = card_scale * lerpf(1.08, 1.32, _hash_float(pos.x, pos.y, 83))
+		for k: int in range(2):
+			var yaw: float = base_yaw + (PI * 0.25) + float(k) * (PI * 0.5)
+			var pitch: float = lerpf(-0.22, 0.22, _hash_float(pos.x, pos.y, 89 + k * 5))
+			var f_basis: Basis = Basis.from_euler(Vector3(pitch, yaw, 0.0)).scaled(Vector3.ONE * upper_scale)
+			foliage_transforms.append(Transform3D(f_basis, Vector3(tx, upper_y, tz)))
+
+	_finalize_foliage_multimesh(biome_id, foliage_transforms)
+
+
+func _build_procedural_canopy_for_trees(
+	biome_id: String,
+	trees: Array,
+	tree_meshes: Array[Mesh],
+	modular_cfg: BiomeConfig
+) -> void:
+	if trees.is_empty():
+		return
+
+	var cards_per_tree: int = maxi(modular_cfg.modular_canopy_cards_per_tree, 1)
+	var scale_mult: float = maxf(modular_cfg.modular_canopy_scale_multiplier, 0.5)
+	var inward_max: float = maxf(modular_cfg.modular_canopy_corridor_inward_offset, 0.0)
+	var arch_count: int = maxi(cards_per_tree / 2, 1)
+
+	var foliage_transforms: Array[Transform3D] = []
+	for tree_raw: Variant in trees:
+		if not (tree_raw is Dictionary):
+			continue
+		var t: Dictionary = tree_raw as Dictionary
+		var wall: Vector2i = t.get("wall", Vector2i.ZERO) as Vector2i
+		var xf: Transform3D = t.get("xf", Transform3D.IDENTITY) as Transform3D
+		var front: Vector3 = (-xf.basis.z).normalized()
+		var right: Vector3 = xf.basis.x.normalized()
+		var canopy_y: float = _compute_canopy_y_for_tree(t, tree_meshes, modular_cfg)
+
+		var tx: float = xf.origin.x
+		var tz: float = xf.origin.z
+		var base_scale: float = lerpf(0.92, 1.14, _hash_float(wall.x, wall.y, 61)) * scale_mult
+		var base_yaw: float = _hash_float(wall.x, wall.y, 67) * TAU
+
+		for k: int in range(cards_per_tree):
+			var h1: float = _hash_float(wall.x, wall.y, 71 + k * 13)
+			var h2: float = _hash_float(wall.x, wall.y, 73 + k * 17)
+			var h3: float = _hash_float(wall.x, wall.y, 79 + k * 19)
+			var h4: float = _hash_float(wall.x, wall.y, 83 + k * 23)
+
+			if k < arch_count:
+				# 통로 안쪽(0.20~0.45m)으로 뻗어 머리 위로 울창한 숲 터널 아치를 형성하는 카드
+				var inward: float = lerpf(inward_max * 0.45, inward_max, h1)
+				var lateral: float = lerpf(-0.42, 0.42, h2)
+				var px: float = tx + front.x * inward + right.x * lateral
+				var pz: float = tz + front.z * inward + right.z * lateral
+				var py: float = maxf(canopy_y + lerpf(-0.12, 0.34, h3), 2.52)
+
+				var yaw: float = base_yaw + float(k) * (PI / float(arch_count)) + lerpf(-0.22, 0.22, h4)
+				var pitch: float = lerpf(0.46, 0.88, h1) # 천장 아치형 기울기(하단 시야 1.144m 완전 보존)
+				var roll: float = lerpf(-0.18, 0.18, h2)
+				var sx: float = base_scale * lerpf(0.95, 1.16, h3)
+				var sy: float = base_scale * lerpf(0.68, 0.86, h4)
+				var f_basis: Basis = Basis.from_euler(Vector3(pitch, yaw, roll)).scaled(Vector3(sx, sy, 1.0))
+				foliage_transforms.append(Transform3D(f_basis, Vector3(px, py, pz)))
+			else:
+				# 상단 크라운 캐노피(나무 상부를 빈틈없이 덮어 다층 숲 실루엣 완성)
+				var crown_idx: int = k - arch_count
+				var crown_total: int = maxi(cards_per_tree - arch_count, 1)
+				var inward: float = lerpf(-0.08, inward_max * 0.55, h1)
+				var lateral: float = lerpf(-0.36, 0.36, h2)
+				var px: float = tx + front.x * inward + right.x * lateral
+				var pz: float = tz + front.z * inward + right.z * lateral
+				var py: float = maxf(canopy_y + lerpf(0.32, 0.96, h3), 2.85)
+
+				var yaw: float = base_yaw + (PI * 0.25) + float(crown_idx) * (PI / float(crown_total)) + lerpf(-0.20, 0.20, h4)
+				var pitch: float = lerpf(-0.34, 0.34, h1)
+				var roll: float = lerpf(-0.16, 0.16, h2)
+				var cs: float = base_scale * lerpf(0.98, 1.22, h3)
+				var f_basis: Basis = Basis.from_euler(Vector3(pitch, yaw, roll)).scaled(Vector3(cs, cs * 0.88, 1.0))
+				foliage_transforms.append(Transform3D(f_basis, Vector3(px, py, pz)))
+
+	_finalize_foliage_multimesh(biome_id, foliage_transforms)
+
+
+func _finalize_foliage_multimesh(biome_id: String, foliage_transforms: Array[Transform3D]) -> void:
+	if foliage_transforms.is_empty():
+		return
+
+	last_canopy_transforms = foliage_transforms.duplicate()
+
 	var foliage_mesh: QuadMesh = QuadMesh.new()
 	foliage_mesh.size = Vector2(tile_size * 1.42, tile_size * 1.15)
 
@@ -411,12 +1271,28 @@ func _build_procedural_forest_props(floor_id: int, biome_id: String) -> void:
 	foliage_mm.transform_format = MultiMesh.TRANSFORM_3D
 	foliage_mm.mesh = foliage_mesh
 	foliage_mm.instance_count = foliage_transforms.size()
+
+	var mesh_aabb: AABB = foliage_mesh.get_aabb()
+	var has_bounds: bool = false
+	var bounds: AABB = AABB()
 	for i: int in range(foliage_transforms.size()):
-		foliage_mm.set_instance_transform(i, foliage_transforms[i])
+		var xf: Transform3D = foliage_transforms[i]
+		foliage_mm.set_instance_transform(i, xf)
+		var inst_aabb: AABB = xf * mesh_aabb
+		if not has_bounds:
+			bounds = inst_aabb
+			has_bounds = true
+		else:
+			bounds = bounds.merge(inst_aabb)
 
 	var foliage_node: MultiMeshInstance3D = MultiMeshInstance3D.new()
 	foliage_node.name = "FoliageMultiMesh"
 	foliage_node.multimesh = foliage_mm
+	foliage_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	if has_bounds:
+		var padded: AABB = bounds.grow(0.01)
+		foliage_mm.custom_aabb = padded
+		foliage_node.custom_aabb = padded
 	add_child(foliage_node)
 	foliage_multimesh_instance = foliage_node
 

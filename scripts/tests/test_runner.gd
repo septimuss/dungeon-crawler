@@ -25,7 +25,7 @@ func _assert(condition: bool, label: String) -> void:
 
 
 func _run_all_tests() -> void:
-	print("=== SPEC-08 ~ SPEC-19 Headless Unit & Integration Test Runner ===")
+	print("=== SPEC-08 ~ SPEC-23 Headless Unit & Integration Test Runner ===")
 
 	# SPEC-08 suite
 	test_data_db_load_and_validate()
@@ -137,6 +137,30 @@ func _run_all_tests() -> void:
 	await test_spec19_spell_detail_panel_ui_3stage_flow_and_locale()
 	await test_spec19_camp_status_spell_split_and_town_shared_integration()
 	await test_spec19_global_no_scrollbar_and_equip_matrix_cleanup()
+
+	# SPEC-20 suite
+	test_spec20_edge_planner_floor3_invariants()
+	test_spec20_edge_planner_tree_exclusions_and_spacing()
+	await test_spec20_dungeon_builder_modular_toggle_and_fallbacks()
+	test_spec20_asset_registry_static_module_mesh_safety()
+
+	# SPEC-21 suite
+	test_spec21_corner_classification_and_invariants()
+	await test_spec21_canopy_snapped_to_modular_trees()
+	await test_spec21_event_prop_spawn_clearance_and_visibility()
+	await test_spec21_swamp_surface_partition_zero_overlap()
+	await test_spec21_roundtrip_cleanup_and_optional_fallbacks()
+
+	# SPEC-22 suite
+	test_spec22_forest_8_modules_load_uv_and_materials()
+	await test_spec22_forest_floor3_multi_variant_batches()
+	await test_spec22_event_flower_glb_replaces_fallback_and_cleanup()
+
+	# SPEC-23 suite
+	await test_spec23_canopy_density_and_overhang_clearance()
+	await test_spec23_bank_foliage_and_event_pad_suppression()
+	await test_spec23_environment_ssao_and_glow_layer_preserved()
+	await test_spec23_region_sizes_and_5x_roundtrip_zero_leaks()
 
 	# Standalone Windows Release Build Pipeline suite
 	await test_windows_release_build_pipeline()
@@ -8185,6 +8209,1442 @@ func test_spec19_global_no_scrollbar_and_equip_matrix_cleanup() -> void:
 	eq_ui.close_panel()
 	main.queue_free()
 	await process_frame
+
+
+## =========================================================
+## SPEC-20 자동화 테스트 스위트 (79 ~ 82)
+## =========================================================
+
+## 79. SPEC-20 DungeonEdgePlanner Floor 3 불변량·앵커/정면 방향·완전 결정론적 재현성 검증
+func test_spec20_edge_planner_floor3_invariants() -> void:
+	print("-- test_spec20_edge_planner_floor3_invariants --")
+	var plan: Dictionary = DungeonEdgePlanner.generate(MapData.FOREST_FLOOR)
+
+	var ground: Array = plan.get("ground", []) as Array
+	var edges: Array = plan.get("edges", []) as Array
+	var counts: Dictionary = plan.get("counts", {}) as Dictionary
+	var edge_lookup: Dictionary = plan.get("edge_lookup", {}) as Dictionary
+
+	var floor_cells: int = 0
+	var door_cells: int = 0
+	for p_raw: Variant in ground:
+		var p: Vector2i = p_raw as Vector2i
+		var tile: int = MapData.get_tile(p, MapData.FOREST_FLOOR)
+		if tile == MapData.TILE_FLOOR:
+			floor_cells += 1
+		elif tile == MapData.TILE_DOOR:
+			door_cells += 1
+
+	_assert(
+		ground.size() == 201 and floor_cells == 198 and door_cells == 3,
+		"[20/Planner] Floor 3 ground == 201 (floor=%d, door=%d)" % [floor_cells, door_cells]
+	)
+	_assert(edges.size() == 328, "[20/Planner] Floor 3 exposed edges == 328 (got %d)" % edges.size())
+
+	var c1: int = 0
+	var c2: int = 0
+	var c3: int = 0
+	for wall_key: Variant in counts.keys():
+		var cnt: int = int(counts[wall_key])
+		if cnt == 1:
+			c1 += 1
+		elif cnt == 2:
+			c2 += 1
+		elif cnt == 3:
+			c3 += 1
+	_assert(
+		counts.size() == 175 and c1 == 61 and c2 == 75 and c3 == 39,
+		"[20/Planner] Floor 3 wall counts == 175 (1-face=%d, 2-face=%d, 3-face=%d)" % [c1, c2, c3]
+	)
+	_assert(
+		int(counts.get(Vector2i(2, 2), -1)) == 3,
+		"[20/Planner] Floor 3 counts[(2,2)] == 3 (got %d)" % int(counts.get(Vector2i(2, 2), -1))
+	)
+
+	# 중복 edge_key 0건 + 모든 앵커/정면 방향이 기존 DungeonBuilder 평면 벽 바닥 중심/노멀과 수학적 일치
+	var seen_keys: Dictionary = {}
+	var dup_keys: int = 0
+	var geometry_ok: bool = true
+	var area_ok: bool = true
+	var expected_normals: Array[Vector3] = [
+		Vector3.BACK,    # 0: N wall faces +Z into corridor
+		Vector3.LEFT,    # 1: E wall faces -X into corridor
+		Vector3.FORWARD, # 2: S wall faces -Z into corridor
+		Vector3.RIGHT,   # 3: W wall faces +X into corridor
+	]
+	var half: float = DungeonEdgePlanner.DEFAULT_TILE_SIZE * 0.5
+	for e_raw: Variant in edges:
+		var e: Dictionary = e_raw as Dictionary
+		var ek: Vector3i = e["edge_key"] as Vector3i
+		if seen_keys.has(ek):
+			dup_keys += 1
+		seen_keys[ek] = true
+		if not edge_lookup.has(ek):
+			geometry_ok = false
+
+		var p: Vector2i = e["p"] as Vector2i
+		var dir_idx: int = int(e["dir"])
+		var d: Vector2i = MapData.DIR_VECTORS[dir_idx]
+		var xf: Transform3D = e["xf"] as Transform3D
+		var expected_origin: Vector3 = Vector3(
+			float(p.x) * DungeonEdgePlanner.DEFAULT_TILE_SIZE + float(d.x) * half,
+			0.0,
+			float(p.y) * DungeonEdgePlanner.DEFAULT_TILE_SIZE + float(d.y) * half
+		)
+		var expected_front: Vector3 = expected_normals[dir_idx]
+		if not xf.origin.is_equal_approx(expected_origin) or not (-xf.basis.z).is_equal_approx(expected_front):
+			geometry_ok = false
+
+		var expected_area: Vector2i = Vector2i(floori(float(p.x) / 5.0), floori(float(p.y) / 5.0))
+		if (e["area"] as Vector2i) != expected_area:
+			area_ok = false
+
+	_assert(
+		dup_keys == 0 and edge_lookup.size() == 328,
+		"[20/Planner] Zero duplicate edge_keys and edge_lookup size == 328 (dups=%d, lookup=%d)" % [dup_keys, edge_lookup.size()]
+	)
+	_assert(
+		geometry_ok and area_ok,
+		"[20/Planner] Every edge origin, -basis.z normal, and 5x5 region matches DungeonBuilder flat walls exactly"
+	)
+
+	# 동일 입력 2회 호출 완전 재현성 검증
+	var run_a: Dictionary = DungeonEdgePlanner.generate(MapData.FOREST_FLOOR, 2.0, 5, 52, 1.2, [], 3, 2)
+	var run_b: Dictionary = DungeonEdgePlanner.generate(MapData.FOREST_FLOOR, 2.0, 5, 52, 1.2, [], 3, 2)
+	var deterministic_ok: bool = (
+		(run_a["ground"] as Array) == (run_b["ground"] as Array)
+		and (run_a["counts"] as Dictionary) == (run_b["counts"] as Dictionary)
+		and (run_a["reserved"] as Array) == (run_b["reserved"] as Array)
+		and (run_a["edge_lookup"] as Dictionary) == (run_b["edge_lookup"] as Dictionary)
+		and (run_a["edges"] as Array).size() == (run_b["edges"] as Array).size()
+		and (run_a["trees"] as Array).size() == (run_b["trees"] as Array).size()
+	)
+	if deterministic_ok:
+		var ea_list: Array = run_a["edges"] as Array
+		var eb_list: Array = run_b["edges"] as Array
+		for i: int in range(ea_list.size()):
+			var ea: Dictionary = ea_list[i] as Dictionary
+			var eb: Dictionary = eb_list[i] as Dictionary
+			if (
+				ea["edge_key"] != eb["edge_key"]
+				or int(ea["variant"]) != int(eb["variant"])
+				or not (ea["xf"] as Transform3D).is_equal_approx(eb["xf"] as Transform3D)
+			):
+				deterministic_ok = false
+				break
+	if deterministic_ok:
+		var ta_list: Array = run_a["trees"] as Array
+		var tb_list: Array = run_b["trees"] as Array
+		for i: int in range(ta_list.size()):
+			var ta: Dictionary = ta_list[i] as Dictionary
+			var tb: Dictionary = tb_list[i] as Dictionary
+			if (
+				ta["edge_key"] != tb["edge_key"]
+				or int(ta["variant"]) != int(tb["variant"])
+				or not (ta["xf"] as Transform3D).is_equal_approx(tb["xf"] as Transform3D)
+			):
+				deterministic_ok = false
+				break
+	_assert(deterministic_ok, "[20/Planner] Repeated generate() calls with identical arguments are 100% deterministic")
+
+
+## 80. SPEC-20 DungeonEdgePlanner 벽 칸당 최대 1나무, 문/이벤트/사용자 예약 배제 및 최소 간격 검증
+func test_spec20_edge_planner_tree_exclusions_and_spacing() -> void:
+	print("-- test_spec20_edge_planner_tree_exclusions_and_spacing --")
+	var custom_reserved: Array[Vector2i] = [Vector2i(2, 1), Vector2i(7, 3)]
+	var min_spacing: float = 1.2
+	var plan: Dictionary = DungeonEdgePlanner.generate(
+		MapData.FOREST_FLOOR,
+		2.0,
+		5,
+		100,
+		min_spacing,
+		custom_reserved,
+		2,
+		3
+	)
+
+	var reserved: Array = plan.get("reserved", []) as Array
+	var reserved_set: Dictionary = {}
+	for r_raw: Variant in reserved:
+		reserved_set[r_raw as Vector2i] = true
+
+	var floor_events: Dictionary = MapData.get_floor_events(MapData.FOREST_FLOOR)
+	var all_events_reserved: bool = true
+	for ev_key: Variant in floor_events.keys():
+		if not reserved_set.has(ev_key):
+			all_events_reserved = false
+	var all_custom_reserved: bool = reserved_set.has(Vector2i(2, 1)) and reserved_set.has(Vector2i(7, 3))
+	_assert(
+		all_events_reserved and all_custom_reserved,
+		"[20/Trees] Reserved set merges MapData floor events and caller-supplied reserved_cells"
+	)
+
+	var trees: Array = plan.get("trees", []) as Array
+	_assert(trees.size() > 0, "[20/Trees] Tree planner produces non-empty trees at density=100 (got %d)" % trees.size())
+
+	var seen_walls: Dictionary = {}
+	var dup_wall_tree: int = 0
+	var door_violations: int = 0
+	var reserved_violations: int = 0
+	var variant_ok: bool = true
+	for t_raw: Variant in trees:
+		var t: Dictionary = t_raw as Dictionary
+		var wall: Vector2i = t["wall"] as Vector2i
+		var p: Vector2i = t["p"] as Vector2i
+		if seen_walls.has(wall):
+			dup_wall_tree += 1
+		seen_walls[wall] = true
+		if MapData.is_door(p, MapData.FOREST_FLOOR):
+			door_violations += 1
+		if reserved_set.has(p):
+			reserved_violations += 1
+		var expected_var: int = DungeonEdgePlanner.seed_for(MapData.FOREST_FLOOR, wall, int(t["dir"]), 131) % 3
+		if int(t.get("variant", -1)) != expected_var:
+			variant_ok = false
+
+	_assert(dup_wall_tree == 0, "[20/Trees] At most 1 tree selected per wall cell (duplicates=%d)" % dup_wall_tree)
+	_assert(
+		door_violations == 0 and reserved_violations == 0,
+		"[20/Trees] Zero trees placed on door or reserved/event cells (door=%d, reserved=%d)" % [door_violations, reserved_violations]
+	)
+	_assert(variant_ok, "[20/Trees] Tree variants follow deterministic salt-131 formula without mutating wall edges")
+
+	# 모든 채택 나무 쌍의 수평 거리 >= min_tree_spacing 검증
+	var min_pair_dist: float = INF
+	var spacing_violations: int = 0
+	for i: int in range(trees.size()):
+		var a_org: Vector3 = ((trees[i] as Dictionary)["xf"] as Transform3D).origin
+		var a_2d: Vector2 = Vector2(a_org.x, a_org.z)
+		for j: int in range(i + 1, trees.size()):
+			var b_org: Vector3 = ((trees[j] as Dictionary)["xf"] as Transform3D).origin
+			var b_2d: Vector2 = Vector2(b_org.x, b_org.z)
+			var dist: float = a_2d.distance_to(b_2d)
+			min_pair_dist = minf(min_pair_dist, dist)
+			if dist < min_spacing - 0.0001:
+				spacing_violations += 1
+	_assert(
+		spacing_violations == 0,
+		"[20/Trees] All accepted tree pairs respect min_tree_spacing=%.2fm (min_dist=%.4fm, violations=%d)" % [min_spacing, min_pair_dist, spacing_violations]
+	)
+
+	# 밀도 0% 및 큰 최소 간격(3.5m) 동작 검증
+	var zero_plan: Dictionary = DungeonEdgePlanner.generate(MapData.FOREST_FLOOR, 2.0, 5, 0, 1.2)
+	var wide_plan: Dictionary = DungeonEdgePlanner.generate(MapData.FOREST_FLOOR, 2.0, 5, 100, 3.5)
+	var wide_trees: Array = wide_plan.get("trees", []) as Array
+	var wide_ok: bool = wide_trees.size() > 0 and wide_trees.size() < trees.size()
+	for i: int in range(wide_trees.size()):
+		var a_org: Vector3 = ((wide_trees[i] as Dictionary)["xf"] as Transform3D).origin
+		for j: int in range(i + 1, wide_trees.size()):
+			var b_org: Vector3 = ((wide_trees[j] as Dictionary)["xf"] as Transform3D).origin
+			if Vector2(a_org.x, a_org.z).distance_to(Vector2(b_org.x, b_org.z)) < 3.5 - 0.0001:
+				wide_ok = false
+	_assert(
+		(zero_plan.get("trees", []) as Array).is_empty() and wide_ok,
+		"[20/Trees] Density=0 yields 0 trees and larger min_tree_spacing=3.5m reduces/enforces spacing cleanly"
+	)
+
+
+## 81. SPEC-20 DungeonBuilder use_modular_edges 토글, 문 높이 분리, 레이어별 독립 폴백 및 3->1->3 층 전환 정리 검증
+func test_spec20_dungeon_builder_modular_toggle_and_fallbacks() -> void:
+	print("-- test_spec20_dungeon_builder_modular_toggle_and_fallbacks --")
+	# BiomeConfig 기본 @export 필드 검증
+	var default_cfg: BiomeConfig = BiomeConfig.new()
+	_assert(
+		not default_cfg.use_modular_edges
+		and default_cfg.edge_region_size == 5
+		and default_cfg.modular_wall_paths.is_empty()
+		and default_cfg.modular_tree_paths.is_empty()
+		and default_cfg.modular_tree_density_pct == 52
+		and is_equal_approx(default_cfg.modular_tree_min_spacing, 1.2)
+		and default_cfg.keep_procedural_canopy_with_modular_trees,
+		"[20/BiomeConfig] Default BiomeConfig @export modular fields match SPEC-20 defaults"
+	)
+
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+
+	# 1. use_modular_edges = false -> 기존 평면 벽 328면 및 문 높이 100% 보존
+	var off_cfg: BiomeConfig = BiomeConfig.new()
+	off_cfg.use_modular_edges = false
+	builder.set_biome_modular_override("forest", off_cfg)
+	builder.build_floor(MapData.FOREST_FLOOR)
+
+	var legacy_door_aabb: AABB = builder.door_mesh_instance.mesh.get_aabb()
+	var legacy_wall_aabb: AABB = builder.wall_mesh_instance.mesh.get_aabb()
+	_assert(
+		builder.last_wall_quad_count == 328
+		and builder.wall_mesh_instance.mesh != null
+		and builder.outdoor_props_root == null
+		and builder.trunk_multimesh_instance != null
+		and builder.foliage_multimesh_instance != null
+		and is_equal_approx(legacy_wall_aabb.size.y, 1.87)
+		and is_equal_approx(legacy_door_aabb.size.y, 1.87),
+		"[20/Builder] use_modular_edges=false preserves exact 328 flat walls, procedural forest props, and 1.87m door height"
+	)
+
+	# 2. 야외 벽 높이(outdoor_wall_height_scale) 변경 시 문 높이 불변 검증
+	builder.outdoor_wall_height_scale = 0.55
+	builder.build_floor(MapData.FOREST_FLOOR)
+	var short_wall_aabb: AABB = builder.wall_mesh_instance.mesh.get_aabb()
+	var door_after_wall_resize: AABB = builder.door_mesh_instance.mesh.get_aabb()
+	_assert(
+		is_equal_approx(short_wall_aabb.size.y, builder.wall_height * 0.55)
+		and door_after_wall_resize.is_equal_approx(legacy_door_aabb),
+		"[20/Builder] Adjusting outdoor_wall_height_scale changes wall height without altering door height/position by even 1px"
+	)
+	builder.outdoor_wall_height_scale = 0.85
+
+	# 3. use_modular_edges = true + 누락 GLB 경로 -> 크래시 없이 벽/나무/수관 전체 폴백
+	var missing_cfg: BiomeConfig = BiomeConfig.new()
+	missing_cfg.use_modular_edges = true
+	missing_cfg.modular_wall_paths = PackedStringArray(["res://assets/models/forest/__missing_bank_20__.glb"])
+	missing_cfg.modular_tree_paths = PackedStringArray(["res://assets/models/forest/__missing_tree_20__.glb"])
+	builder.set_biome_modular_override("forest", missing_cfg)
+	builder.build_floor(MapData.FOREST_FLOOR)
+	var missing_walls_node: Node = builder.outdoor_props_root.get_node_or_null("ModularWalls") if builder.outdoor_props_root != null else null
+	var missing_trees_node: Node = builder.outdoor_props_root.get_node_or_null("ModularTrees") if builder.outdoor_props_root != null else null
+	_assert(
+		builder.last_wall_quad_count == 328
+		and builder.wall_mesh_instance.mesh != null
+		and missing_walls_node == null
+		and missing_trees_node == null
+		and builder.trunk_multimesh_instance != null
+		and builder.foliage_multimesh_instance != null
+		and builder.door_mesh_instance.mesh.get_aabb().is_equal_approx(legacy_door_aabb),
+		"[20/Builder] Missing wall & tree GLB paths safely fall back to 328 flat walls + procedural trunks/canopy"
+	)
+
+	# 4. 레이어별 독립 폴백 A: 유효 BoxMesh 벽체 주입 + 나무 GLB 누락 -> 벽체 모듈/평면 생략 + 절차적 줄기 폴백 유지
+	var wall_box: BoxMesh = BoxMesh.new()
+	wall_box.size = Vector3(2.0, 1.5, 0.3)
+	builder.set_modular_mesh_overrides([wall_box] as Array[Mesh], [] as Array[Mesh])
+	builder.build_floor(MapData.FOREST_FLOOR)
+
+	var walls_node: Node = builder.outdoor_props_root.get_node_or_null("ModularWalls") if builder.outdoor_props_root != null else null
+	var trees_node: Node = builder.outdoor_props_root.get_node_or_null("ModularTrees") if builder.outdoor_props_root != null else null
+	var wall_stats: Dictionary = _inspect_modular_multimesh_group(walls_node)
+	_assert(
+		builder.last_wall_quad_count == 0
+		and builder.wall_mesh_instance.mesh == null
+		and walls_node != null
+		and trees_node == null
+		and int(wall_stats["mmi_count"]) > 0
+		and int(wall_stats["total_instances"]) == 328
+		and bool(wall_stats["all_custom_aabb_valid"])
+		and bool(wall_stats["all_names_valid"])
+		and builder.trunk_multimesh_instance != null
+		and builder.foliage_multimesh_instance != null
+		and builder.door_mesh_instance.mesh.get_aabb().is_equal_approx(legacy_door_aabb),
+		"[20/Builder] Wall BoxMesh omits 328 flat walls, builds OutdoorProps/ModularWalls MultiMeshes with valid custom_aabb, preserves door height & procedural trunk fallback"
+	)
+
+	# 5. 레이어별 독립 폴백 B: 벽체 GLB 누락 + 유효 BoxMesh 나무 주입 + keep_procedural_canopy=false
+	var tree_box: BoxMesh = BoxMesh.new()
+	tree_box.size = Vector3(0.6, 3.8, 0.6)
+	missing_cfg.keep_procedural_canopy_with_modular_trees = false
+	builder.set_modular_mesh_overrides([] as Array[Mesh], [tree_box] as Array[Mesh])
+	builder.build_floor(MapData.FOREST_FLOOR)
+
+	var walls_node_b: Node = builder.outdoor_props_root.get_node_or_null("ModularWalls") if builder.outdoor_props_root != null else null
+	var trees_node_b: Node = builder.outdoor_props_root.get_node_or_null("ModularTrees") if builder.outdoor_props_root != null else null
+	var tree_stats_b: Dictionary = _inspect_modular_multimesh_group(trees_node_b)
+	var planned_tree_count: int = (builder.last_modular_plan.get("trees", []) as Array).size()
+	_assert(
+		builder.last_wall_quad_count == 328
+		and builder.wall_mesh_instance.mesh != null
+		and walls_node_b == null
+		and trees_node_b != null
+		and int(tree_stats_b["total_instances"]) == planned_tree_count
+		and bool(tree_stats_b["all_custom_aabb_valid"])
+		and builder.trunk_multimesh_instance == null
+		and builder.foliage_multimesh_instance == null,
+		"[20/Builder] Missing wall + modular tree BoxMesh keeps flat walls, builds ModularTrees, omits procedural trunks & respects keep_procedural_canopy=false"
+	)
+
+	# 6. 기본 forest 바이옴 실제 GLB(bank.glb, tree.glb) 로드 + floor 3 -> 1 -> 3 왕복 전환 정리 및 누수 0 검증
+	builder.clear_modular_mesh_overrides()
+	builder.clear_biome_modular_overrides()
+	builder.build_floor(MapData.FOREST_FLOOR)
+
+	var glb_walls: Node = builder.outdoor_props_root.get_node_or_null("ModularWalls") if builder.outdoor_props_root != null else null
+	var glb_trees: Node = builder.outdoor_props_root.get_node_or_null("ModularTrees") if builder.outdoor_props_root != null else null
+	var glb_wall_stats: Dictionary = _inspect_modular_multimesh_group(glb_walls)
+	var glb_tree_stats: Dictionary = _inspect_modular_multimesh_group(glb_trees)
+	var glb_planned_trees: int = (builder.last_modular_plan.get("trees", []) as Array).size()
+	_assert(
+		builder.last_wall_quad_count == 0
+		and builder.wall_mesh_instance.mesh == null
+		and int(glb_wall_stats["total_instances"]) == 328
+		and bool(glb_wall_stats["all_custom_aabb_valid"])
+		and int(glb_tree_stats["total_instances"]) == glb_planned_trees
+		and glb_planned_trees > 0
+		and bool(glb_tree_stats["all_custom_aabb_valid"])
+		and builder.trunk_multimesh_instance == null
+		and builder.foliage_multimesh_instance != null
+		and builder.door_mesh_instance.mesh.get_aabb().is_equal_approx(legacy_door_aabb),
+		"[20/Builder] Default forest biome builds 328 bank.glb wall instances + %d tree.glb instances with canopy & unchanged door" % glb_planned_trees
+	)
+
+	var orphan_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var f3_child_count_before: int = builder.get_child_count()
+	var f3_outdoor_nodes_before: int = _count_subtree_nodes(builder.outdoor_props_root)
+
+	builder.build_floor(MapData.START_FLOOR)
+	_assert(
+		builder.outdoor_props_root == null
+		and builder.get_node_or_null("OutdoorProps") == null
+		and builder.trunk_multimesh_instance == null
+		and builder.foliage_multimesh_instance == null
+		and builder.ceiling_mesh_instance != null
+		and builder.ceiling_mesh_instance.mesh != null
+		and builder.last_wall_quad_count > 0
+		and is_equal_approx(builder.door_mesh_instance.mesh.get_aabb().size.y, builder.wall_height),
+		"[20/Builder] Switching floor 3 -> 1 completely removes OutdoorProps and restores indoor dungeon ceiling/walls/2.2m doors"
+	)
+
+	builder.build_floor(MapData.FOREST_FLOOR)
+	var f3_child_count_after: int = builder.get_child_count()
+	var f3_outdoor_nodes_after: int = _count_subtree_nodes(builder.outdoor_props_root)
+	var orphan_after: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	_assert(
+		f3_child_count_after == f3_child_count_before
+		and f3_outdoor_nodes_after == f3_outdoor_nodes_before
+		and orphan_after == orphan_before,
+		"[20/Builder] Round-trip floor 3 -> 1 -> 3 preserves exact node count (%d) & OutdoorProps subtree (%d) with 0 orphan leaks" % [f3_child_count_after, f3_outdoor_nodes_after]
+	)
+
+	builder.queue_free()
+	await process_frame
+
+
+## 82. SPEC-20 AssetRegistry.load_static_module_mesh 안전 폴백·캐시·규격 위반 차단 및 ObjectDB 누수 0 검증
+func test_spec20_asset_registry_static_module_mesh_safety() -> void:
+	print("-- test_spec20_asset_registry_static_module_mesh_safety --")
+	var orphan_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var reg: AssetRegistry = AssetRegistry.new()
+
+	# 1. 빈 문자열 및 미존재 경로 -> 에러/경고 없이 null 반환
+	var missing_path: String = "res://assets/models/forest/__nonexistent_module_999__.glb"
+	_assert(
+		reg.load_static_module_mesh("") == null
+		and reg.load_static_module_mesh("   ") == null,
+		"[20/AssetRegistry] Empty or whitespace path returns null safely"
+	)
+	_assert(
+		reg.load_static_module_mesh(missing_path) == null
+		and reg.load_static_module_mesh(missing_path) == null
+		and not reg.has_logged_static_module_warning(missing_path),
+		"[20/AssetRegistry] Non-existent path returns null safely (cached) without spurious warnings"
+	)
+
+	# 2. 유효 GLB 로드 및 캐시 재사용 검증 (BiomeConfig forest 기본 경로 연동)
+	var forest_cfg: BiomeConfig = BiomeConfig.get_modular_config("forest")
+	var sample_bank_path: String = forest_cfg.modular_wall_paths[0] if not forest_cfg.modular_wall_paths.is_empty() else "res://assets/models/forest/bank_a.glb"
+	var sample_tree_path: String = forest_cfg.modular_tree_paths[0] if not forest_cfg.modular_tree_paths.is_empty() else "res://assets/models/forest/tree_a.glb"
+	var bank_mesh_1: Mesh = reg.load_static_module_mesh(sample_bank_path)
+	var bank_mesh_2: Mesh = reg.load_static_module_mesh(sample_bank_path)
+	var tree_mesh: Mesh = reg.load_static_module_mesh(sample_tree_path)
+	_assert(
+		bank_mesh_1 != null
+		and bank_mesh_1 == bank_mesh_2
+		and bank_mesh_1.get_aabb().has_volume()
+		and tree_mesh != null
+		and tree_mesh.get_aabb().has_volume(),
+		"[20/AssetRegistry] Valid %s and %s load as cached Mesh with valid volume" % [sample_bank_path.get_file(), sample_tree_path.get_file()]
+	)
+
+	# 3. 비-PackedScene 및 메시 조건 불일치 PackedScene -> 1회 경고 후 null 반환 + 임시 노드 즉시 해제
+	var non_scene_path: String = "res://resources/vfx/impact_gold.tres"
+	var invalid_scene_path: String = "res://scenes/ui/dialog_ui.tscn"
+	_assert(
+		reg.load_static_module_mesh(non_scene_path) == null
+		and reg.has_logged_static_module_warning(non_scene_path)
+		and reg.load_static_module_mesh(invalid_scene_path) == null
+		and reg.has_logged_static_module_warning(invalid_scene_path),
+		"[20/AssetRegistry] Non-PackedScene or invalid scene (0 MeshInstance3D) logs warning once and returns null safely"
+	)
+
+	reg.clear_cache()
+	var orphan_after: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	_assert(
+		not reg.has_logged_static_module_warning(invalid_scene_path)
+		and orphan_after == orphan_before,
+		"[20/AssetRegistry] clear_cache() resets static module cache/warnings and leaves 0 orphan nodes"
+	)
+
+
+## =========================================================
+## SPEC-21 자동화 테스트 스위트 (83 ~ 87)
+## =========================================================
+
+## 83. SPEC-21 외각/내각 모서리 분류, 대각선 단독 접촉 배제, 벽면 소형 프롭 및 결정론성 검증
+func test_spec21_corner_classification_and_invariants() -> void:
+	print("-- test_spec21_corner_classification_and_invariants --")
+	var plan: Dictionary = DungeonEdgePlanner.generate(MapData.FOREST_FLOOR)
+	var outer_corners: Array = plan.get("outer_corners", []) as Array
+	var edges: Array = plan.get("edges", []) as Array
+	var counts: Dictionary = plan.get("counts", {}) as Dictionary
+	var edge_props: Array = plan.get("edge_props", []) as Array
+
+	_assert(outer_corners.size() > 0, "[21/Corners] Floor 3 produces outer corners (got %d)" % outer_corners.size())
+
+	# 1. 벽 칸 (2, 2)는 정확히 2개의 외각 모서리(북서 corner_id=3, 남서 corner_id=2)를 산출해야 함
+	var c22_ids: Array[int] = []
+	var c22_geom_ok: bool = true
+	for c_raw: Variant in outer_corners:
+		var c: Dictionary = c_raw as Dictionary
+		if (c["wall"] as Vector2i) == Vector2i(2, 2):
+			var cid: int = int(c["corner_id"])
+			c22_ids.append(cid)
+			var xf: Transform3D = c["xf"] as Transform3D
+			if cid == 3: # NW: anchor (3, 0, 3), front (-1, 0, -1).normalized()
+				if not xf.origin.is_equal_approx(Vector3(3.0, 0.0, 3.0)) or not (-xf.basis.z).is_equal_approx(Vector3(-1.0, 0.0, -1.0).normalized()):
+					c22_geom_ok = false
+			elif cid == 2: # SW: anchor (3, 0, 5), front (-1, 0, 1).normalized()
+				if not xf.origin.is_equal_approx(Vector3(3.0, 0.0, 5.0)) or not (-xf.basis.z).is_equal_approx(Vector3(-1.0, 0.0, 1.0).normalized()):
+					c22_geom_ok = false
+	c22_ids.sort()
+	_assert(
+		c22_ids == [2, 3] and c22_geom_ok,
+		"[21/Corners] Wall (2,2) produces exactly 2 outer corners (SW=2, NW=3) with exact vertex anchor and diagonal outward normal"
+	)
+
+	# 2. 대각선 단독 접촉 벽(노출면 0개)은 outer_corners에 절대 포함되지 않음
+	var diag_only_walls: Dictionary = {}
+	for gy: int in range(MapData.MAP_HEIGHT):
+		for gx: int in range(MapData.MAP_WIDTH):
+			var wp: Vector2i = Vector2i(gx, gy)
+			if not MapData.is_wall(wp, MapData.FOREST_FLOOR) or counts.has(wp):
+				continue
+			for dy: int in [-1, 1]:
+				for dx: int in [-1, 1]:
+					if MapData.is_walkable(Vector2i(gx + dx, gy + dy), MapData.FOREST_FLOOR):
+						diag_only_walls[wp] = true
+						break
+	var diag_leaked: int = 0
+	var low_count_leaked: int = 0
+	for c_raw: Variant in outer_corners:
+		var w: Vector2i = (c_raw as Dictionary)["wall"] as Vector2i
+		if diag_only_walls.has(w):
+			diag_leaked += 1
+		if int(counts.get(w, 0)) < 2:
+			low_count_leaked += 1
+	_assert(
+		diag_only_walls.size() > 0 and diag_leaked == 0 and low_count_leaked == 0,
+		"[21/Corners] Diagonal-only walls (%d found) and 1-face walls are never emitted as outer_corners" % diag_only_walls.size()
+	)
+
+	# 3. 내각 모서리 플래그(inner_corner_left / inner_corner_right) 전수 검증 + (1,1) 대표 확인
+	var inner_flags_ok: bool = true
+	var checked_11_n: bool = false
+	var checked_11_w: bool = false
+	for e_raw: Variant in edges:
+		var e: Dictionary = e_raw as Dictionary
+		var p: Vector2i = e["p"] as Vector2i
+		var dir_idx: int = int(e["dir"])
+		var left_d: Vector2i = MapData.DIR_VECTORS[(dir_idx + 3) % 4]
+		var right_d: Vector2i = MapData.DIR_VECTORS[(dir_idx + 1) % 4]
+		var exp_l: bool = MapData.is_wall(p + left_d, MapData.FOREST_FLOOR)
+		var exp_r: bool = MapData.is_wall(p + right_d, MapData.FOREST_FLOOR)
+		if bool(e.get("inner_corner_left", false)) != exp_l or bool(e.get("inner_corner_right", false)) != exp_r:
+			inner_flags_ok = false
+		if p == Vector2i(1, 1) and dir_idx == 0:
+			checked_11_n = bool(e["inner_corner_left"]) and not bool(e["inner_corner_right"])
+		elif p == Vector2i(1, 1) and dir_idx == 3:
+			checked_11_w = not bool(e["inner_corner_left"]) and bool(e["inner_corner_right"])
+	_assert(
+		inner_flags_ok and checked_11_n and checked_11_w,
+		"[21/Corners] inner_corner_left/right flags match concave corner adjacency across all 328 edges"
+	)
+
+	# 4. 벽면 소형 프롭(edge_props) 예약/문 배제 및 돌출 범위([0.10, 0.25]m, |x|<=0.55m) 검증
+	var reserved_set: Dictionary = {}
+	for r_raw: Variant in (plan.get("reserved", []) as Array):
+		reserved_set[r_raw as Vector2i] = true
+	var edge_by_key: Dictionary = {}
+	for e_raw: Variant in edges:
+		var e: Dictionary = e_raw as Dictionary
+		edge_by_key[e["edge_key"]] = e
+	var props_ok: bool = not edge_props.is_empty()
+	for pr_raw: Variant in edge_props:
+		var pr: Dictionary = pr_raw as Dictionary
+		var p: Vector2i = pr["p"] as Vector2i
+		if MapData.is_door(p, MapData.FOREST_FLOOR) or reserved_set.has(p):
+			props_ok = false
+			break
+		var base_edge: Dictionary = edge_by_key[pr["edge_key"]] as Dictionary
+		var base_xf: Transform3D = base_edge["xf"] as Transform3D
+		var local_off: Vector3 = base_xf.affine_inverse() * (pr["xf"] as Transform3D).origin
+		if absf(local_off.x) > 0.551 or (-local_off.z) < 0.099 or (-local_off.z) > 0.251 or not is_equal_approx(local_off.y, 0.0):
+			props_ok = false
+			break
+	_assert(
+		props_ok,
+		"[21/EdgeProps] %d deterministic edge_props exclude doors/reserved cells and stay within |x|<=0.55m, prot in [0.10,0.25]m" % edge_props.size()
+	)
+
+	# 5. 동일 입력 2회 호출 100% 결정론성 검증
+	var run_a: Dictionary = DungeonEdgePlanner.generate(MapData.FOREST_FLOOR, 2.0, 5, 52, 1.2, [], 2, 2, 3, 45, 2, 0.85)
+	var run_b: Dictionary = DungeonEdgePlanner.generate(MapData.FOREST_FLOOR, 2.0, 5, 52, 1.2, [], 2, 2, 3, 45, 2, 0.85)
+	var det_ok: bool = (
+		(run_a["outer_corners"] as Array).size() == (run_b["outer_corners"] as Array).size()
+		and (run_a["edge_props"] as Array).size() == (run_b["edge_props"] as Array).size()
+	)
+	if det_ok:
+		var ca: Array = run_a["outer_corners"] as Array
+		var cb: Array = run_b["outer_corners"] as Array
+		for i: int in range(ca.size()):
+			var a: Dictionary = ca[i] as Dictionary
+			var b: Dictionary = cb[i] as Dictionary
+			if a["wall"] != b["wall"] or int(a["corner_id"]) != int(b["corner_id"]) or int(a["variant"]) != int(b["variant"]) or not (a["xf"] as Transform3D).is_equal_approx(b["xf"] as Transform3D):
+				det_ok = false
+				break
+	if det_ok:
+		var pa: Array = run_a["edge_props"] as Array
+		var pb: Array = run_b["edge_props"] as Array
+		for i: int in range(pa.size()):
+			var a: Dictionary = pa[i] as Dictionary
+			var b: Dictionary = pb[i] as Dictionary
+			if a["edge_key"] != b["edge_key"] or int(a["variant"]) != int(b["variant"]) or not (a["xf"] as Transform3D).is_equal_approx(b["xf"] as Transform3D):
+				det_ok = false
+				break
+	_assert(det_ok, "[21/Corners] Repeated generate() calls produce 100% identical outer_corners and edge_props")
+
+
+## 84. SPEC-21 수관 생성 분리 및 ModularTrees 좌표·가지 높이(>= 2.3m) 재연결 검증
+func test_spec21_canopy_snapped_to_modular_trees() -> void:
+	print("-- test_spec21_canopy_snapped_to_modular_trees --")
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+
+	# 1. 기본 forest(use_modular_edges=true, tree_a/b 활성, canopy.glb 미존재 -> plan.trees 기반 절차적 알파 카드 폴백)
+	builder.build_floor(MapData.FOREST_FLOOR)
+	var forest_cfg: BiomeConfig = BiomeConfig.get_modular_config("forest")
+	var cards_per_tree: int = maxi(forest_cfg.modular_canopy_cards_per_tree, 1)
+	var planned_trees: Array = builder.last_modular_plan.get("trees", []) as Array
+	var foliage_mm: MultiMesh = builder.foliage_multimesh_instance.multimesh if builder.foliage_multimesh_instance != null else null
+	var expected_cards: int = planned_trees.size() * cards_per_tree
+
+	var min_card_y: float = INF
+	var snapped_to_trees: bool = builder.last_canopy_transforms.size() == expected_cards
+	for i: int in range(builder.last_canopy_transforms.size()):
+		var c_org: Vector3 = builder.last_canopy_transforms[i].origin
+		min_card_y = minf(min_card_y, c_org.y)
+		var tree_idx: int = i / cards_per_tree
+		if tree_idx < planned_trees.size():
+			var t_org: Vector3 = ((planned_trees[tree_idx] as Dictionary)["xf"] as Transform3D).origin
+			if Vector2(c_org.x, c_org.z).distance_to(Vector2(t_org.x, t_org.z)) > builder.tile_size * 0.50:
+				snapped_to_trees = false
+
+	_assert(
+		foliage_mm != null
+		and foliage_mm.instance_count == expected_cards
+		and foliage_mm.instance_count != 764
+		and foliage_mm.custom_aabb.has_volume()
+		and snapped_to_trees
+		and min_card_y >= 2.3,
+		"[21/Canopy] Modular tree canopy snaps to plan.trees (%d x %d = %d cards, not legacy 764) with min_y=%.3fm >= 2.30m" % [planned_trees.size(), cards_per_tree, foliage_mm.instance_count if foliage_mm != null else -1, min_card_y]
+	)
+
+	# 2. modular_canopy_height_offset <= 0.0 -> tree_mesh.get_aabb().end.y * 0.72 자동 클램프([2.4, 3.8]) 동작 검증
+	var auto_cfg: BiomeConfig = BiomeConfig.get_modular_config("forest")
+	auto_cfg.modular_canopy_height_offset = 0.0
+	builder.set_biome_modular_override("forest", auto_cfg)
+	builder.build_floor(MapData.FOREST_FLOOR)
+	var auto_mm: MultiMesh = builder.foliage_multimesh_instance.multimesh if builder.foliage_multimesh_instance != null else null
+	var auto_min_y: float = INF
+	for xf: Transform3D in builder.last_canopy_transforms:
+		auto_min_y = minf(auto_min_y, xf.origin.y)
+	_assert(
+		auto_mm != null
+		and auto_mm.instance_count == expected_cards
+		and builder.last_canopy_transforms.size() == expected_cards
+		and auto_min_y >= 2.3,
+		"[21/Canopy] Auto canopy height (offset=0) derives height from tree.glb AABB safely (min_y=%.3fm >= 2.30m)" % auto_min_y
+	)
+
+	# 3. 외부 수관 메시 주입 시 OutdoorProps/ModularCanopy 배치 및 절차적 FoliageMultiMesh 생략 검증
+	var canopy_box: BoxMesh = BoxMesh.new()
+	canopy_box.size = Vector3(1.6, 0.8, 1.6)
+	builder.clear_biome_modular_overrides()
+	builder.set_modular_detail_mesh_overrides([] as Array[Mesh], [canopy_box] as Array[Mesh], [] as Array[Mesh])
+	builder.build_floor(MapData.FOREST_FLOOR)
+
+	var canopy_root: Node = builder.outdoor_props_root.get_node_or_null("ModularCanopy") if builder.outdoor_props_root != null else null
+	var canopy_stats: Dictionary = _inspect_modular_multimesh_group(canopy_root)
+	_assert(
+		canopy_root != null
+		and int(canopy_stats["total_instances"]) == planned_trees.size()
+		and bool(canopy_stats["all_custom_aabb_valid"])
+		and builder.foliage_multimesh_instance == null,
+		"[21/Canopy] External canopy mesh populates OutdoorProps/ModularCanopy (%d instances, valid custom_aabb) and omits procedural FoliageMultiMesh" % int(canopy_stats["total_instances"])
+	)
+
+	builder.queue_free()
+	await process_frame
+
+
+## 85. SPEC-21 이벤트 3D 랜드마크 생성·가시성 토글·AssetRegistry.load_prop_scene 및 min_event_clearance 검증
+func test_spec21_event_prop_spawn_clearance_and_visibility() -> void:
+	print("-- test_spec21_event_prop_spawn_clearance_and_visibility --")
+	# 1. AssetRegistry.load_prop_scene() 안전성 및 캐싱 검증
+	var reg: AssetRegistry = AssetRegistry.new()
+	var missing_prop: String = "res://assets/models/forest/__missing_event_flower__.glb"
+	var valid_scene: PackedScene = reg.load_prop_scene("res://scenes/ui/dialog_ui.tscn")
+	var valid_scene_2: PackedScene = reg.load_prop_scene("res://scenes/ui/dialog_ui.tscn")
+	_assert(
+		reg.load_prop_scene("") == null
+		and reg.load_prop_scene(missing_prop) == null
+		and not reg.has_logged_prop_scene_warning(missing_prop)
+		and reg.load_prop_scene("res://resources/vfx/impact_gold.tres") == null
+		and reg.has_logged_prop_scene_warning("res://resources/vfx/impact_gold.tres")
+		and valid_scene != null and valid_scene == valid_scene_2,
+		"[21/AssetRegistry] load_prop_scene() safely handles empty/missing/wrong-type paths and caches valid PackedScene"
+	)
+	reg.clear_cache()
+
+	# 2. Floor 3 (3,1) f1_plaque_01 이벤트 3D 랜드마크(glow_flower 폴백) 생성, 오프셋 및 가시성 토글 검증
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+	builder.build_floor(MapData.FOREST_FLOOR)
+
+	var event_props_root: Node = builder.outdoor_props_root.get_node_or_null("EventProps") if builder.outdoor_props_root != null else null
+	var flower_node: Node3D = builder.get_event_prop_node("f1_plaque_01")
+	var expected_pos: Vector3 = MapData.grid_to_world(Vector2i(3, 1), builder.tile_size, 0.0) + Vector3(0.42, 0.0, -0.38)
+	var has_glow_light: bool = flower_node != null and (
+		flower_node.get_node_or_null("GlowLight") is OmniLight3D
+		or flower_node.get_node_or_null("EventPropLight") is OmniLight3D
+	)
+	var has_emission: bool = _subtree_has_emissive_mesh(flower_node)
+	_assert(
+		event_props_root != null
+		and flower_node != null
+		and flower_node.get_parent() == event_props_root
+		and flower_node.position.is_equal_approx(expected_pos)
+		and has_glow_light
+		and has_emission,
+		"[21/EventProps] Floor 3 spawns glowing 3D landmark for f1_plaque_01 at offset (0.42, 0, -0.38) with emission & OmniLight3D"
+	)
+
+	builder.set_event_prop_visible("f1_plaque_01", false)
+	var hidden_ok: bool = not flower_node.visible
+	builder.set_event_prop_visible("f1_plaque_01", true)
+	var shown_ok: bool = flower_node.visible
+	builder.set_event_prop_visible("__nonexistent_event__", false) # no crash
+	_assert(hidden_ok and shown_ok, "[21/EventProps] set_event_prop_visible() toggles landmark visibility cleanly")
+
+	# 3. min_event_clearance 확장 예약 영역 배제 검증 (기본 0.85m 밀도 보존 + 1.5m 확장 클리어런스 실작동 확인)
+	var plan_default: Dictionary = DungeonEdgePlanner.generate(MapData.FOREST_FLOOR, 2.0, 5, 52, 1.2)
+	var plan_no_clr: Dictionary = DungeonEdgePlanner.generate(MapData.FOREST_FLOOR, 2.0, 5, 100, 1.2, [], 1, 1, 1, 38, 1, 0.0)
+	var plan_wide_clr: Dictionary = DungeonEdgePlanner.generate(MapData.FOREST_FLOOR, 2.0, 5, 100, 1.2, [], 1, 1, 1, 38, 1, 1.5)
+	var wide_trees: Array = plan_wide_clr.get("trees", []) as Array
+	var clearance_targets: Array[Vector2i] = []
+	for r_raw: Variant in (plan_wide_clr.get("reserved", []) as Array):
+		clearance_targets.append(r_raw as Vector2i)
+	for g_raw: Variant in (plan_wide_clr.get("ground", []) as Array):
+		var gp: Vector2i = g_raw as Vector2i
+		if MapData.is_door(gp, MapData.FOREST_FLOOR) and not clearance_targets.has(gp):
+			clearance_targets.append(gp)
+
+	var clr_violations: int = 0
+	var limit: float = 1.0 + 1.5
+	for t_raw: Variant in wide_trees:
+		var xf: Transform3D = (t_raw as Dictionary)["xf"] as Transform3D
+		var org_2d: Vector2 = Vector2(xf.origin.x, xf.origin.z)
+		var fwd: Vector3 = -xf.basis.z
+		var fwd_2d: Vector2 = Vector2(fwd.x, fwd.z)
+		for prot: Vector2i in clearance_targets:
+			var pw: Vector3 = MapData.grid_to_world(prot, 2.0)
+			var to_p: Vector2 = Vector2(pw.x, pw.z) - org_2d
+			if to_p.length() < limit and to_p.dot(fwd_2d) > 0.0:
+				clr_violations += 1
+	_assert(
+		(plan_default.get("trees", []) as Array).size() >= 60
+		and clr_violations == 0
+		and wide_trees.size() < (plan_no_clr.get("trees", []) as Array).size(),
+		"[21/Clearance] Default Floor 3 keeps %d trees while expanded min_event_clearance=1.5m excludes protruding trees near doors/events (%d -> %d, violations=%d)" % [
+			(plan_default.get("trees", []) as Array).size(),
+			(plan_no_clr.get("trees", []) as Array).size(),
+			wide_trees.size(),
+			clr_violations,
+		]
+	)
+
+	builder.queue_free()
+	await process_frame
+
+
+## 86. SPEC-21 바닥 표면 태그 분리(FloorMesh vs SwampFloorMesh 비중복 분할 및 거품 입자) 검증
+func test_spec21_swamp_surface_partition_zero_overlap() -> void:
+	print("-- test_spec21_swamp_surface_partition_zero_overlap --")
+	_assert(
+		MapData.get_surface_tag(Vector2i(8, 3), MapData.FOREST_FLOOR) == "swamp"
+		and MapData.get_surface_tag(Vector2i(9, 3), MapData.FOREST_FLOOR) == "swamp"
+		and MapData.get_surface_tag(Vector2i(10, 3), MapData.FOREST_FLOOR) == "swamp"
+		and MapData.get_surface_tag(Vector2i(1, 1), MapData.FOREST_FLOOR) == "default"
+		and MapData.get_surface_tag(Vector2i(8, 3), MapData.START_FLOOR) == "default",
+		"[21/Swamp] MapData.get_surface_tag() maps Floor 3 (7,3)-east swamp corridor and defaults elsewhere"
+	)
+
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+	builder.build_floor(MapData.FOREST_FLOOR)
+
+	_assert(
+		builder.swamp_floor_mesh_instance != null
+		and builder.swamp_floor_mesh_instance.mesh != null
+		and builder.last_swamp_floor_quad_count >= 1
+		and builder.last_default_floor_quad_count + builder.last_swamp_floor_quad_count == 201,
+		"[21/Swamp] FloorMesh (%d) + SwampFloorMesh (%d) == 201 walkable tiles" % [builder.last_default_floor_quad_count, builder.last_swamp_floor_quad_count]
+	)
+
+	# 실제 생성된 삼각형 면 중심 좌표로 FloorMesh와 SwampFloorMesh 간 동일 좌표 중복 0건 검증
+	var floor_tiles: Dictionary = _collect_horizontal_mesh_tile_coords(builder.floor_mesh_instance.mesh, builder.tile_size)
+	var swamp_tiles: Dictionary = _collect_horizontal_mesh_tile_coords(builder.swamp_floor_mesh_instance.mesh, builder.tile_size)
+	var overlap_count: int = 0
+	for k: Variant in swamp_tiles.keys():
+		if floor_tiles.has(k):
+			overlap_count += 1
+	_assert(
+		overlap_count == 0
+		and floor_tiles.size() == builder.last_default_floor_quad_count
+		and swamp_tiles.size() == builder.last_swamp_floor_quad_count,
+		"[21/Swamp] Zero coplanar overlap between FloorMesh and SwampFloorMesh triangles (overlap=%d)" % overlap_count
+	)
+
+	# 습지 머티리얼 및 SurfaceEffects 거품 입자 생성 검증
+	var swamp_mat: StandardMaterial3D = builder.swamp_floor_mesh_instance.material_override as StandardMaterial3D
+	var fx_root: Node = builder.outdoor_props_root.get_node_or_null("SurfaceEffects") if builder.outdoor_props_root != null else null
+	var bubbles: CPUParticles3D = fx_root.get_node_or_null("SwampBubbles") as CPUParticles3D if fx_root != null else null
+	_assert(
+		swamp_mat != null
+		and is_equal_approx(swamp_mat.roughness, 0.22)
+		and fx_root != null
+		and bubbles != null
+		and bubbles.emitting,
+		"[21/Swamp] SwampFloorMesh uses low-roughness swamp material (0.22) and spawns OutdoorProps/SurfaceEffects/SwampBubbles"
+	)
+
+	builder.queue_free()
+	await process_frame
+
+
+## 87. SPEC-21 선택 디테일 레이어(ModularCorners/ModularEdgeProps) 폴백 및 Floor 3 -> 1 -> 3 왕복 정리·누수 0 검증
+func test_spec21_roundtrip_cleanup_and_optional_fallbacks() -> void:
+	print("-- test_spec21_roundtrip_cleanup_and_optional_fallbacks --")
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+
+	# 1. 외각 코너·벽면 하단 프롭 메시 주입 시 OutdoorProps/ModularCorners 및 ModularEdgeProps 생성 검증
+	var corner_box: BoxMesh = BoxMesh.new()
+	corner_box.size = Vector3(0.45, 1.4, 0.45)
+	var prop_box: BoxMesh = BoxMesh.new()
+	prop_box.size = Vector3(0.4, 0.5, 0.3)
+	builder.set_modular_detail_mesh_overrides([corner_box] as Array[Mesh], [] as Array[Mesh], [prop_box] as Array[Mesh])
+	builder.build_floor(MapData.FOREST_FLOOR)
+
+	var corners_node: Node = builder.outdoor_props_root.get_node_or_null("ModularCorners") if builder.outdoor_props_root != null else null
+	var edge_props_node: Node = builder.outdoor_props_root.get_node_or_null("ModularEdgeProps") if builder.outdoor_props_root != null else null
+	var corner_stats: Dictionary = _inspect_modular_multimesh_group(corners_node)
+	var edge_prop_stats: Dictionary = _inspect_modular_multimesh_group(edge_props_node)
+	var exp_corners: int = (builder.last_modular_plan.get("outer_corners", []) as Array).size()
+	var exp_edge_props: int = (builder.last_modular_plan.get("edge_props", []) as Array).size()
+	_assert(
+		corners_node != null
+		and int(corner_stats["total_instances"]) == exp_corners
+		and bool(corner_stats["all_custom_aabb_valid"])
+		and edge_props_node != null
+		and int(edge_prop_stats["total_instances"]) == exp_edge_props
+		and bool(edge_prop_stats["all_custom_aabb_valid"]),
+		"[21/Details] ModularCorners (%d) and ModularEdgeProps (%d) build regional MultiMeshes with valid custom_aabb" % [exp_corners, exp_edge_props]
+	)
+
+	# 2. 선택 코너/하단 프롭 GLB 누락 시 오류 없이 안전 생략 확인
+	builder.clear_modular_mesh_overrides()
+	var missing_detail_cfg: BiomeConfig = BiomeConfig.get_modular_config("forest")
+	missing_detail_cfg.modular_outer_corner_paths = PackedStringArray(["res://assets/models/forest/__missing_corner_21__.glb"])
+	missing_detail_cfg.modular_base_prop_paths = PackedStringArray(["res://assets/models/forest/__missing_prop_21__.glb"])
+	builder.set_biome_modular_override("forest", missing_detail_cfg)
+	builder.build_floor(MapData.FOREST_FLOOR)
+	_assert(
+		builder.outdoor_props_root != null
+		and builder.outdoor_props_root.get_node_or_null("ModularCorners") == null
+		and builder.outdoor_props_root.get_node_or_null("ModularEdgeProps") == null
+		and builder.outdoor_props_root.get_node_or_null("EventProps") != null
+		and builder.outdoor_props_root.get_node_or_null("SurfaceEffects") != null,
+		"[21/Details] Missing optional corner/prop GLBs are silently omitted while EventProps & SurfaceEffects remain active"
+	)
+	builder.clear_biome_modular_overrides()
+	builder.build_floor(MapData.FOREST_FLOOR)
+
+	# 3. Floor 3 -> 1 -> 3 -> 1 -> 3 반복 왕복 전환 시 잔존 노드 0 및 ObjectDB 고아 노드 누수 0 검증
+	var orphan_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var f3_children_before: int = builder.get_child_count()
+	var f3_outdoor_before: int = _count_subtree_nodes(builder.outdoor_props_root)
+
+	builder.build_floor(MapData.START_FLOOR)
+	_assert(
+		builder.swamp_floor_mesh_instance == null
+		and builder.get_node_or_null("SwampFloorMesh") == null
+		and builder.outdoor_props_root == null
+		and builder.get_node_or_null("OutdoorProps") == null
+		and builder.get_event_prop_node("f1_plaque_01") == null
+		and builder.last_swamp_floor_quad_count == 0
+		and is_equal_approx(builder.door_mesh_instance.mesh.get_aabb().size.y, builder.wall_height),
+		"[21/Cleanup] Floor 3 -> 1 completely removes SwampFloorMesh, ModularCorners, ModularEdgeProps, EventProps, and SurfaceEffects"
+	)
+
+	builder.build_floor(MapData.FOREST_FLOOR)
+	builder.build_floor(MapData.START_FLOOR)
+	builder.build_floor(MapData.FOREST_FLOOR)
+	var f3_children_after: int = builder.get_child_count()
+	var f3_outdoor_after: int = _count_subtree_nodes(builder.outdoor_props_root)
+	var orphan_after: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	_assert(
+		f3_children_after == f3_children_before
+		and f3_outdoor_after == f3_outdoor_before
+		and builder.swamp_floor_mesh_instance != null
+		and builder.get_event_prop_node("f1_plaque_01") != null
+		and is_equal_approx(builder.door_mesh_instance.mesh.get_aabb().size.y, 1.87)
+		and orphan_after == orphan_before,
+		"[21/Cleanup] Repeated 3 -> 1 -> 3 round-trips restore exact subtree counts (%d/%d), 1.87m door, and 0 orphan leaks" % [f3_children_after, f3_outdoor_after]
+	)
+
+	builder.queue_free()
+	await process_frame
+
+
+## =========================================================
+## SPEC-22 자동화 테스트 스위트 (88 ~ 90)
+## =========================================================
+
+## 88. SPEC-22 숲 8종 GLB 모듈 로드, UV(ARRAY_TEX_UV) 및 재질 슬롯 0 누락 검증
+func test_spec22_forest_8_modules_load_uv_and_materials() -> void:
+	print("-- test_spec22_forest_8_modules_load_uv_and_materials --")
+	var orphan_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var reg: AssetRegistry = AssetRegistry.new()
+
+	var static_paths: Array[String] = [
+		"res://assets/models/forest/bank_a.glb",
+		"res://assets/models/forest/bank_b.glb",
+		"res://assets/models/forest/bank_c.glb",
+		"res://assets/models/forest/corner_outer.glb",
+		"res://assets/models/forest/tree_a.glb",
+		"res://assets/models/forest/tree_b.glb",
+		"res://assets/models/forest/prop_tuft_a.glb",
+	]
+
+	var loaded_ok: int = 0
+	var uv_mat_ok: int = 0
+	var banks_contract_ok: bool = true
+	for path: String in static_paths:
+		var mesh: Mesh = reg.load_static_module_mesh(path)
+		if mesh != null and mesh.get_aabb().has_volume():
+			loaded_ok += 1
+			if _mesh_has_complete_uv_and_materials(mesh):
+				uv_mat_ok += 1
+			if path.get_file().begins_with("bank"):
+				var box: AABB = mesh.get_aabb()
+				if absf(box.size.x - 2.0) >= 0.002 or not (box.position.y < 0.0):
+					banks_contract_ok = false
+
+	_assert(
+		loaded_ok == 7 and uv_mat_ok == 7 and banks_contract_ok,
+		"[22/Assets] All 7 static forest GLB modules load cleanly with complete UVs, materials, and exact 2.0m bank bounds (%d/7, uv+mat=%d/7)" % [loaded_ok, uv_mat_ok]
+	)
+
+	var flower_scene: PackedScene = reg.load_prop_scene("res://assets/models/forest/event_flower.glb")
+	var flower_mesh_count: int = 0
+	var flower_uv_mat_ok: bool = true
+	var flower_emissive_ok: bool = false
+	if flower_scene != null:
+		var root_node: Node = flower_scene.instantiate()
+		if root_node != null:
+			flower_emissive_ok = _subtree_has_emissive_mesh(root_node)
+			var stack: Array[Node] = [root_node]
+			while not stack.is_empty():
+				var cur: Node = stack.pop_back()
+				if cur is MeshInstance3D:
+					var mi: MeshInstance3D = cur as MeshInstance3D
+					if mi.mesh != null:
+						flower_mesh_count += 1
+						if not _mesh_has_complete_uv_and_materials(mi.mesh):
+							flower_uv_mat_ok = false
+				for ch: Node in cur.get_children():
+					stack.append(ch)
+			root_node.free()
+
+	reg.clear_cache()
+	var orphan_after: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	_assert(
+		flower_scene != null
+		and flower_mesh_count >= 1
+		and flower_uv_mat_ok
+		and flower_emissive_ok
+		and orphan_after == orphan_before,
+		"[22/Assets] event_flower.glb loads as PackedScene with UVs, materials, emissive bloom, and 0 orphan leaks"
+	)
+
+
+## 89. SPEC-22 Floor 3 다중 변형 배치(ModularWalls 3변형/328, Corners 108, Trees 2변형, EdgeProps 132) 및 custom_aabb 검증
+func test_spec22_forest_floor3_multi_variant_batches() -> void:
+	print("-- test_spec22_forest_floor3_multi_variant_batches --")
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+	builder.build_floor(MapData.FOREST_FLOOR)
+
+	var walls_node: Node = builder.outdoor_props_root.get_node_or_null("ModularWalls") if builder.outdoor_props_root != null else null
+	var corners_node: Node = builder.outdoor_props_root.get_node_or_null("ModularCorners") if builder.outdoor_props_root != null else null
+	var trees_node: Node = builder.outdoor_props_root.get_node_or_null("ModularTrees") if builder.outdoor_props_root != null else null
+	var props_node: Node = builder.outdoor_props_root.get_node_or_null("ModularEdgeProps") if builder.outdoor_props_root != null else null
+
+	var w_stats: Dictionary = _inspect_modular_multimesh_group(walls_node)
+	var c_stats: Dictionary = _inspect_modular_multimesh_group(corners_node)
+	var t_stats: Dictionary = _inspect_modular_multimesh_group(trees_node)
+	var p_stats: Dictionary = _inspect_modular_multimesh_group(props_node)
+
+	var w_variants: Dictionary = _collect_multimesh_variant_tags(walls_node)
+	var t_variants: Dictionary = _collect_multimesh_variant_tags(trees_node)
+	var exp_trees: int = (builder.last_modular_plan.get("trees", []) as Array).size()
+	var exp_corners: int = (builder.last_modular_plan.get("outer_corners", []) as Array).size()
+	var exp_props: int = (builder.last_modular_plan.get("edge_props", []) as Array).size()
+
+	_assert(
+		builder.last_wall_quad_count == 0
+		and int(w_stats["total_instances"]) == 328
+		and bool(w_stats["all_custom_aabb_valid"])
+		and w_variants.size() == 3,
+		"[22/Batches] ModularWalls places 328 instances across all 3 variants (bank_a/b/c) with valid custom_aabb"
+	)
+	_assert(
+		int(c_stats["total_instances"]) == 108
+		and exp_corners == 108
+		and bool(c_stats["all_custom_aabb_valid"]),
+		"[22/Batches] ModularCorners places 108 corner_outer.glb instances with valid custom_aabb"
+	)
+	_assert(
+		int(t_stats["total_instances"]) == exp_trees
+		and exp_trees > 0
+		and bool(t_stats["all_custom_aabb_valid"])
+		and t_variants.size() == 2,
+		"[22/Batches] ModularTrees places %d instances across both variants (tree_a/b) with valid custom_aabb" % exp_trees
+	)
+	_assert(
+		int(p_stats["total_instances"]) == exp_props
+		and exp_props > 0
+		and bool(p_stats["all_custom_aabb_valid"])
+		and is_equal_approx(builder.door_mesh_instance.mesh.get_aabb().size.y, 1.87),
+		"[22/Batches] ModularEdgeProps places %d prop_tuft_a.glb instances with valid custom_aabb & unchanged 1.87m door" % exp_props
+	)
+
+	builder.queue_free()
+	await process_frame
+
+
+## 90. SPEC-22 event_flower.glb 실씬 교체(절차적 폴백 미사용) 및 Floor 3 -> 1 -> 3 누수 0 검증
+func test_spec22_event_flower_glb_replaces_fallback_and_cleanup() -> void:
+	print("-- test_spec22_event_flower_glb_replaces_fallback_and_cleanup --")
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+	builder.build_floor(MapData.FOREST_FLOOR)
+
+	var flower_holder: Node3D = builder.get_event_prop_node("f1_plaque_01")
+	var used_fallback: bool = flower_holder != null and (
+		flower_holder.get_node_or_null("GlowBud") != null
+		or flower_holder.get_node_or_null("StemLower") != null
+	)
+	var has_glb_mesh: bool = _subtree_has_mesh_instance(flower_holder)
+	var has_emissive: bool = _subtree_has_emissive_mesh(flower_holder)
+	_assert(
+		flower_holder != null
+		and not used_fallback
+		and has_glb_mesh
+		and has_emissive,
+		"[22/EventFlower] Floor 3 (3,1) instantiates real event_flower.glb scene (not procedural fallback) with emissive bloom"
+	)
+
+	var orphan_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var f3_children_before: int = builder.get_child_count()
+	var f3_outdoor_before: int = _count_subtree_nodes(builder.outdoor_props_root)
+
+	builder.build_floor(MapData.START_FLOOR)
+	_assert(
+		builder.outdoor_props_root == null
+		and builder.get_node_or_null("OutdoorProps") == null
+		and builder.get_event_prop_node("f1_plaque_01") == null
+		and builder.swamp_floor_mesh_instance == null,
+		"[22/Cleanup] Switching Floor 3 -> 1 removes event_flower.glb and all 8-module forest batches cleanly"
+	)
+
+	builder.build_floor(MapData.FOREST_FLOOR)
+	var f3_children_after: int = builder.get_child_count()
+	var f3_outdoor_after: int = _count_subtree_nodes(builder.outdoor_props_root)
+	var orphan_after: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	_assert(
+		f3_children_after == f3_children_before
+		and f3_outdoor_after == f3_outdoor_before
+		and builder.get_event_prop_node("f1_plaque_01") != null
+		and orphan_after == orphan_before,
+		"[22/Cleanup] Floor 3 -> 1 -> 3 round-trip restores exact node counts (%d/%d) with 0 orphan leaks" % [f3_children_after, f3_outdoor_after]
+	)
+
+	builder.queue_free()
+	await process_frame
+
+
+## =========================================================
+## SPEC-23 자동화 테스트 스위트 (91 ~ 94)
+## =========================================================
+
+## 91. SPEC-23 상단 수관 울창함(88 x 8 = 704장), 통로 아치 걸침 및 시야 여유 높이(>= 2.45m) 검증
+func test_spec23_canopy_density_and_overhang_clearance() -> void:
+	print("-- test_spec23_canopy_density_and_overhang_clearance --")
+	var cfg: BiomeConfig = BiomeConfig.get_modular_config("forest")
+	_assert(
+		cfg.modular_canopy_cards_per_tree == 8
+		and is_equal_approx(cfg.modular_canopy_height_offset, 2.85)
+		and is_equal_approx(cfg.modular_canopy_scale_multiplier, 1.45)
+		and is_equal_approx(cfg.modular_canopy_corridor_inward_offset, 0.45),
+		"[23/Canopy] Forest BiomeConfig defines SPEC-23 canopy density/scale/overhang defaults"
+	)
+
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+	builder.build_floor(MapData.FOREST_FLOOR)
+
+	var planned_trees: Array = builder.last_modular_plan.get("trees", []) as Array
+	var expected_cards: int = planned_trees.size() * cfg.modular_canopy_cards_per_tree
+	var foliage_node: MultiMeshInstance3D = builder.foliage_multimesh_instance
+	var foliage_mm: MultiMesh = foliage_node.multimesh if foliage_node != null else null
+
+	var min_y: float = INF
+	var overhang_count: int = 0
+	for i: int in range(builder.last_canopy_transforms.size()):
+		var c_org: Vector3 = builder.last_canopy_transforms[i].origin
+		min_y = minf(min_y, c_org.y)
+		var tree_idx: int = i / cfg.modular_canopy_cards_per_tree
+		if tree_idx < planned_trees.size():
+			var t_xf: Transform3D = (planned_trees[tree_idx] as Dictionary)["xf"] as Transform3D
+			var front: Vector3 = (-t_xf.basis.z).normalized()
+			var rel: Vector3 = c_org - t_xf.origin
+			if rel.dot(front) >= 0.18:
+				overhang_count += 1
+
+	_assert(
+		foliage_mm != null
+		and foliage_mm.instance_count == expected_cards
+		and expected_cards == planned_trees.size() * 8
+		and min_y >= 2.45
+		and overhang_count >= planned_trees.size() * 4
+		and foliage_node.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
+		"[23/Canopy] FoliageMultiMesh builds %d lush arch cards (min_y=%.3fm >= 2.45m, overhang=%d, shadows=ON)" % [expected_cards, min_y, overhang_count]
+	)
+
+	builder.queue_free()
+	await process_frame
+
+
+## 92. SPEC-23 ModularBankFoliage 구역 배치 및 3D 이벤트 칸 임시 바닥 초록 마커 자동 생략 검증
+func test_spec23_bank_foliage_and_event_pad_suppression() -> void:
+	print("-- test_spec23_bank_foliage_and_event_pad_suppression --")
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+	builder.build_floor(MapData.FOREST_FLOOR)
+
+	var bf_node: Node = builder.outdoor_props_root.get_node_or_null("ModularBankFoliage") if builder.outdoor_props_root != null else null
+	var bf_stats: Dictionary = _inspect_modular_multimesh_group(bf_node)
+	_assert(
+		bf_node != null
+		and int(bf_stats["mmi_count"]) > 0
+		and int(bf_stats["total_instances"]) > 0
+		and bool(bf_stats["all_custom_aabb_valid"]),
+		"[23/BankFoliage] OutdoorProps/ModularBankFoliage builds %d instances across %d regions with valid custom_aabb" % [int(bf_stats["total_instances"]), int(bf_stats["mmi_count"])]
+	)
+
+	# Floor 3 (3,1)은 3D event_flower.glb가 있으므로 임시 초록 바닥 패드 생략, (1,2)는 유지
+	var marker_tiles: Dictionary = _collect_horizontal_mesh_tile_coords(builder.event_marker_mesh_instance.mesh, builder.tile_size)
+	_assert(
+		not builder.last_event_marker_positions.has(Vector2i(3, 1))
+		and not marker_tiles.has(Vector2i(3, 1))
+		and builder.last_event_marker_positions.has(Vector2i(1, 2))
+		and marker_tiles.has(Vector2i(1, 2)),
+		"[23/EventPad] Floor 3 suppresses temporary green floor pad on 3D landmark tile (3,1) while preserving non-3D event tile (1,2)"
+	)
+
+	# modular_bank_foliage_enabled = false 토글 시 깔끔히 생략
+	var no_bf_cfg: BiomeConfig = BiomeConfig.get_modular_config("forest")
+	no_bf_cfg.modular_bank_foliage_enabled = false
+	builder.set_biome_modular_override("forest", no_bf_cfg)
+	builder.build_floor(MapData.FOREST_FLOOR)
+	_assert(
+		builder.outdoor_props_root != null and builder.outdoor_props_root.get_node_or_null("ModularBankFoliage") == null,
+		"[23/BankFoliage] Disabling modular_bank_foliage_enabled omits ModularBankFoliage cleanly"
+	)
+
+	# Floor 1(dungeon)은 기존 (3,1) 석판 마커 100% 보존
+	builder.clear_biome_modular_overrides()
+	builder.build_floor(MapData.START_FLOOR)
+	var b1_marker_tiles: Dictionary = _collect_horizontal_mesh_tile_coords(builder.event_marker_mesh_instance.mesh, builder.tile_size)
+	_assert(
+		builder.last_event_marker_positions.has(Vector2i(3, 1)) and b1_marker_tiles.has(Vector2i(3, 1)),
+		"[23/EventPad] Indoor dungeon Floor 1 preserves existing (3,1) floor event marker unchanged"
+	)
+
+	builder.queue_free()
+	await process_frame
+
+
+## 93. SPEC-23 EnvironmentController SSAO·소프트 섀도우 및 단일 WorldEnvironment / background_canvas_max_layer==2 불변 검증
+func test_spec23_environment_ssao_and_glow_layer_preserved() -> void:
+	print("-- test_spec23_environment_ssao_and_glow_layer_preserved --")
+	var main_scene: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	var main: Node = main_scene.instantiate()
+	root.add_child(main)
+	await process_frame
+
+	var env_ctrl: Node = main.get_node_or_null("EnvironmentController")
+	var world_env: WorldEnvironment = main.get_node_or_null("WorldEnvironment") as WorldEnvironment
+	var sun: DirectionalLight3D = main.get_node_or_null("DirectionalLight3D") as DirectionalLight3D
+
+	var world_env_count: int = _count_nodes_of_type(main, "WorldEnvironment")
+	_assert(
+		env_ctrl != null and world_env != null and sun != null and world_env_count == 1,
+		"[23/Env] Main scene maintains strictly 1 WorldEnvironment node (count=%d)" % world_env_count
+	)
+
+	# Forest 바이옴 적용 -> SSAO, 소프트 섀도우, 조명 대비, background_canvas_max_layer == 2 검증
+	env_ctrl.call("apply_floor", MapData.FOREST_FLOOR)
+	var env: Environment = world_env.environment
+	_assert(
+		env != null
+		and env.ssao_enabled
+		and is_equal_approx(env.ssao_radius, 0.85)
+		and is_equal_approx(env.ssao_intensity, 1.6)
+		and is_equal_approx(env.ssao_power, 1.5)
+		and is_equal_approx(env.ssao_detail, 0.4)
+		and env.glow_enabled
+		and env.background_canvas_max_layer == 2,
+		"[23/Env] Forest applies SSAO (radius=0.85, intensity=1.6, power=1.5, detail=0.4) while preserving glow & background_canvas_max_layer==2"
+	)
+	_assert(
+		sun.visible
+		and sun.shadow_enabled
+		and is_equal_approx(sun.shadow_blur, 1.4)
+		and is_equal_approx(sun.light_energy, 1.45),
+		"[23/Env] Forest DirectionalLight3D enables soft shadow_blur=1.4 and sun_energy=1.45"
+	)
+
+	# 전투 2D BG_CANVAS 전환 왕복 및 dungeon 복귀 후에도 background_canvas_max_layer == 2 및 단일 WorldEnvironment 불변
+	env_ctrl.call("set_combat_canvas_glow_active", true)
+	var combat_layer_ok: bool = env.background_mode == Environment.BG_CANVAS and env.background_canvas_max_layer == 2
+	env_ctrl.call("set_combat_canvas_glow_active", false)
+	env_ctrl.call("apply_floor", MapData.START_FLOOR)
+	_assert(
+		combat_layer_ok
+		and env.ssao_enabled
+		and is_equal_approx(env.ssao_radius, 0.70)
+		and is_equal_approx(env.ssao_intensity, 1.2)
+		and env.background_canvas_max_layer == 2
+		and _count_nodes_of_type(main, "WorldEnvironment") == 1,
+		"[23/Env] Combat canvas toggle and Dungeon return preserve single WorldEnvironment, SSAO, and background_canvas_max_layer==2"
+	)
+
+	main.queue_free()
+	await process_frame
+
+
+## 94. SPEC-23 구역 크기(4x4 / 5x5 / 20x20) 총 인스턴스 불변 및 5회 왕복(3 <-> 1) 누수 0 검증
+func test_spec23_region_sizes_and_5x_roundtrip_zero_leaks() -> void:
+	print("-- test_spec23_region_sizes_and_5x_roundtrip_zero_leaks --")
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+
+	var totals: Array[int] = []
+	var batches: Array[int] = []
+	for region_sz: int in [4, 5, 20]:
+		var cfg: BiomeConfig = BiomeConfig.get_modular_config("forest")
+		cfg.edge_region_size = region_sz
+		builder.set_biome_modular_override("forest", cfg)
+		builder.build_floor(MapData.FOREST_FLOOR)
+
+		var sum_inst: int = 0
+		var sum_batch: int = 0
+		for g_name: String in ["ModularWalls", "ModularCorners", "ModularTrees", "ModularEdgeProps", "ModularBankFoliage"]:
+			var g_stats: Dictionary = _inspect_modular_multimesh_group(
+				builder.outdoor_props_root.get_node_or_null(g_name) if builder.outdoor_props_root != null else null
+			)
+			sum_inst += int(g_stats["total_instances"])
+			sum_batch += int(g_stats["mmi_count"])
+		if builder.foliage_multimesh_instance != null and builder.foliage_multimesh_instance.multimesh != null:
+			sum_inst += builder.foliage_multimesh_instance.multimesh.instance_count
+		totals.append(sum_inst)
+		batches.append(sum_batch)
+
+	_assert(
+		totals.size() == 3
+		and totals[0] > 0
+		and totals[0] == totals[1]
+		and totals[1] == totals[2]
+		and batches[0] >= batches[1]
+		and batches[1] >= batches[2]
+		and batches[2] < batches[0],
+		"[23/Regions] Region sizes 4x4/5x5/20x20 emit identical total instances (%d) while reducing batch count (%d -> %d -> %d)" % [totals[0], batches[0], batches[1], batches[2]]
+	)
+
+	# 5x5 기준 Floor 3 <-> Floor 1 5회 연속 왕복 후 잔존 자식·고아 노드 누수 0 검증
+	builder.clear_biome_modular_overrides()
+	builder.build_floor(MapData.FOREST_FLOOR)
+	var orphan_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var children_before: int = builder.get_child_count()
+	var outdoor_before: int = _count_subtree_nodes(builder.outdoor_props_root)
+
+	for _k: int in range(5):
+		builder.build_floor(MapData.START_FLOOR)
+		builder.build_floor(MapData.FOREST_FLOOR)
+
+	var orphan_after: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var children_after: int = builder.get_child_count()
+	var outdoor_after: int = _count_subtree_nodes(builder.outdoor_props_root)
+	_assert(
+		children_after == children_before
+		and outdoor_after == outdoor_before
+		and orphan_after == orphan_before,
+		"[23/Regions] 5x consecutive Floor 3 <-> 1 round-trips keep exact node counts (%d/%d) with 0 orphan leaks" % [children_after, outdoor_after]
+	)
+
+	builder.queue_free()
+	await process_frame
+
+
+func _count_nodes_of_type(node: Node, target_class: String) -> int:
+	if node == null:
+		return 0
+	var count: int = 1 if node.get_class() == target_class else 0
+	for ch: Node in node.get_children():
+		count += _count_nodes_of_type(ch, target_class)
+	return count
+
+
+func _mesh_has_complete_uv_and_materials(mesh: Mesh) -> bool:
+	if mesh == null or mesh.get_surface_count() < 1:
+		return false
+	for s: int in range(mesh.get_surface_count()):
+		var arrays: Array = mesh.surface_get_arrays(s)
+		if arrays.size() <= Mesh.ARRAY_TEX_UV:
+			return false
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+		var uvs_raw: Variant = arrays[Mesh.ARRAY_TEX_UV]
+		if not (uvs_raw is PackedVector2Array):
+			return false
+		if verts.is_empty() or (uvs_raw as PackedVector2Array).size() != verts.size():
+			return false
+		if mesh.surface_get_material(s) == null:
+			return false
+	return true
+
+
+func _subtree_has_mesh_instance(node: Node) -> bool:
+	if node == null:
+		return false
+	if node is MeshInstance3D and (node as MeshInstance3D).mesh != null:
+		return true
+	for ch: Node in node.get_children():
+		if _subtree_has_mesh_instance(ch):
+			return true
+	return false
+
+
+func _subtree_has_emissive_mesh(node: Node) -> bool:
+	if node == null:
+		return false
+	if node is MeshInstance3D:
+		var mi: MeshInstance3D = node as MeshInstance3D
+		if mi.material_override is BaseMaterial3D and (mi.material_override as BaseMaterial3D).emission_enabled:
+			return true
+		if mi.mesh != null:
+			for s: int in range(mi.mesh.get_surface_count()):
+				var mat: Material = mi.get_active_material(s)
+				if mat == null:
+					mat = mi.mesh.surface_get_material(s)
+				if mat is BaseMaterial3D and (mat as BaseMaterial3D).emission_enabled:
+					return true
+	for ch: Node in node.get_children():
+		if _subtree_has_emissive_mesh(ch):
+			return true
+	return false
+
+
+func _collect_multimesh_variant_tags(group_node: Node) -> Dictionary:
+	var tags: Dictionary = {}
+	if group_node == null:
+		return tags
+	for child: Node in group_node.get_children():
+		if child is MultiMeshInstance3D:
+			var idx: int = child.name.rfind("_V")
+			if idx >= 0:
+				tags[child.name.substr(idx + 1)] = true
+	return tags
+
+
+func _collect_horizontal_mesh_tile_coords(mesh: Mesh, tile_sz: float) -> Dictionary:
+	var coords: Dictionary = {}
+	if mesh == null:
+		return coords
+	var faces: PackedVector3Array = mesh.get_faces()
+	var tri_count: int = faces.size() / 3
+	for i: int in range(tri_count):
+		var centroid: Vector3 = (faces[i * 3] + faces[i * 3 + 1] + faces[i * 3 + 2]) / 3.0
+		var gx: int = roundi(centroid.x / tile_sz)
+		var gy: int = roundi(centroid.z / tile_sz)
+		coords[Vector2i(gx, gy)] = true
+	return coords
+
+
+func _inspect_modular_multimesh_group(group_node: Node) -> Dictionary:
+	var mmi_count: int = 0
+	var total_instances: int = 0
+	var all_custom_aabb_valid: bool = true
+	var all_names_valid: bool = true
+	if group_node != null:
+		for child: Node in group_node.get_children():
+			if child is MultiMeshInstance3D:
+				var mmi: MultiMeshInstance3D = child as MultiMeshInstance3D
+				mmi_count += 1
+				if not mmi.name.begins_with("Area_"):
+					all_names_valid = false
+				var mm: MultiMesh = mmi.multimesh
+				if mm == null:
+					all_custom_aabb_valid = false
+					continue
+				total_instances += mm.instance_count
+				if not mm.custom_aabb.has_volume() or not mmi.custom_aabb.has_volume():
+					all_custom_aabb_valid = false
+	return {
+		"mmi_count": mmi_count,
+		"total_instances": total_instances,
+		"all_custom_aabb_valid": all_custom_aabb_valid and mmi_count > 0,
+		"all_names_valid": all_names_valid and mmi_count > 0,
+	}
+
+
+func _count_subtree_nodes(node: Node) -> int:
+	if node == null:
+		return 0
+	var total: int = 1
+	for child: Node in node.get_children():
+		total += _count_subtree_nodes(child)
+	return total
 
 
 func _collect_scrollbar_nodes(node: Node, out_paths: Array[String]) -> void:

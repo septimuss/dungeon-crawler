@@ -17,6 +17,8 @@ var _entity_icon_cache: Dictionary = {}
 var _audio_cache: Dictionary = {}
 var _vfx_scene_cache: Dictionary = {}
 var _vfx_preset_cache: Dictionary = {}
+var _static_module_mesh_cache: Dictionary = {}
+var _prop_scene_cache: Dictionary = {}
 var _missing_logged: Dictionary = {}
 var _fallback_texture: ImageTexture = null
 
@@ -189,6 +191,142 @@ func load_entity_icon(category: String, entity_id: String) -> Texture2D:
 	return null
 
 
+## SPEC-20: 정적 3D 경계 모듈(.glb/.tscn) 안전 메시 로더.
+## - 미존재·빈 경로 시 에러 없이 null 반환.
+## - 단일 MeshInstance3D, 루트까지 항등 Transform3D, skin == null 조건 만족 시 mesh 캐시 후 반환.
+## - 조건 불일치 시 경로당 최초 1회 push_warning 후 null 반환하며 임시 노드는 즉시 free()한다.
+func load_static_module_mesh(path: String) -> Mesh:
+	var clean_path: String = path.strip_edges()
+	if clean_path.is_empty():
+		return null
+
+	if _static_module_mesh_cache.has(clean_path):
+		var cached: Variant = _static_module_mesh_cache[clean_path]
+		return cached as Mesh if cached is Mesh else null
+
+	if not ResourceLoader.exists(clean_path):
+		_static_module_mesh_cache[clean_path] = null
+		return null
+
+	var res: Resource = load(clean_path)
+	if not (res is PackedScene):
+		_static_module_mesh_cache[clean_path] = null
+		_log_missing_once(
+			"static_module_mesh:" + clean_path,
+			"AssetRegistry: 정적 3D 모듈 리소스가 PackedScene이 아닙니다 (path='%s')." % clean_path
+		)
+		return null
+
+	var root_node: Node = (res as PackedScene).instantiate()
+	if root_node == null:
+		_static_module_mesh_cache[clean_path] = null
+		_log_missing_once(
+			"static_module_mesh:" + clean_path,
+			"AssetRegistry: 정적 3D 모듈 씬을 인스턴스화할 수 없습니다 (path='%s')." % clean_path
+		)
+		return null
+
+	var mesh_nodes: Array[MeshInstance3D] = []
+	_collect_mesh_instances(root_node, mesh_nodes)
+
+	if mesh_nodes.size() != 1:
+		root_node.free()
+		_static_module_mesh_cache[clean_path] = null
+		_log_missing_once(
+			"static_module_mesh:" + clean_path,
+			"AssetRegistry: 정적 3D 모듈은 단일 MeshInstance3D만 포함해야 합니다 (path='%s', count=%d)." % [clean_path, mesh_nodes.size()]
+		)
+		return null
+
+	var part: MeshInstance3D = mesh_nodes[0]
+	if part.mesh == null:
+		root_node.free()
+		_static_module_mesh_cache[clean_path] = null
+		_log_missing_once(
+			"static_module_mesh:" + clean_path,
+			"AssetRegistry: 정적 3D 모듈 MeshInstance3D에 메시가 비어 있습니다 (path='%s')." % clean_path
+		)
+		return null
+
+	if part.skin != null:
+		root_node.free()
+		_static_module_mesh_cache[clean_path] = null
+		_log_missing_once(
+			"static_module_mesh:" + clean_path,
+			"AssetRegistry: 정적 3D 모듈은 스킨(Skin)이 없어야 합니다 (path='%s')." % clean_path
+		)
+		return null
+
+	var identity_ok: bool = true
+	var cur: Node = part
+	while cur != null:
+		if cur is Node3D:
+			if not (cur as Node3D).transform.is_equal_approx(Transform3D.IDENTITY):
+				identity_ok = false
+				break
+		if cur == root_node:
+			break
+		cur = cur.get_parent()
+
+	if not identity_ok:
+		root_node.free()
+		_static_module_mesh_cache[clean_path] = null
+		_log_missing_once(
+			"static_module_mesh:" + clean_path,
+			"AssetRegistry: 정적 3D 모듈의 루트~메시 경로에 비항등 변환이 포함되어 있습니다 (path='%s')." % clean_path
+		)
+		return null
+
+	var extracted_mesh: Mesh = part.mesh
+	root_node.free()
+	_static_module_mesh_cache[clean_path] = extracted_mesh
+	return extracted_mesh
+
+
+func has_logged_static_module_warning(path: String) -> bool:
+	return _missing_logged.has("static_module_mesh:" + path.strip_edges())
+
+
+## SPEC-21: 이벤트 3D 랜드마크 등 개별 씬(.glb/.tscn) 안전 로더.
+## - 빈 경로 또는 미존재 파일 시 경고 없이 null 캐시/반환(폴백 절차적 프롭 전환 허용).
+## - PackedScene이 아닌 잘못된 리소스 지정 시 최초 1회 경고 후 null 반환.
+func load_prop_scene(path: String) -> PackedScene:
+	var clean_path: String = path.strip_edges()
+	if clean_path.is_empty():
+		return null
+
+	if _prop_scene_cache.has(clean_path):
+		var cached: Variant = _prop_scene_cache[clean_path]
+		return cached as PackedScene if cached is PackedScene else null
+
+	if not ResourceLoader.exists(clean_path):
+		_prop_scene_cache[clean_path] = null
+		return null
+
+	var res: Resource = load(clean_path)
+	if res is PackedScene:
+		_prop_scene_cache[clean_path] = res
+		return res as PackedScene
+
+	_prop_scene_cache[clean_path] = null
+	_log_missing_once(
+		"prop_scene:" + clean_path,
+		"AssetRegistry: 3D 프롭 씬 리소스가 PackedScene이 아닙니다 (path='%s')." % clean_path
+	)
+	return null
+
+
+func has_logged_prop_scene_warning(path: String) -> bool:
+	return _missing_logged.has("prop_scene:" + path.strip_edges())
+
+
+func _collect_mesh_instances(node: Node, out_nodes: Array[MeshInstance3D]) -> void:
+	if node is MeshInstance3D:
+		out_nodes.append(node as MeshInstance3D)
+	for child: Node in node.get_children():
+		_collect_mesh_instances(child, out_nodes)
+
+
 func get_recommended_texture_filter() -> CanvasItem.TextureFilter:
 	return (
 		CanvasItem.TEXTURE_FILTER_NEAREST if use_pixel_filter
@@ -203,6 +341,8 @@ func clear_cache() -> void:
 	_audio_cache.clear()
 	_vfx_scene_cache.clear()
 	_vfx_preset_cache.clear()
+	_static_module_mesh_cache.clear()
+	_prop_scene_cache.clear()
 	_missing_logged.clear()
 
 
