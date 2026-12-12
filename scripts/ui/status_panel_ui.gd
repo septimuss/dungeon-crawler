@@ -28,15 +28,13 @@ var asset_registry: AssetRegistry = null
 var style_kit: UIStyleKit = null
 
 var _current_page: int = Page.CORE
-var _race_expanded: bool = false
 var _snapshot: Dictionary = {}
 var _layout_built: bool = false
 
-# 상단 탭 바
+# 상단 탭 바 (SPEC-18: 우상단 중복 [Q/E] 탭 전환 힌트 제거 — 상단 중앙 네비게이션 바로 일원화)
 var _tab_bar_root: Control
 var _tab_core_btn: Button
 var _tab_matrix_btn: Button
-var _tab_hint_lbl: Label
 
 # Page 1: 기본 프로필 · 6축 · 스펠 스톡 · 스킬
 var _page_core_root: Control
@@ -70,35 +68,9 @@ var _recovery_strip: Panel
 var _recovery_status_lbl: Label
 var _recovery_hp_lbl: Label
 
-# Page 2: 공방 대칭표 · 종족 특효
+# Page 2: 공방 대칭표 · 종족 특효 (SPEC-18 공용 CombatAffinityPanelUI 위임)
 var _page_matrix_root: Control
-var _elem_card: Panel
-var _elem_header_lbl: Label
-var _elem_col_name_lbl: Label
-var _elem_col_atk_lbl: Label
-var _elem_col_def_lbl: Label
-var _elem_rows: Array[Dictionary] = []
-var _spell_res_header_lbl: Label
-var _spell_res_grid: GridContainer
-var _spell_res_cell_refs: Array[Dictionary] = []
-
-var _status_card: Panel
-var _status_header_lbl: Label
-var _status_col_name_lbl: Label
-var _status_col_inflict_lbl: Label
-var _status_col_resist_lbl: Label
-var _status_rows: Array[Dictionary] = []
-
-var _race_card: Panel
-var _race_header_lbl: Label
-var _race_toggle_btn: Button
-var _race_summary_root: Control
-var _race_summary_flow: HFlowContainer
-var _race_summary_empty_lbl: Label
-var _race_summary_pills: Array[Control] = []
-var _race_grid_root: Control
-var _race_grid: GridContainer
-var _race_grid_cells: Array[Dictionary] = []
+var _affinity_panel: CombatAffinityPanelUI
 
 
 func _ready() -> void:
@@ -182,33 +154,29 @@ func toggle_page() -> int:
 
 
 func is_race_expanded() -> bool:
-	return _race_expanded
+	_ensure_layout()
+	return _affinity_panel.is_race_expanded()
 
 
 func set_race_expanded(expanded: bool) -> void:
-	var changed: bool = (_race_expanded != expanded)
-	_race_expanded = expanded
 	_ensure_layout()
-	_render_race_section()
-	if changed:
-		race_expanded_changed.emit(_race_expanded)
+	_affinity_panel.set_race_expanded(expanded)
 
 
 func toggle_race_expanded() -> bool:
-	set_race_expanded(not _race_expanded)
-	return _race_expanded
+	_ensure_layout()
+	return _affinity_panel.toggle_race_expanded()
 
 
 func reset_view_state() -> void:
 	_current_page = Page.CORE
-	_race_expanded = false
 	_ensure_layout()
 	if _skills_scroll != null:
 		_skills_scroll.scroll_vertical = 0
 	if _spell_stocks_scroll != null:
 		_spell_stocks_scroll.scroll_vertical = 0
+	_affinity_panel.set_race_expanded(false)
 	_refresh_page_visibility_and_tabs()
-	_render_race_section()
 
 
 ## 패널 내부 단축키 처리 (Q/E: 페이지 전환, Page 2 전용 Tab: 16종족 요약↔8×2 토글).
@@ -265,36 +233,49 @@ func get_spell_stock_rows() -> Array[Dictionary]:
 	return _spell_stock_row_refs
 
 
+func get_combat_affinity_panel() -> CombatAffinityPanelUI:
+	_ensure_layout()
+	return _affinity_panel
+
+
 func get_element_rows() -> Array[Dictionary]:
-	return _elem_rows
+	_ensure_layout()
+	return _affinity_panel.get_element_rows()
 
 
 func get_spell_resist_cells() -> Array[Dictionary]:
-	return _spell_res_cell_refs
+	_ensure_layout()
+	return _affinity_panel.get_spell_resist_cells()
 
 
 func get_status_rows() -> Array[Dictionary]:
-	return _status_rows
+	_ensure_layout()
+	return _affinity_panel.get_status_rows()
 
 
 func get_race_summary_pills() -> Array[Control]:
-	return _race_summary_pills
+	_ensure_layout()
+	return _affinity_panel.get_race_summary_pills()
 
 
 func get_race_grid_cells() -> Array[Dictionary]:
-	return _race_grid_cells
+	_ensure_layout()
+	return _affinity_panel.get_race_grid_cells()
 
 
 func get_race_grid_container() -> GridContainer:
-	return _race_grid
+	_ensure_layout()
+	return _affinity_panel.get_race_grid_container()
 
 
 func get_race_toggle_button() -> Button:
-	return _race_toggle_btn
+	_ensure_layout()
+	return _affinity_panel.get_race_toggle_button()
 
 
 func get_subcard_sizes() -> Dictionary:
 	_ensure_layout()
+	var aff_sizes: Dictionary = _affinity_panel.get_subcard_sizes()
 	return {
 		"root": size,
 		"identity": _identity_card.size,
@@ -302,9 +283,9 @@ func get_subcard_sizes() -> Dictionary:
 		"spell_stocks": _spell_stocks_card.size,
 		"skills": _skills_card.size,
 		"recovery": _recovery_strip.size,
-		"elements": _elem_card.size,
-		"statuses": _status_card.size,
-		"races": _race_card.size,
+		"elements": aff_sizes.get("elements", Vector2.ZERO),
+		"statuses": aff_sizes.get("statuses", Vector2.ZERO),
+		"races": aff_sizes.get("races", Vector2.ZERO),
 	}
 
 
@@ -346,9 +327,6 @@ func _apply_panel_styles() -> void:
 		_spell_stocks_card,
 		_skills_card,
 		_recovery_strip,
-		_elem_card,
-		_status_card,
-		_race_card,
 	]
 	for sp: Panel in sub_panels:
 		if sp != null:
@@ -356,6 +334,10 @@ func _apply_panel_styles() -> void:
 				"panel",
 				UIStyleKit.get_panel_style("panel_box_sub", "", asset_registry, style_kit)
 			)
+	if _affinity_panel != null:
+		_affinity_panel.asset_registry = asset_registry
+		_affinity_panel.style_kit = style_kit
+		_affinity_panel.apply_panel_styles()
 
 
 func _build_tab_bar() -> void:
@@ -367,19 +349,13 @@ func _build_tab_bar() -> void:
 	_tab_bar_root.clip_contents = true
 	add_child(_tab_bar_root)
 
-	_tab_core_btn = _make_tab_button("TabCoreButton", Vector2(0.0, 1.0), Vector2(326.0, 34.0))
+	_tab_core_btn = _make_tab_button("TabCoreButton", Vector2(0.0, 1.0), Vector2(385.0, 34.0))
 	_tab_core_btn.pressed.connect(func() -> void: set_page(Page.CORE))
 	_tab_bar_root.add_child(_tab_core_btn)
 
-	_tab_matrix_btn = _make_tab_button("TabMatrixButton", Vector2(334.0, 1.0), Vector2(276.0, 34.0))
+	_tab_matrix_btn = _make_tab_button("TabMatrixButton", Vector2(393.0, 1.0), Vector2(385.0, 34.0))
 	_tab_matrix_btn.pressed.connect(func() -> void: set_page(Page.MATRIX))
 	_tab_bar_root.add_child(_tab_matrix_btn)
-
-	_tab_hint_lbl = _make_label(Vector2(616.0, 1.0), Vector2(162.0, 34.0), 12, UIPalette.TEXT_MUTED)
-	_tab_hint_lbl.name = "TabHintLabel"
-	_tab_hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_tab_hint_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_tab_bar_root.add_child(_tab_hint_lbl)
 
 	var top_div: ColorRect = _make_divider(Vector2(16.0, 50.0), 778.0)
 	add_child(top_div)
@@ -595,220 +571,14 @@ func _build_page_matrix() -> void:
 	_page_matrix_root.visible = false
 	add_child(_page_matrix_root)
 
-	# 1. 좌측 상단 서브카드: 5대 속성 공방 대칭 + 학파 스펠 내성 (383 × 274)
-	_elem_card = _make_subcard("ElementsAndSpellResistCard", Vector2(0.0, 0.0), Vector2(383.0, 274.0))
-	_page_matrix_root.add_child(_elem_card)
-
-	_elem_header_lbl = _make_label(Vector2(12.0, 8.0), Vector2(359.0, 20.0), 13, UIPalette.ACCENT_GOLD)
-	_elem_header_lbl.name = "ElementsHeaderLabel"
-	_elem_card.add_child(_elem_header_lbl)
-
-	_elem_col_name_lbl = _make_label(Vector2(12.0, 30.0), Vector2(135.0, 18.0), 11, UIPalette.TEXT_MUTED)
-	_elem_col_atk_lbl = _make_label(Vector2(152.0, 30.0), Vector2(104.0, 18.0), 11, UIPalette.TEXT_MUTED)
-	_elem_col_atk_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_elem_col_def_lbl = _make_label(Vector2(262.0, 30.0), Vector2(109.0, 18.0), 11, UIPalette.TEXT_MUTED)
-	_elem_col_def_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_elem_card.add_child(_elem_col_name_lbl)
-	_elem_card.add_child(_elem_col_atk_lbl)
-	_elem_card.add_child(_elem_col_def_lbl)
-	_elem_card.add_child(_make_divider(Vector2(12.0, 50.0), 359.0))
-
-	_elem_rows.clear()
-	for i: int in range(StatusViewModel.ELEMENT_SPECS.size()):
-		var row_y: float = 54.0 + float(i) * 21.0
-		var e_name: Label = _make_label(Vector2(12.0, row_y), Vector2(135.0, 20.0), 13, UIPalette.TEXT_PRIMARY)
-		var e_atk: Label = _make_label(Vector2(152.0, row_y), Vector2(104.0, 20.0), 13, UIPalette.TEXT_DISABLED)
-		e_atk.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		var e_def: Label = _make_label(Vector2(262.0, row_y), Vector2(109.0, 20.0), 13, UIPalette.TEXT_DISABLED)
-		e_def.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		_elem_card.add_child(e_name)
-		_elem_card.add_child(e_atk)
-		_elem_card.add_child(e_def)
-		_elem_rows.append({
-			"id": String(StatusViewModel.ELEMENT_SPECS[i]["id"]),
-			"name_lbl": e_name,
-			"atk_lbl": e_atk,
-			"def_lbl": e_def,
-		})
-
-	_elem_card.add_child(_make_divider(Vector2(12.0, 166.0), 359.0))
-
-	_spell_res_header_lbl = _make_label(Vector2(12.0, 172.0), Vector2(359.0, 20.0), 13, UIPalette.STATUS_TAG)
-	_spell_res_header_lbl.name = "SpellResistHeaderLabel"
-	_elem_card.add_child(_spell_res_header_lbl)
-
-	_spell_res_grid = GridContainer.new()
-	_spell_res_grid.name = "SpellResistGrid"
-	_spell_res_grid.columns = 2
-	_spell_res_grid.position = Vector2(12.0, 198.0)
-	_spell_res_grid.custom_minimum_size = Vector2(359.0, 68.0)
-	_spell_res_grid.size = Vector2(359.0, 68.0)
-	_spell_res_grid.add_theme_constant_override("h_separation", 10)
-	_spell_res_grid.add_theme_constant_override("v_separation", 6)
-	_elem_card.add_child(_spell_res_grid)
-
-	# 2. 우측 상단 서브카드: 9대 상태이상 공방 대칭 (383 × 274)
-	_status_card = _make_subcard("StatusMatrixSubCard", Vector2(395.0, 0.0), Vector2(383.0, 274.0))
-	_page_matrix_root.add_child(_status_card)
-
-	_status_header_lbl = _make_label(Vector2(12.0, 8.0), Vector2(359.0, 20.0), 13, UIPalette.STATUS_CURSE)
-	_status_header_lbl.name = "StatusMatrixHeaderLabel"
-	_status_card.add_child(_status_header_lbl)
-
-	_status_col_name_lbl = _make_label(Vector2(12.0, 30.0), Vector2(115.0, 18.0), 11, UIPalette.TEXT_MUTED)
-	_status_col_inflict_lbl = _make_label(Vector2(130.0, 30.0), Vector2(148.0, 18.0), 11, UIPalette.TEXT_MUTED)
-	_status_col_inflict_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_status_col_resist_lbl = _make_label(Vector2(282.0, 30.0), Vector2(89.0, 18.0), 11, UIPalette.TEXT_MUTED)
-	_status_col_resist_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_status_card.add_child(_status_col_name_lbl)
-	_status_card.add_child(_status_col_inflict_lbl)
-	_status_card.add_child(_status_col_resist_lbl)
-	_status_card.add_child(_make_divider(Vector2(12.0, 50.0), 359.0))
-
-	_status_rows.clear()
-	for i: int in range(StatusViewModel.STATUS_SPECS.size()):
-		var row_y: float = 54.0 + float(i) * 24.0
-		var st_name: Label = _make_label(Vector2(12.0, row_y), Vector2(115.0, 22.0), 13, UIPalette.TEXT_PRIMARY)
-		st_name.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		_status_card.add_child(st_name)
-
-		var main_lbl: Label = _make_label(Vector2(130.0, row_y), Vector2(68.0, 22.0), 13, UIPalette.TEXT_DISABLED)
-		main_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		main_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		_status_card.add_child(main_lbl)
-
-		var slash_lbl: Label = _make_label(Vector2(200.0, row_y), Vector2(12.0, 22.0), 12, UIPalette.TEXT_DISABLED)
-		slash_lbl.text = "/"
-		slash_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		slash_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		_status_card.add_child(slash_lbl)
-
-		var sub_lbl: Label = _make_label(Vector2(212.0, row_y), Vector2(66.0, 22.0), 13, UIPalette.TEXT_DISABLED)
-		sub_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		sub_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		_status_card.add_child(sub_lbl)
-
-		var res_lbl: Label = _make_label(Vector2(282.0, row_y), Vector2(89.0, 22.0), 13, UIPalette.TEXT_DISABLED)
-		res_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		res_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		_status_card.add_child(res_lbl)
-
-		_status_rows.append({
-			"id": String(StatusViewModel.STATUS_SPECS[i]["id"]),
-			"name_lbl": st_name,
-			"main_lbl": main_lbl,
-			"sub_lbl": sub_lbl,
-			"resist_lbl": res_lbl,
-		})
-
-	# 3. 하단 전체폭 서브카드: 16종족 공격 배율 (778 × 140)
-	_race_card = _make_subcard("RaceMultipliersSubCard", Vector2(0.0, 282.0), Vector2(778.0, 140.0))
-	_page_matrix_root.add_child(_race_card)
-
-	_race_header_lbl = _make_label(Vector2(12.0, 8.0), Vector2(506.0, 22.0), 13, UIPalette.ACCENT_GOLD)
-	_race_header_lbl.name = "RaceHeaderLabel"
-	_race_header_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_race_card.add_child(_race_header_lbl)
-
-	_race_toggle_btn = Button.new()
-	_race_toggle_btn.name = "RaceToggleButton"
-	_race_toggle_btn.position = Vector2(534.0, 6.0)
-	_race_toggle_btn.custom_minimum_size = Vector2(232.0, 24.0)
-	_race_toggle_btn.size = Vector2(232.0, 24.0)
-	_race_toggle_btn.focus_mode = Control.FOCUS_NONE
-	_race_toggle_btn.clip_text = true
-	_race_toggle_btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_race_toggle_btn.add_theme_font_size_override("font_size", 12)
-	_race_toggle_btn.add_theme_color_override("font_color", UIPalette.ACCENT_GOLD)
-	_race_toggle_btn.add_theme_color_override("font_hover_color", UIPalette.BG_DIM)
-	_race_toggle_btn.add_theme_stylebox_override(
-		"normal",
-		UIStyleKit.make_flat_accent_style(UIPalette.SURFACE_MAIN, UIPalette.ACCENT_GOLD, 1)
+	_affinity_panel = CombatAffinityPanelUI.new()
+	_affinity_panel.name = "CombatAffinityPanel"
+	_affinity_panel.position = Vector2.ZERO
+	_page_matrix_root.add_child(_affinity_panel)
+	_affinity_panel.setup(CombatAffinityPanelUI.StatusDisplayMode.CHARACTER_DUAL_HAND, asset_registry, style_kit)
+	_affinity_panel.race_expanded_changed.connect(func(expanded: bool) -> void:
+		race_expanded_changed.emit(expanded)
 	)
-	_race_toggle_btn.add_theme_stylebox_override(
-		"hover",
-		UIStyleKit.make_flat_accent_style(UIPalette.ACCENT_GOLD, UIPalette.ACCENT_GOLD, 1)
-	)
-	_race_toggle_btn.add_theme_stylebox_override(
-		"pressed",
-		UIStyleKit.make_flat_accent_style(UIPalette.ACCENT_GOLD, UIPalette.ACCENT_GOLD, 1)
-	)
-	_race_toggle_btn.pressed.connect(func() -> void: toggle_race_expanded())
-	_race_card.add_child(_race_toggle_btn)
-
-	_race_card.add_child(_make_divider(Vector2(12.0, 34.0), 754.0))
-
-	# Summary 모드 컨테이너 (기본)
-	_race_summary_root = Control.new()
-	_race_summary_root.name = "RaceSummaryContainer"
-	_race_summary_root.position = Vector2(12.0, 42.0)
-	_race_summary_root.custom_minimum_size = Vector2(754.0, 90.0)
-	_race_summary_root.size = Vector2(754.0, 90.0)
-	_race_summary_root.clip_contents = true
-	_race_card.add_child(_race_summary_root)
-
-	_race_summary_flow = HFlowContainer.new()
-	_race_summary_flow.name = "RaceSummaryFlow"
-	_race_summary_flow.position = Vector2.ZERO
-	_race_summary_flow.custom_minimum_size = Vector2(754.0, 90.0)
-	_race_summary_flow.size = Vector2(754.0, 90.0)
-	_race_summary_flow.add_theme_constant_override("h_separation", 8)
-	_race_summary_flow.add_theme_constant_override("v_separation", 6)
-	_race_summary_root.add_child(_race_summary_flow)
-
-	_race_summary_empty_lbl = _make_label(Vector2(0.0, 28.0), Vector2(754.0, 28.0), 13, UIPalette.TEXT_DISABLED)
-	_race_summary_empty_lbl.name = "RaceSummaryEmptyLabel"
-	_race_summary_empty_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_race_summary_empty_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_race_summary_empty_lbl.visible = false
-	_race_summary_root.add_child(_race_summary_empty_lbl)
-
-	# Expanded 8×2 수평 그리드 컨테이너 (Tab 토글)
-	_race_grid_root = Control.new()
-	_race_grid_root.name = "RaceGridContainerRoot"
-	_race_grid_root.position = Vector2(12.0, 40.0)
-	_race_grid_root.custom_minimum_size = Vector2(754.0, 94.0)
-	_race_grid_root.size = Vector2(754.0, 94.0)
-	_race_grid_root.clip_contents = true
-	_race_grid_root.visible = false
-	_race_card.add_child(_race_grid_root)
-
-	_race_grid = GridContainer.new()
-	_race_grid.name = "RaceGrid8x2"
-	_race_grid.columns = 8
-	_race_grid.position = Vector2.ZERO
-	_race_grid.custom_minimum_size = Vector2(754.0, 94.0)
-	_race_grid.size = Vector2(754.0, 94.0)
-	_race_grid.add_theme_constant_override("h_separation", 6)
-	_race_grid.add_theme_constant_override("v_separation", 6)
-	_race_grid_root.add_child(_race_grid)
-
-	_race_grid_cells.clear()
-	for i: int in range(StatusViewModel.MONSTER_RACE_SPECS.size()):
-		var cell_panel: Panel = Panel.new()
-		cell_panel.name = "RaceCell_%d" % i
-		cell_panel.custom_minimum_size = Vector2(89.0, 44.0)
-		cell_panel.size = Vector2(89.0, 44.0)
-		cell_panel.clip_contents = true
-		cell_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_race_grid.add_child(cell_panel)
-
-		var r_name: Label = _make_label(Vector2(3.0, 4.0), Vector2(83.0, 18.0), 12, UIPalette.TEXT_DISABLED)
-		r_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		r_name.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		cell_panel.add_child(r_name)
-
-		var r_val: Label = _make_label(Vector2(3.0, 22.0), Vector2(83.0, 18.0), 12, UIPalette.TEXT_DISABLED)
-		r_val.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		r_val.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		cell_panel.add_child(r_val)
-
-		_race_grid_cells.append({
-			"id": String(StatusViewModel.MONSTER_RACE_SPECS[i]["id"]),
-			"panel": cell_panel,
-			"name_lbl": r_name,
-			"val_lbl": r_val,
-		})
 
 
 ## =========================================================
@@ -824,10 +594,8 @@ func _render_all() -> void:
 	_render_spell_stocks()
 	_render_skills()
 	_render_recovery()
-	_render_elements()
-	_render_spell_resists()
-	_render_statuses()
-	_render_race_section()
+	if _affinity_panel != null:
+		_affinity_panel.set_affinity_data(_snapshot)
 
 
 func _refresh_page_visibility_and_tabs() -> void:
@@ -839,7 +607,6 @@ func _refresh_page_visibility_and_tabs() -> void:
 
 	_tab_core_btn.text = _tr("UI_STATUS_TAB_CORE")
 	_tab_matrix_btn.text = _tr("UI_STATUS_TAB_MATRIX")
-	_tab_hint_lbl.text = _tr("UI_STATUS_HINT_TAB")
 
 	_style_tab_button(_tab_core_btn, is_core)
 	_style_tab_button(_tab_matrix_btn, not is_core)
@@ -1142,253 +909,6 @@ func _render_recovery() -> void:
 		"font_color",
 		UIPalette.STATUS_SUCCESS if regen_hp > 0 else UIPalette.TEXT_DISABLED
 	)
-
-
-func _render_elements() -> void:
-	_elem_header_lbl.text = _tr("UI_STATUS_SEC_ELEMENTS")
-	_elem_col_name_lbl.text = _tr("UI_STATUS_COL_ELEMENT")
-	_elem_col_atk_lbl.text = _tr("UI_STATUS_COL_ATK")
-	_elem_col_def_lbl.text = _tr("UI_STATUS_COL_DEF")
-
-	var elems: Array = _snapshot.get("elements", []) as Array
-	for i: int in range(mini(elems.size(), _elem_rows.size())):
-		var entry: Dictionary = elems[i] as Dictionary
-		var row: Dictionary = _elem_rows[i]
-		var atk_pct: float = float(entry.get("atk_pct", 0.0))
-		var def_pct: float = float(entry.get("def_pct", 0.0))
-		var atk_zero: bool = is_zero_approx(atk_pct)
-		var def_zero: bool = is_zero_approx(def_pct)
-
-		var name_lbl: Label = row["name_lbl"] as Label
-		var atk_lbl: Label = row["atk_lbl"] as Label
-		var def_lbl: Label = row["def_lbl"] as Label
-
-		name_lbl.text = _tr(String(entry.get("name_key", "")))
-		name_lbl.add_theme_color_override(
-			"font_color",
-			UIPalette.TEXT_MUTED if (atk_zero and def_zero) else UIPalette.TEXT_PRIMARY
-		)
-
-		atk_lbl.text = StatusViewModel.format_percent(atk_pct)
-		atk_lbl.add_theme_color_override(
-			"font_color",
-			UIPalette.TEXT_DISABLED if atk_zero else UIPalette.ACCENT_ORANGE
-		)
-
-		def_lbl.text = StatusViewModel.format_percent(def_pct)
-		def_lbl.add_theme_color_override(
-			"font_color",
-			UIPalette.TEXT_DISABLED if def_zero else UIPalette.STATUS_INFO
-		)
-
-
-func _render_spell_resists() -> void:
-	_spell_res_header_lbl.text = _tr("UI_STATUS_SEC_SPELL_RESIST")
-	_clear_children(_spell_res_grid)
-	_spell_res_cell_refs.clear()
-
-	var sp_res: Array = _snapshot.get("spell_resists", []) as Array
-	for item_raw: Variant in sp_res:
-		if not (item_raw is Dictionary):
-			continue
-		var entry: Dictionary = item_raw as Dictionary
-		var sc_id: String = String(entry.get("school_id", ""))
-		var res_pct: float = float(entry.get("resist_pct", 0.0))
-		var is_zero: bool = is_zero_approx(res_pct)
-
-		var cell: Panel = Panel.new()
-		cell.name = "SpellResistCell_%s" % sc_id
-		cell.custom_minimum_size = Vector2(174.0, 28.0)
-		cell.size = Vector2(174.0, 28.0)
-		cell.clip_contents = true
-		cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		cell.add_theme_stylebox_override(
-			"panel",
-			UIStyleKit.make_flat_accent_style(
-				UIPalette.with_alpha(UIPalette.SURFACE_MAIN, 0.72),
-				UIPalette.BORDER_DEFAULT,
-				1
-			)
-		)
-		_spell_res_grid.add_child(cell)
-
-		var n_lbl: Label = _make_label(
-			Vector2(8.0, 3.0),
-			Vector2(108.0, 22.0),
-			12,
-			UIPalette.TEXT_MUTED if is_zero else UIPalette.TEXT_PRIMARY
-		)
-		n_lbl.text = _tr(String(entry.get("name_key", sc_id)))
-		n_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		cell.add_child(n_lbl)
-
-		var v_lbl: Label = _make_label(
-			Vector2(118.0, 3.0),
-			Vector2(48.0, 22.0),
-			12,
-			UIPalette.TEXT_DISABLED if is_zero else UIPalette.STATUS_TAG
-		)
-		v_lbl.text = StatusViewModel.format_percent(res_pct)
-		v_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		v_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		cell.add_child(v_lbl)
-
-		_spell_res_cell_refs.append({
-			"school_id": sc_id,
-			"name_lbl": n_lbl,
-			"val_lbl": v_lbl,
-			"is_muted": is_zero,
-		})
-
-
-func _render_statuses() -> void:
-	_status_header_lbl.text = _tr("UI_STATUS_SEC_STATUS_MATRIX")
-	_status_col_name_lbl.text = _tr("UI_STATUS_COL_AILMENT")
-	_status_col_inflict_lbl.text = _tr("UI_STATUS_COL_INFLICT")
-	_status_col_resist_lbl.text = _tr("UI_STATUS_COL_RESIST")
-
-	var statuses: Array = _snapshot.get("statuses", []) as Array
-	for i: int in range(mini(statuses.size(), _status_rows.size())):
-		var entry: Dictionary = statuses[i] as Dictionary
-		var row: Dictionary = _status_rows[i]
-		var main_pct: float = float(entry.get("main_pct", 0.0))
-		var sub_pct: float = float(entry.get("sub_pct", 0.0))
-		var res_pct: float = float(entry.get("resist_pct", 0.0))
-		var main_zero: bool = is_zero_approx(main_pct)
-		var sub_zero: bool = is_zero_approx(sub_pct)
-		var res_zero: bool = is_zero_approx(res_pct)
-
-		var name_lbl: Label = row["name_lbl"] as Label
-		var main_lbl: Label = row["main_lbl"] as Label
-		var sub_lbl: Label = row["sub_lbl"] as Label
-		var resist_lbl: Label = row["resist_lbl"] as Label
-
-		name_lbl.text = _tr(String(entry.get("name_key", "")))
-		name_lbl.add_theme_color_override(
-			"font_color",
-			UIPalette.TEXT_MUTED if (main_zero and sub_zero and res_zero) else UIPalette.TEXT_PRIMARY
-		)
-
-		main_lbl.text = StatusViewModel.format_percent(main_pct)
-		main_lbl.add_theme_color_override(
-			"font_color",
-			UIPalette.TEXT_DISABLED if main_zero else UIPalette.STATUS_CURSE
-		)
-
-		sub_lbl.text = StatusViewModel.format_percent(sub_pct)
-		sub_lbl.add_theme_color_override(
-			"font_color",
-			UIPalette.TEXT_DISABLED if sub_zero else UIPalette.STATUS_CURSE
-		)
-
-		resist_lbl.text = StatusViewModel.format_percent(res_pct)
-		resist_lbl.add_theme_color_override(
-			"font_color",
-			UIPalette.TEXT_DISABLED if res_zero else UIPalette.STATUS_INFO
-		)
-
-
-func _render_race_section() -> void:
-	if not _layout_built:
-		return
-	_race_header_lbl.text = _tr("UI_STATUS_SEC_RACE_ALL" if _race_expanded else "UI_STATUS_SEC_RACE_SUMMARY")
-	_race_toggle_btn.text = _tr("UI_STATUS_RACE_TOGGLE_SUMMARY" if _race_expanded else "UI_STATUS_RACE_TOGGLE_ALL")
-	_race_summary_root.visible = not _race_expanded
-	_race_grid_root.visible = _race_expanded
-
-	# 1. Summary 모드 알약(Pill) 렌더링
-	_clear_children(_race_summary_flow)
-	_race_summary_pills.clear()
-
-	var active_races: Array[Dictionary] = StatusViewModel.get_active_race_multipliers(_snapshot)
-	_race_summary_empty_lbl.text = _tr("UI_STATUS_RACE_ALL_NORMAL")
-	_race_summary_empty_lbl.visible = active_races.is_empty()
-	_race_summary_flow.visible = not active_races.is_empty()
-
-	var nullify_word: String = _tr("UI_STATUS_RACE_NULLIFY")
-	for entry: Dictionary in active_races:
-		var state: String = String(entry.get("state", "NORMAL"))
-		var race_name: String = _tr(String(entry.get("name_key", "")))
-		var mult: float = float(entry.get("mult", 1.0))
-
-		var pill_col: Color = UIPalette.STATUS_DANGER if state == "NULLIFY" else UIPalette.ACCENT_ORANGE
-		var pill_text: String = (
-			"✕ %s %s" % [race_name, nullify_word]
-			if state == "NULLIFY"
-			else "▲ %s ×%s" % [race_name, StatusViewModel.format_multiplier(mult)]
-		)
-
-		var pill_panel: Panel = Panel.new()
-		pill_panel.name = "RacePill_%s" % String(entry.get("id", ""))
-		pill_panel.custom_minimum_size = Vector2(144.0, 28.0)
-		pill_panel.size = Vector2(144.0, 28.0)
-		pill_panel.clip_contents = true
-		pill_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		pill_panel.add_theme_stylebox_override(
-			"panel",
-			UIStyleKit.make_flat_accent_style(UIPalette.with_alpha(pill_col, 0.16), pill_col, 1)
-		)
-
-		var p_lbl: Label = _make_label(Vector2(6.0, 4.0), Vector2(132.0, 20.0), 12, pill_col)
-		p_lbl.text = pill_text
-		p_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		p_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		pill_panel.add_child(p_lbl)
-
-		_race_summary_flow.add_child(pill_panel)
-		_race_summary_pills.append(pill_panel)
-
-	# 2. Expanded 8×2 수평 그리드 렌더링 (세로 글씨·'='·'X' 완전 배제)
-	var all_races: Array = _snapshot.get("race_multipliers", []) as Array
-	for i: int in range(mini(all_races.size(), _race_grid_cells.size())):
-		var entry: Dictionary = all_races[i] as Dictionary
-		var cell: Dictionary = _race_grid_cells[i]
-		var c_panel: Panel = cell["panel"] as Panel
-		var c_name: Label = cell["name_lbl"] as Label
-		var c_val: Label = cell["val_lbl"] as Label
-
-		var state: String = String(entry.get("state", "NORMAL"))
-		var mult: float = float(entry.get("mult", 1.0))
-		var race_name: String = _tr(String(entry.get("name_key", "")))
-		c_name.text = race_name
-
-		match state:
-			"SLAYER":
-				c_panel.add_theme_stylebox_override(
-					"panel",
-					UIStyleKit.make_flat_accent_style(
-						UIPalette.with_alpha(UIPalette.ACCENT_ORANGE, 0.14),
-						UIPalette.ACCENT_ORANGE,
-						1
-					)
-				)
-				c_name.add_theme_color_override("font_color", UIPalette.TEXT_PRIMARY)
-				c_val.text = "▲ ×%s" % StatusViewModel.format_multiplier(mult)
-				c_val.add_theme_color_override("font_color", UIPalette.ACCENT_ORANGE)
-			"NULLIFY":
-				c_panel.add_theme_stylebox_override(
-					"panel",
-					UIStyleKit.make_flat_accent_style(
-						UIPalette.with_alpha(UIPalette.STATUS_DANGER, 0.14),
-						UIPalette.STATUS_DANGER,
-						1
-					)
-				)
-				c_name.add_theme_color_override("font_color", UIPalette.TEXT_PRIMARY)
-				c_val.text = "✕ %s" % nullify_word
-				c_val.add_theme_color_override("font_color", UIPalette.STATUS_DANGER)
-			_:
-				c_panel.add_theme_stylebox_override(
-					"panel",
-					UIStyleKit.make_flat_accent_style(
-						UIPalette.with_alpha(UIPalette.SURFACE_MAIN, 0.65),
-						UIPalette.BORDER_DEFAULT,
-						1
-					)
-				)
-				c_name.add_theme_color_override("font_color", UIPalette.TEXT_DISABLED)
-				c_val.text = "×1.0"
-				c_val.add_theme_color_override("font_color", UIPalette.TEXT_DISABLED)
 
 
 ## =========================================================

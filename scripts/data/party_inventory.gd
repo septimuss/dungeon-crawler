@@ -30,7 +30,7 @@ func add_item(
 		return ""
 
 	var instance_id: String = _generate_instance_id()
-	var entry: Dictionary = _make_entry(instance_id, item_id, quantity, identified, false, [], 0, meta)
+	var entry: Dictionary = _make_entry(instance_id, item_id, quantity, identified, false, {}, 0, meta)
 	items.append(entry)
 	inventory_changed.emit()
 	return instance_id
@@ -64,7 +64,7 @@ func add_item_instance(
 		if not has_space(1):
 			return {}
 		var stack_inst_id: String = _generate_instance_id()
-		var stack_entry: Dictionary = _make_entry(stack_inst_id, clean_id, quantity, is_identified, false, [], max_ap, meta)
+		var stack_entry: Dictionary = _make_entry(stack_inst_id, clean_id, quantity, is_identified, false, {}, max_ap, meta)
 		items.append(stack_entry)
 		inventory_changed.emit()
 		return stack_entry
@@ -76,7 +76,7 @@ func add_item_instance(
 	var first_entry: Dictionary = {}
 	for _i: int in range(quantity):
 		var eq_inst_id: String = _generate_instance_id()
-		var eq_entry: Dictionary = _make_entry(eq_inst_id, clean_id, 1, is_identified, false, [], max_ap, meta)
+		var eq_entry: Dictionary = _make_entry(eq_inst_id, clean_id, 1, is_identified, false, {}, max_ap, meta)
 		items.append(eq_entry)
 		if first_entry.is_empty():
 			first_entry = eq_entry
@@ -104,14 +104,13 @@ func add_existing_instance(instance: Dictionary) -> bool:
 			_next_instance_seq = parsed_seq + 1
 
 	var ident: bool = bool(instance.get("is_identified", instance.get("identified", true)))
-	var forged_raw: Variant = instance.get("forged_mods", [])
-	var forged: Array = (forged_raw as Array).duplicate(true) if forged_raw is Array else []
+	var forged_copy: Variant = clone_forged_mods(instance.get("forged_mods", null))
 	var ap_rem: int = maxi(0, int(instance.get("ap_remaining", 0)))
 	var meta_raw: Variant = instance.get("meta", {})
 	var meta_copy: Dictionary = (meta_raw as Dictionary).duplicate(true) if meta_raw is Dictionary else {}
 	var qty: int = maxi(1, int(instance.get("quantity", 1)))
 
-	items.append(_make_entry(inst_id, item_id, qty, ident, false, forged, ap_rem, meta_copy))
+	items.append(_make_entry(inst_id, item_id, qty, ident, false, forged_copy, ap_rem, meta_copy))
 	inventory_changed.emit()
 	return true
 
@@ -239,8 +238,7 @@ func to_dict() -> Dictionary:
 	var serialized: Array[Dictionary] = []
 	for entry: Dictionary in items:
 		var ident: bool = bool(entry.get("is_identified", entry.get("identified", true)))
-		var forged_raw: Variant = entry.get("forged_mods", [])
-		var forged_copy: Array = (forged_raw as Array).duplicate(true) if forged_raw is Array else []
+		var forged_copy: Variant = clone_forged_mods(entry.get("forged_mods", null))
 		var meta_raw: Variant = entry.get("meta", {})
 		var meta_copy: Dictionary = (meta_raw as Dictionary).duplicate(true) if meta_raw is Dictionary else {}
 		serialized.append({
@@ -287,8 +285,7 @@ func from_dict(data: Dictionary) -> void:
 
 			var ident: bool = bool(src.get("is_identified", src.get("identified", true)))
 			var cursed_act: bool = bool(src.get("is_cursed_active", false))
-			var forged_raw: Variant = src.get("forged_mods", [])
-			var forged_copy: Array = (forged_raw as Array).duplicate(true) if forged_raw is Array else []
+			var forged_copy: Variant = clone_forged_mods(src.get("forged_mods", null))
 			var ap_rem: int = maxi(0, int(src.get("ap_remaining", 0)))
 			var meta_raw: Variant = src.get("meta", {})
 			var meta_copy: Dictionary = (meta_raw as Dictionary).duplicate(true) if meta_raw is Dictionary else {}
@@ -307,13 +304,52 @@ func from_dict(data: Dictionary) -> void:
 	inventory_changed.emit()
 
 
+## SPEC-18: 장비 인스턴스의 forged_mods(Dictionary: removed_restrictions 포함, 또는 SPEC-13 레거시 Array) 안전 복제.
+static func clone_forged_mods(raw: Variant) -> Variant:
+	if raw is Dictionary:
+		var src_dict: Dictionary = (raw as Dictionary).duplicate(true)
+		if src_dict.has("removed_restrictions"):
+			var rr_raw: Variant = src_dict["removed_restrictions"]
+			var rr_clean: Dictionary = {}
+			if rr_raw is Dictionary:
+				for rk: Variant in (rr_raw as Dictionary).keys():
+					var clean_k: String = String(rk).strip_edges().to_lower()
+					if not clean_k.is_empty():
+						rr_clean[clean_k] = bool((rr_raw as Dictionary)[rk])
+			src_dict["removed_restrictions"] = rr_clean
+		return src_dict
+	if raw is Array:
+		return (raw as Array).duplicate(true)
+	return {}
+
+
+## SPEC-18: 장비 인스턴스에서 연금 제약 해제(removed_restrictions) 플래그 딕셔너리 추출.
+static func get_removed_restrictions(instance: Dictionary) -> Dictionary:
+	var result: Dictionary = {}
+	if instance.is_empty():
+		return result
+	var fm_raw: Variant = instance.get("forged_mods", null)
+	if fm_raw is Dictionary:
+		var rr_raw: Variant = (fm_raw as Dictionary).get("removed_restrictions", null)
+		if rr_raw is Dictionary:
+			for rk: Variant in (rr_raw as Dictionary).keys():
+				var clean_k: String = String(rk).strip_edges().to_lower()
+				if not clean_k.is_empty() and bool((rr_raw as Dictionary)[rk]):
+					result[clean_k] = true
+	return result
+
+
+static func has_removed_restrictions(instance: Dictionary) -> bool:
+	return not get_removed_restrictions(instance).is_empty()
+
+
 func _make_entry(
 	instance_id: String,
 	item_id: String,
 	quantity: int,
 	is_identified: bool,
 	is_cursed_active: bool,
-	forged_mods: Array,
+	forged_mods: Variant,
 	ap_remaining: int,
 	meta: Dictionary
 ) -> Dictionary:
@@ -324,7 +360,7 @@ func _make_entry(
 		"identified": is_identified,
 		"is_identified": is_identified,
 		"is_cursed_active": is_cursed_active,
-		"forged_mods": forged_mods.duplicate(true),
+		"forged_mods": clone_forged_mods(forged_mods),
 		"ap_remaining": maxi(0, ap_remaining),
 		"meta": meta.duplicate(true),
 	}

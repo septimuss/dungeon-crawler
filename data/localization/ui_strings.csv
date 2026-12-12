@@ -402,3 +402,80 @@ UI_MONSTER_RACE_ELEMENTAL,정령,Elemental
 UI_MONSTER_RACE_CHIMERIC,키메라,Chimeric
 UI_MONSTER_RACE_MYTHICAL,환수,Mythical
 UI_MONSTER_RACE_GOD,신격,God
+UI_NAV_TOWN_MAIN,W/S: 메뉴 | Enter: 확인 | Space: 뒤로,W/S: Menu | Enter: Confirm | Space: Back
+UI_NAV_DEBUG_SUFFIX, | P: 디버그 바, | P: Debug
+UI_NAV_TOWN_CONFIG,W/S: 항목 | A/D: 조정 | Enter: 확인 | Space: 뒤로,W/S: Option | A/D: Adjust | Enter: Confirm | Space: Back
+UI_NAV_WORLD_MAP,W/S: 던전 선택 | Enter: 출발 | Space: 뒤로,W/S: Dungeon | Enter: Depart | Space: Back
+UI_NAV_ADD_LIST,W/S: 선택 | Enter: 빈 슬롯 선택 | Space: 뒤로,W/S: Select | Enter: Choose Slot | Space: Back
+UI_NAV_ADD_SLOT,A/D: 빈 슬롯 이동 | Enter: 편입 | Space: 취소,A/D: Empty Slot | Enter: Join | Space: Cancel
+UI_NAV_PARTY_SELECT,A/D: 파티원 선택 | Enter: 확인 | Space: 뒤로,A/D: Member | Enter: Confirm | Space: Back
+UI_NAV_STATUS_P1,Q/E: 페이지 | A/D: 파티원 | Space: 뒤로,Q/E: Page | A/D: Member | Space: Back
+UI_NAV_STATUS_P2,Q/E: 페이지 | A/D: 파티원 | Tab: 종족 상세 | Space: 뒤로,Q/E: Page | A/D: Member | Tab: Race Grid | Space: Back
+UI_NAV_SPELL_VIEW,A/D: 파티원 | Space: 뒤로,A/D: Member | Space: Back
+UI_NAV_JOB_CHANGE,W/S: 직업 선택 | Enter: 전직 | Space: 뒤로,W/S: Class | Enter: Change | Space: Back
+UI_NAV_BP_ALLOC,W/S: 스탯 선택 | A/D: -1/+1 BP | Enter: 확정 | Space: 취소,W/S: Stat | A/D: -1/+1 BP | Enter: Confirm | Space: Cancel
+UI_NAV_EQUIP_SLOT,W/S: 부위 선택 | Enter/D: 장비 변경 | I: 상세 정보 | Space: 뒤로,W/S: Slot | Enter/D: Change | I: Details | Space: Back
+UI_NAV_EQUIP_CANDIDATE,W/S: 장비 선택 | Enter: 장착 | I: 상세 정보 | Space/A: 부위 목록,W/S: Item | Enter: Equip | I: Details | Space/A: Slots
+UI_NAV_EQUIP_DETAIL_P1,Q/E: 페이지 | Tab: 조건 전체 보기 | Space/I: 닫기,Q/E: Page | Tab: Expand Cond | Space/I: Close
+UI_NAV_EQUIP_DETAIL_P2,Q/E: 페이지 | Tab: 종족 상세 | Space/I: 닫기,Q/E: Page | Tab: Race Grid | Space/I: Close
+UI_NAV_CAMP_INV_EQUIP,W/S: 아이템 선택 | Enter: 사용 | I: 상세 정보 | Space: 뒤로,W/S: Item | Enter: Use | I: Details | Space: Back
+UI_EQUIP_COMPARE_BEFORE,Before,Before
+UI_EQUIP_COMPARE_AFTER,After,After
+UI_EQUIP_COMPARE_NONE,없음,Nothing
+UI_EQUIP_COMPARE_2H_OCCUPIED,양손 점유,2H Occupied
+UI_EQUIP_COL_TYPE,유형,TYPE
+UI_EQUIP_COL_RANGE,사거리,RANGE
+UI_EQUIP_COL_ACC,명중,ACC
+UI_EQUIP_COL_DMG,공격력,DMG
+UI_EQUIP_COL_HIT,타수,HIT
+UI_EQUIP_COL_AC,AC,AC
+UI_EQUIP_COL_REC,회복,REC
+UI_EQUIP_TYPE_MAIN_WEAPON,주무기,Main
+UI_EQUIP_TYPE_SUB_WEAPON,보조무기,Sub
+UI_EQUIP_TYPE_TWO_HANDED,양손,2H
+UI_EQUIP_TYPE_SHIELD,방패,Shield
+UI_EQUIP_TYPE_HEAD,투구,Head
+UI_EQUIP_TYPE_BODY,갑옷,Body
+UI_EQUIP_TYPE_ARMS,팔,Arms
+UI_EQUIP_TYPE_FEET,발,Feet
+UI_EQUIP_TYPE_ACCESSORY,장신구,Accessory
+UI_EQUIP_TYPE_MAIN_SUB_UNLOCKED,주·보조 (해제),Main/Sub (Unlocked)
+UI_EQUIP_DETAIL_TAB_BASIC,[1] 기본 · 장착 조건 · 성능,[1] Basic · Conditions · Stats
+UI_EQUIP_DETAIL_TAB_AFFINITY,[2] 공방 대칭표 · 종족 특효,[2] Combat Matrix · Race Slayer
+UI_EQUIP_BADGE_UNIDENTIFIED,[미감정],[Unidentified]
+UI_EQUIP_BADGE_CURSED,[저주],[Cursed]
+UI_EQUIP_BADGE_UNLOCKED,[제약해제],[Unlocked]
+UI_EQUIP_DETAIL_UNID_NAME,미감정명,UNIDENTIFIED NAME
+UI_EQUIP_DETAIL_SEC_CONDITIONS,장착 조건,Equip Conditions
+UI_EQUIP_DETAIL_SEC_COND_MATRIX,전체 장착 조건 매트릭스,Full Conditions Matrix
+UI_EQUIP_DETAIL_COND_TOGGLE_OPEN,[Tab] 전체 조건 보기,[Tab] Show All Cond
+UI_EQUIP_DETAIL_COND_TOGGLE_CLOSE,[Tab] 성능 보기,[Tab] Show Stats
+UI_EQUIP_DETAIL_SEC_STATS,기본 성능,Base Performance
+UI_EQUIP_COND_CLASS,직업,Class
+UI_EQUIP_COND_RACE,종족,Race
+UI_EQUIP_COND_GENDER,성별,Gender
+UI_EQUIP_COND_ALIGNMENT,성향,Align
+UI_EQUIP_COND_ALL_CLASSES,전 직업 ({count}),All Classes ({count})
+UI_EQUIP_COND_ALL_RACES,전 종족 ({count}),All Races ({count})
+UI_EQUIP_COND_ALL_GENDERS,전 성별,All Genders
+UI_EQUIP_COND_ALL_ALIGNMENTS,전 성향,All Alignments
+UI_EQUIP_COND_UNLOCKED_ALL,ALL (해제),ALL (Unlocked)
+UI_EQUIP_COND_MORE_TAB,+{count} 더보기 (Tab),+{count} More (Tab)
+UI_EQUIP_RANGE_UNLOCKED,L (해제),L (Unlocked)
+UI_EQUIP_STAT_TYPE,유형,TYPE
+UI_EQUIP_STAT_RANGE,사거리,RANGE
+UI_EQUIP_STAT_HIT_ACC,명중 보정,HIT ACCURACY
+UI_EQUIP_STAT_ATK_RATE,공격 횟수,ATTACK RATE
+UI_EQUIP_STAT_DAMAGE,공격력,DAMAGE
+UI_EQUIP_STAT_LOWERED_AC,AC 저하 무효,LOWERED AC
+UI_EQUIP_STAT_AC_ADJ,AC 보정,AC ADJUSTMENT
+UI_EQUIP_STAT_TURN_REC,턴당 HP 회복,TURN RECOVERY
+UI_EQUIP_STAT_STATUS_REC,상태 회복률,STATUS RECOVERY
+UI_EQUIP_STAT_SPECIAL,특수 속성,SPECIAL
+UI_EQUIP_STAT_ON,ON,ON
+UI_EQUIP_STAT_OFF,OFF,OFF
+UI_EQUIP_STAT_2H_TAG,[양손 무기],[Two-Handed]
+UI_EQUIP_DETAIL_EXTRA_EFFECT,사용 효과 / 부여 스킬,Use Effect / Granted Skills
+UI_EQUIP_DETAIL_USE_SPELL,사용: {spell},Use: {spell}
+UI_EQUIP_DETAIL_GRANT_SKILL,스킬: {skills},Skill: {skills}
+UI_STATUS_COL_INFLICT_SINGLE,부여,Inflict

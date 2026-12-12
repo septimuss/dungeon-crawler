@@ -151,7 +151,6 @@ var _add_col_class_lbl: Label
 var _add_col_lv_lbl: Label
 var _add_rows: Array[Dictionary] = []
 var _add_empty_label: Label
-var _add_footer_label: Label
 
 var _status_view_root: Control
 var _status_dummy_panel: Panel
@@ -162,14 +161,13 @@ var _status_spells_panel: Panel
 var _status_spells_panel_title: Label
 var _status_spells_slots_lbl: Label
 var _status_spells_list_lbl: Label
-var _status_spells_hint_lbl: Label
 var _status_equip_panel: Panel
 var _status_equip_title_lbl: Label
 var _status_equip_slot_rows: Array[Dictionary] = []
 var _status_equip_cand_rows: Array[Dictionary] = []
 var _status_equip_cand_header_lbl: Label
-var _status_equip_preview_lbl: Label
-var _status_equip_hint_lbl: Label
+var _equip_compare_bar: EquipmentCompareBarUI
+var _equip_detail_panel: EquipmentDetailPanelUI
 
 var _stat_pip_panel: StatPipPanel
 
@@ -183,7 +181,6 @@ var _growth_alloc_root: Control
 var _growth_bp_panel: Panel
 var _growth_bp_title: Label
 var _growth_stat_rows: Array[Dictionary] = []
-var _growth_bp_hint: Label
 
 # P 키 디버그 액션 바
 var _debug_bar_allowed_override: Variant = null
@@ -248,6 +245,12 @@ func _input(event: InputEvent) -> void:
 		return
 
 	var code: int = key_ev.physical_keycode
+
+	# SPEC-18: 2페이지 공용 장비 상세 패널이 열려 있으면 하위 장비 관리 입력을 전면 차단
+	if _equip_detail_panel != null and _equip_detail_panel.is_open():
+		_equip_detail_panel.handle_key_code(code)
+		get_viewport().set_input_as_handled()
+		return
 
 	# P 키: 디버그 액션 바 토글 (디버그 빌드 전용, 즉시 소비 및 return으로 WASD 충돌 방지)
 	if code == KEY_P:
@@ -349,6 +352,18 @@ func get_standing_portrait_ui() -> StandingPortraitUI:
 
 func get_status_panel_ui() -> StatusPanelUI:
 	return _status_panel_ui
+
+
+func get_top_nav_hint_text() -> String:
+	return _hint_label.text if _hint_label != null else ""
+
+
+func get_equipment_compare_bar_ui() -> EquipmentCompareBarUI:
+	return _equip_compare_bar
+
+
+func get_equipment_detail_panel_ui() -> EquipmentDetailPanelUI:
+	return _equip_detail_panel
 
 
 func is_debug_bar_enabled() -> bool:
@@ -539,8 +554,8 @@ func get_status_equip_text() -> String:
 		var p: Panel = crow["panel"] as Panel
 		if p != null and p.visible:
 			parts.append((crow["label"] as Label).text)
-	if _status_equip_preview_lbl != null:
-		parts.append(_status_equip_preview_lbl.text)
+	if _equip_compare_bar != null:
+		parts.append(_equip_compare_bar.get_visible_text())
 	return "\n".join(parts)
 
 
@@ -789,18 +804,18 @@ func _build_add_list_panel() -> void:
 
 	_add_rows.clear()
 	for i: int in range(ADD_LIST_VISIBLE_ROWS):
-		var row_y: float = 46.0 + float(i) * 41.0
+		var row_y: float = 48.0 + float(i) * 44.0
 		var row_btn: Button = Button.new()
 		row_btn.name = "AddRow_%d" % i
 		row_btn.position = Vector2(12.0, row_y)
-		row_btn.custom_minimum_size = Vector2(496.0, 36.0)
-		row_btn.size = Vector2(496.0, 36.0)
+		row_btn.custom_minimum_size = Vector2(496.0, 38.0)
+		row_btn.size = Vector2(496.0, 38.0)
 		row_btn.focus_mode = Control.FOCUS_NONE
 		row_btn.clip_contents = true
 
-		var name_lbl: Label = _make_clipped_label(Vector2(8.0, 6.0), Vector2(220.0, 24.0), 14, Color(0.94, 0.95, 0.98))
-		var cls_lbl: Label = _make_clipped_label(Vector2(228.0, 6.0), Vector2(180.0, 24.0), 14, Color(0.82, 0.88, 0.96))
-		var lv_lbl: Label = _make_clipped_label(Vector2(408.0, 6.0), Vector2(80.0, 24.0), 14, Color(0.98, 0.90, 0.68))
+		var name_lbl: Label = _make_clipped_label(Vector2(8.0, 7.0), Vector2(220.0, 24.0), 14, Color(0.94, 0.95, 0.98))
+		var cls_lbl: Label = _make_clipped_label(Vector2(228.0, 7.0), Vector2(180.0, 24.0), 14, Color(0.82, 0.88, 0.96))
+		var lv_lbl: Label = _make_clipped_label(Vector2(408.0, 7.0), Vector2(80.0, 24.0), 14, Color(0.98, 0.90, 0.68))
 		lv_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		row_btn.add_child(name_lbl)
 		row_btn.add_child(cls_lbl)
@@ -828,10 +843,6 @@ func _build_add_list_panel() -> void:
 	_add_empty_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_add_empty_label.visible = false
 	_add_list_panel.add_child(_add_empty_label)
-
-	_add_footer_label = _make_clipped_label(Vector2(16.0, 382.0), Vector2(488.0, 28.0), 13, Color(0.78, 0.86, 0.96))
-	_add_footer_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_add_list_panel.add_child(_add_footer_label)
 
 
 func _build_status_view_panels() -> void:
@@ -879,6 +890,7 @@ func _build_status_view_panels() -> void:
 	_status_panel_ui.position = StatusPanelUI.PANEL_POS
 	_status_view_root.add_child(_status_panel_ui)
 	_status_panel_ui.setup(_get_asset_registry())
+	_status_panel_ui.page_changed.connect(func(_new_page: int) -> void: _refresh_top_nav_hint())
 
 	# SPEC-12: 중앙 고정 [스펠] 열람 패널 (760 x 450, 스탠딩 상위 반투명 레이어)
 	_status_spells_panel = _make_fixed_panel("StatusSpellsPanel", Vector2(240.0, 84.0), STATUS_DETAIL_SIZE, BORDER_ACTIVE, PANEL_BG, "panel_box")
@@ -905,15 +917,12 @@ func _build_status_view_panels() -> void:
 	sp_div2.color = UIPalette.BORDER_STRONG
 	_status_spells_panel.add_child(sp_div2)
 
-	_status_spells_list_lbl = _make_clipped_label(Vector2(20.0, 178.0), Vector2(720.0, 224.0), 14, UIPalette.TEXT_PRIMARY)
+	_status_spells_list_lbl = _make_clipped_label(Vector2(20.0, 178.0), Vector2(720.0, 256.0), 14, UIPalette.TEXT_PRIMARY)
 	_status_spells_list_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_status_spells_list_lbl.max_lines_visible = 10
+	_status_spells_list_lbl.max_lines_visible = 12
 	_status_spells_panel.add_child(_status_spells_list_lbl)
 
-	_status_spells_hint_lbl = _make_clipped_label(Vector2(20.0, 412.0), Vector2(720.0, 26.0), 13, UIPalette.TEXT_MUTED)
-	_status_spells_panel.add_child(_status_spells_hint_lbl)
-
-	# SPEC-13: 중앙 고정 [장비] 관리 패널 (760 x 450, 스탠딩 상위 반투명 레이어)
+	# SPEC-13 + SPEC-18: 중앙 고정 [장비] 관리 패널 (760 x 450, 하단 Before/After 2행 비교 바)
 	_status_equip_panel = _make_fixed_panel("StatusEquipPanel", Vector2(240.0, 84.0), STATUS_DETAIL_SIZE, BORDER_ACTIVE, PANEL_BG, "panel_box")
 	_status_equip_panel.visible = false
 	_status_view_root.add_child(_status_equip_panel)
@@ -975,17 +984,28 @@ func _build_status_view_panels() -> void:
 		})
 
 	var eq_div2: ColorRect = ColorRect.new()
-	eq_div2.position = Vector2(20.0, 366.0)
+	eq_div2.position = Vector2(20.0, 362.0)
 	eq_div2.size = Vector2(720.0, 2.0)
-	eq_div2.color = Color(0.36, 0.42, 0.54, 0.85)
+	eq_div2.color = UIPalette.BORDER_STRONG
 	_status_equip_panel.add_child(eq_div2)
 
-	_status_equip_preview_lbl = _make_clipped_label(Vector2(20.0, 374.0), Vector2(720.0, 32.0), 14, Color(1.0, 0.90, 0.58))
-	_status_equip_preview_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_status_equip_panel.add_child(_status_equip_preview_lbl)
+	# SPEC-18: 2행 고정 그리드 Before / After 비교 바 (높이 68px, panel_box_sub)
+	_equip_compare_bar = EquipmentCompareBarUI.new()
+	_equip_compare_bar.name = "EquipmentCompareBarUI"
+	_equip_compare_bar.position = Vector2(20.0, 368.0)
+	_equip_compare_bar.set_bar_width(720.0)
+	_status_equip_panel.add_child(_equip_compare_bar)
+	_equip_compare_bar.setup(_get_asset_registry())
 
-	_status_equip_hint_lbl = _make_clipped_label(Vector2(20.0, 412.0), Vector2(720.0, 26.0), 13, Color(0.74, 0.84, 0.96))
-	_status_equip_panel.add_child(_status_equip_hint_lbl)
+	# SPEC-18: 2페이지 공용 장비 상세 패널 (810 x 490, (242, 66), alpha = 0.91)
+	_equip_detail_panel = EquipmentDetailPanelUI.new()
+	_equip_detail_panel.name = "EquipmentDetailPanelUI"
+	_equip_detail_panel.position = EquipmentDetailPanelUI.PANEL_POS
+	_equip_detail_panel.visible = false
+	_status_view_root.add_child(_equip_detail_panel)
+	_equip_detail_panel.setup(_get_asset_registry())
+	_equip_detail_panel.page_changed.connect(func(_new_page: int) -> void: _refresh_top_nav_hint())
+	_equip_detail_panel.closed.connect(_on_equip_detail_closed)
 
 
 func _make_dummy_status_button(pos: Vector2, sz: Vector2) -> Button:
@@ -1081,27 +1101,27 @@ func _build_growth_alloc_panels() -> void:
 
 	_growth_stat_rows.clear()
 	for i: int in range(CharacterData.STAT_KEYS.size()):
-		var row_y: float = 64.0 + float(i) * 56.0
+		var row_y: float = 66.0 + float(i) * 60.0
 		var row_panel: Panel = _make_fixed_panel(
 			"GrowthRow_%d" % i,
 			Vector2(16.0, row_y),
-			Vector2(448.0, 48.0),
+			Vector2(448.0, 50.0),
 			BORDER_NORMAL,
 			ROW_BG_NORMAL
 		)
 		_growth_bp_panel.add_child(row_panel)
 
-		var stat_lbl: Label = _make_clipped_label(Vector2(12.0, 10.0), Vector2(80.0, 28.0), 15, Color(0.96, 0.96, 0.98))
+		var stat_lbl: Label = _make_clipped_label(Vector2(12.0, 11.0), Vector2(80.0, 28.0), 15, Color(0.96, 0.96, 0.98))
 		stat_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		row_panel.add_child(stat_lbl)
 
-		var detail_lbl: Label = _make_clipped_label(Vector2(96.0, 10.0), Vector2(226.0, 28.0), 14, Color(0.84, 0.90, 0.98))
+		var detail_lbl: Label = _make_clipped_label(Vector2(96.0, 11.0), Vector2(226.0, 28.0), 14, Color(0.84, 0.90, 0.98))
 		detail_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		row_panel.add_child(detail_lbl)
 
 		var minus_btn: Button = Button.new()
 		minus_btn.text = "-"
-		minus_btn.position = Vector2(330.0, 8.0)
+		minus_btn.position = Vector2(330.0, 9.0)
 		minus_btn.custom_minimum_size = Vector2(48.0, 32.0)
 		minus_btn.size = Vector2(48.0, 32.0)
 		minus_btn.focus_mode = Control.FOCUS_NONE
@@ -1114,7 +1134,7 @@ func _build_growth_alloc_panels() -> void:
 
 		var plus_btn: Button = Button.new()
 		plus_btn.text = "+"
-		plus_btn.position = Vector2(386.0, 8.0)
+		plus_btn.position = Vector2(386.0, 9.0)
 		plus_btn.custom_minimum_size = Vector2(48.0, 32.0)
 		plus_btn.size = Vector2(48.0, 32.0)
 		plus_btn.focus_mode = Control.FOCUS_NONE
@@ -1132,10 +1152,6 @@ func _build_growth_alloc_panels() -> void:
 			"minus_btn": minus_btn,
 			"plus_btn": plus_btn,
 		})
-
-	_growth_bp_hint = _make_clipped_label(Vector2(16.0, 412.0), Vector2(448.0, 26.0), 12, Color(0.76, 0.84, 0.94))
-	_growth_bp_hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_growth_bp_panel.add_child(_growth_bp_hint)
 
 
 func _build_debug_bar() -> void:
@@ -1224,6 +1240,8 @@ func _build_compat_nodes() -> void:
 
 func _set_screen_state(new_state: ScreenState) -> void:
 	var prev_state: ScreenState = _screen_state
+	if _equip_detail_panel != null and _equip_detail_panel.is_open() and new_state != ScreenState.TAVERN_STATUS_EQUIP:
+		_equip_detail_panel.close_panel()
 	_screen_state = new_state
 	_selected_menu_idx = 0
 	_ensure_valid_party_slot()
@@ -1289,13 +1307,55 @@ func _refresh_header() -> void:
 	else:
 		_title_label.text = _get_current_town_name()
 
-	_hint_label.text = LocalizationManager.t("UI_TOWN_HINT_BAR")
+	_refresh_top_nav_hint()
 
 	var current_gold: int = party_manager.gold if party_manager != null else 0
 	_gold_label.text = LocalizationManager.t("UI_TOWN_GOLD", {"gold": current_gold})
 
 	var has_save: bool = save_manager != null and save_manager.has_save_file()
 	_save_status_label.text = LocalizationManager.t("UI_TOWN_SAVE_EXISTS" if has_save else "UI_TOWN_SAVE_NONE")
+
+
+## SPEC-18: 상단 중앙 단일 네비게이션 바 동적 갱신 (상태/페이지/포커스/디버그 빌드 분기 일원화).
+func _refresh_top_nav_hint() -> void:
+	if _hint_label == null:
+		return
+	if _equip_detail_panel != null and _equip_detail_panel.is_open():
+		var is_p2: bool = (_equip_detail_panel.get_current_page() == EquipmentDetailPanelUI.Page.AFFINITY)
+		_hint_label.text = LocalizationManager.t("UI_NAV_EQUIP_DETAIL_P2" if is_p2 else "UI_NAV_EQUIP_DETAIL_P1")
+		return
+
+	match _screen_state:
+		ScreenState.TOWN_MAIN, ScreenState.TAVERN_MAIN:
+			var base_hint: String = LocalizationManager.t("UI_NAV_TOWN_MAIN")
+			if is_debug_bar_enabled():
+				base_hint += LocalizationManager.t("UI_NAV_DEBUG_SUFFIX")
+			_hint_label.text = base_hint
+		ScreenState.TOWN_CONFIG:
+			_hint_label.text = LocalizationManager.t("UI_NAV_TOWN_CONFIG")
+		ScreenState.TOWN_WORLD_MAP:
+			_hint_label.text = LocalizationManager.t("UI_NAV_WORLD_MAP")
+		ScreenState.TAVERN_ADD_LIST:
+			_hint_label.text = LocalizationManager.t("UI_NAV_ADD_LIST")
+		ScreenState.TAVERN_ADD_SLOT:
+			_hint_label.text = LocalizationManager.t("UI_NAV_ADD_SLOT")
+		ScreenState.TAVERN_REMOVE_SELECT, ScreenState.TAVERN_STATUS_SELECT, ScreenState.TAVERN_JOB_SELECT, ScreenState.TAVERN_GROWTH_SELECT:
+			_hint_label.text = LocalizationManager.t("UI_NAV_PARTY_SELECT")
+		ScreenState.TAVERN_STATUS_RESULT:
+			var on_p2: bool = _status_panel_ui != null and _status_panel_ui.get_current_page() == StatusPanelUI.Page.MATRIX
+			_hint_label.text = LocalizationManager.t("UI_NAV_STATUS_P2" if on_p2 else "UI_NAV_STATUS_P1")
+		ScreenState.TAVERN_STATUS_SPELLS:
+			_hint_label.text = LocalizationManager.t("UI_NAV_SPELL_VIEW")
+		ScreenState.TAVERN_STATUS_EQUIP:
+			_hint_label.text = LocalizationManager.t(
+				"UI_NAV_EQUIP_CANDIDATE" if _equip_focus_pane == 1 else "UI_NAV_EQUIP_SLOT"
+			)
+		ScreenState.TAVERN_JOB_CHANGE:
+			_hint_label.text = LocalizationManager.t("UI_NAV_JOB_CHANGE")
+		ScreenState.TAVERN_GROWTH_ALLOC:
+			_hint_label.text = LocalizationManager.t("UI_NAV_BP_ALLOC")
+		_:
+			_hint_label.text = LocalizationManager.t("UI_NAV_TOWN_MAIN")
 
 
 func _refresh_visibility() -> void:
@@ -1338,7 +1398,8 @@ func _refresh_visibility() -> void:
 	if _status_spells_panel != null:
 		_status_spells_panel.visible = (_screen_state == ScreenState.TAVERN_STATUS_SPELLS)
 	if _status_equip_panel != null:
-		_status_equip_panel.visible = (_screen_state == ScreenState.TAVERN_STATUS_EQUIP)
+		var detail_open: bool = _equip_detail_panel != null and _equip_detail_panel.is_open()
+		_status_equip_panel.visible = (_screen_state == ScreenState.TAVERN_STATUS_EQUIP) and not detail_open
 	_stat_pip_panel.visible = show_job_change or show_growth_alloc
 	_job_change_root.visible = show_job_change
 	_growth_alloc_root.visible = show_growth_alloc
@@ -1468,9 +1529,6 @@ func _refresh_add_list_view() -> void:
 	_add_col_name_lbl.text = LocalizationManager.t("UI_TAVERN_ADD_COL_NAME")
 	_add_col_class_lbl.text = LocalizationManager.t("UI_TAVERN_ADD_COL_CLASS")
 	_add_col_lv_lbl.text = LocalizationManager.t("UI_TAVERN_ADD_COL_LV")
-	_add_footer_label.text = LocalizationManager.t(
-		"UI_TAVERN_ADD_SLOT_HINT" if _screen_state == ScreenState.TAVERN_ADD_SLOT else "UI_TAVERN_ADD_LIST_HINT"
-	)
 
 	var reserves: Array[CharacterData] = party_manager.get_reserve_members() if party_manager != null else []
 	var count: int = reserves.size()
@@ -1548,7 +1606,6 @@ func _refresh_status_spells_view() -> void:
 	var db: DataDB = _get_data_db()
 
 	_status_spells_panel_title.text = LocalizationManager.t("UI_SPELL_PANEL_TITLE", {"name": ch.display_name})
-	_status_spells_hint_lbl.text = LocalizationManager.t("UI_SPELL_PANEL_HINT")
 
 	if ch.spell_slots.is_empty():
 		_status_spells_slots_lbl.text = LocalizationManager.t("UI_PM_NONE")
@@ -1599,9 +1656,7 @@ func _refresh_status_equip_view() -> void:
 		return
 	var db: DataDB = _get_data_db()
 	_status_equip_title_lbl.text = LocalizationManager.t("UI_EQUIP_PANEL_TITLE", {"name": ch.display_name})
-	_status_equip_hint_lbl.text = LocalizationManager.t(
-		"UI_EQUIP_HINT_CAND" if _equip_focus_pane == 1 else "UI_EQUIP_HINT_SLOTS"
-	)
+	_refresh_top_nav_hint()
 
 	# 1. 좌측 8부위 슬롯 렌더링
 	_selected_equip_slot_idx = clampi(_selected_equip_slot_idx, 0, EquipmentSystem.SLOT_KEYS.size() - 1)
@@ -1730,23 +1785,43 @@ func _refresh_status_equip_view() -> void:
 		)
 		MenuStyleHelper.apply_item_style(cpnl, cand_state, null, _get_asset_registry())
 
-	# 3. 하단 스탯 변화 미리보기 / 불가 사유 안내
-	if cand_count == 0:
-		_status_equip_preview_lbl.text = LocalizationManager.t("UI_EQUIP_NO_CANDIDATES")
-	else:
-		var sel_cand: Dictionary = _equip_candidates[_selected_equip_cand_idx]
-		if not bool(sel_cand.get("ok", false)):
-			_status_equip_preview_lbl.text = LocalizationManager.t(String(sel_cand.get("reason_key", "ERR_EQUIP_INVALID")))
-		else:
-			var preview_inst: Dictionary = sel_cand.get("instance", {}) as Dictionary if String(sel_cand.get("kind", "")) == "equip" else {}
-			var deltas: Dictionary = _equipment_system.preview_equip_deltas(ch, preview_inst, cur_slot, db, _skill_engine)
-			_status_equip_preview_lbl.text = LocalizationManager.t("UI_EQUIP_PREVIEW_FMT", {
-				"ac": _fmt_signed(int(deltas["ac_delta"])),
-				"dmin": _fmt_signed(int(deltas["dmg_min_delta"])),
-				"dmax": _fmt_signed(int(deltas["dmg_max_delta"])),
-				"hit": _fmt_signed(int(deltas["hit_delta"])),
-				"hits": _fmt_signed(int(deltas["hits_delta"])),
-			})
+	# 3. SPEC-18: 하단 Before / After 2행 고정 그리드 비교 바 갱신
+	if _equip_compare_bar != null:
+		var before_entry: Dictionary = cur_inst
+		if cur_slot == "sub_hand" and String(ch.equipped_slots.get("sub_hand", "")) == EquipmentSystem.OCCUPIED_BY_MAIN:
+			before_entry = {"is_two_handed_occupied": true}
+
+		var after_entry: Dictionary = before_entry
+		if _equip_focus_pane == 1 and cand_count > 0:
+			var sel_cand: Dictionary = _equip_candidates[_selected_equip_cand_idx]
+			if String(sel_cand.get("kind", "")) == "unequip":
+				after_entry = {}
+			else:
+				after_entry = sel_cand.get("instance", {}) as Dictionary
+
+		_equip_compare_bar.setup(_get_asset_registry())
+		_equip_compare_bar.set_comparison(cur_slot, before_entry, after_entry, db)
+
+
+func _open_equipment_detail(item_entry: Dictionary) -> void:
+	if item_entry.is_empty() or _equip_detail_panel == null:
+		return
+	var db: DataDB = _get_data_db()
+	var item_id: String = String(item_entry.get("item_id", ""))
+	if item_id.is_empty():
+		return
+	var item_def: Dictionary = db.get_item(item_id) if (db != null and db.is_loaded() and db.has_item(item_id)) else {}
+	if item_def.is_empty():
+		return
+	_equip_detail_panel.setup(_get_asset_registry())
+	_equip_detail_panel.open_item(item_entry, item_def, db)
+	_refresh_visibility()
+	_refresh_top_nav_hint()
+
+
+func _on_equip_detail_closed() -> void:
+	_refresh_visibility()
+	_refresh_top_nav_hint()
 
 
 func _fmt_signed(v: int) -> String:
@@ -1896,7 +1971,6 @@ func _refresh_growth_alloc_view() -> void:
 
 	var rem_bp: int = _get_remaining_pending_bp(ch)
 	_growth_bp_title.text = LocalizationManager.t("UI_TAVERN_GROWTH_PANEL_TITLE", {"bp": rem_bp})
-	_growth_bp_hint.text = LocalizationManager.t("UI_TAVERN_GROWTH_HINT")
 	_stat_pip_panel.set_growth_preview(ch, _pending_bp_alloc, _selected_growth_stat_idx, db)
 
 	for i: int in range(CharacterData.STAT_KEYS.size()):
@@ -2204,10 +2278,20 @@ func _handle_status_result_key(code: int) -> void:
 
 func _handle_status_spells_key(code: int) -> void:
 	match code:
+		KEY_LEFT, KEY_A:
+			_move_party_cursor(-1)
+			_refresh_status_result_view()
+			_refresh_status_spells_view()
+			get_viewport().set_input_as_handled()
+		KEY_RIGHT, KEY_D:
+			_move_party_cursor(1)
+			_refresh_status_result_view()
+			_refresh_status_spells_view()
+			get_viewport().set_input_as_handled()
 		KEY_SPACE, KEY_ESCAPE:
 			_set_screen_state(ScreenState.TAVERN_STATUS_RESULT)
 			get_viewport().set_input_as_handled()
-		KEY_ENTER, KEY_KP_ENTER, KEY_UP, KEY_DOWN, KEY_W, KEY_S, KEY_LEFT, KEY_RIGHT, KEY_A, KEY_D:
+		KEY_ENTER, KEY_KP_ENTER, KEY_UP, KEY_DOWN, KEY_W, KEY_S:
 			get_viewport().set_input_as_handled()
 
 
@@ -2225,6 +2309,16 @@ func _handle_status_equip_key(code: int) -> void:
 				_selected_equip_cand_idx = 0
 				_equip_cand_scroll = 0
 				_refresh_status_equip_view()
+				get_viewport().set_input_as_handled()
+			KEY_I:
+				var ch: CharacterData = _get_focused_party_member()
+				if ch != null:
+					var cur_slot: String = EquipmentSystem.SLOT_KEYS[clampi(_selected_equip_slot_idx, 0, EquipmentSystem.SLOT_KEYS.size() - 1)]
+					var is_2h_occ: bool = cur_slot == "sub_hand" and String(ch.equipped_slots.get("sub_hand", "")) == EquipmentSystem.OCCUPIED_BY_MAIN
+					if not is_2h_occ:
+						var eq_inst: Dictionary = ch.get_equipped_instance(cur_slot)
+						if not eq_inst.is_empty():
+							_open_equipment_detail(eq_inst)
 				get_viewport().set_input_as_handled()
 			KEY_ENTER, KEY_KP_ENTER, KEY_RIGHT, KEY_D:
 				if not _equip_candidates.is_empty():
@@ -2247,6 +2341,14 @@ func _handle_status_equip_key(code: int) -> void:
 				if not _equip_candidates.is_empty():
 					_selected_equip_cand_idx = posmod(_selected_equip_cand_idx + 1, _equip_candidates.size())
 					_refresh_status_equip_view()
+				get_viewport().set_input_as_handled()
+			KEY_I:
+				if not _equip_candidates.is_empty():
+					var sel_c: Dictionary = _equip_candidates[clampi(_selected_equip_cand_idx, 0, _equip_candidates.size() - 1)]
+					if String(sel_c.get("kind", "")) == "equip":
+						var c_inst: Dictionary = sel_c.get("instance", {}) as Dictionary
+						if not c_inst.is_empty():
+							_open_equipment_detail(c_inst)
 				get_viewport().set_input_as_handled()
 			KEY_ENTER, KEY_KP_ENTER:
 				_execute_selected_equip_candidate()
@@ -2623,6 +2725,8 @@ func reset_new_game(delete_save_file: bool = false) -> void:
 func _on_mode_changed(new_mode: GameState.Mode) -> void:
 	visible = (new_mode == GameState.Mode.TOWN)
 	if not visible:
+		if _equip_detail_panel != null and _equip_detail_panel.is_open():
+			_equip_detail_panel.close_panel()
 		if _party_manage_ui != null:
 			_party_manage_ui.visible = false
 		if _modal_popup != null and _modal_popup.is_open():

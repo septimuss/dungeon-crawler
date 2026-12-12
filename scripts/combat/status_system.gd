@@ -36,6 +36,62 @@ const STEAL_BYPASS_STATUSES: Array[int] = [
 	StatusId.FEAR,
 ]
 
+## SPEC-18: UI 표시용 상태이상 정렬 순서 단일 진실 공급원 (StatusPanelUI & EquipmentDetailPanelUI 공용).
+const DISPLAY_STATUS_IDS: Array[String] = [
+	"sleep",
+	"poison",
+	"paralyze",
+	"silence",
+	"confuse",
+	"charm",
+	"petrify",
+	"behead",
+	"drain",
+]
+
+const DISPLAY_STATUS_META: Dictionary = {
+	"sleep": {"name_key": "UI_STATUS_AIL_SLEEP", "aliases": ["sleep"], "is_special": false},
+	"poison": {"name_key": "UI_STATUS_AIL_POISON", "aliases": ["poison"], "is_special": false},
+	"paralyze": {"name_key": "UI_STATUS_AIL_PARALYZE", "aliases": ["paralyze", "paralysis"], "is_special": false},
+	"silence": {"name_key": "UI_STATUS_AIL_SILENCE", "aliases": ["silence"], "is_special": false},
+	"confuse": {"name_key": "UI_STATUS_AIL_CONFUSE", "aliases": ["confuse", "confusion"], "is_special": false},
+	"charm": {"name_key": "UI_STATUS_AIL_CHARM", "aliases": ["charm"], "is_special": false},
+	"petrify": {"name_key": "UI_STATUS_AIL_PETRIFY", "aliases": ["petrify"], "is_special": false},
+	"behead": {"name_key": "UI_STATUS_AIL_BEHEAD", "aliases": ["behead"], "is_special": true},
+	"drain": {"name_key": "UI_STATUS_AIL_DRAIN", "aliases": ["drain", "level_drain"], "is_special": true},
+}
+
+
+static func get_display_status_name_key(status_id: String) -> String:
+	var clean_id: String = status_id.strip_edges().to_lower()
+	if DISPLAY_STATUS_META.has(clean_id):
+		return String((DISPLAY_STATUS_META[clean_id] as Dictionary).get("name_key", clean_id))
+	return "UI_STATUS_AIL_%s" % clean_id.to_upper()
+
+
+static func get_display_status_specs(status_ids: Array[String] = DISPLAY_STATUS_IDS) -> Array[Dictionary]:
+	var specs: Array[Dictionary] = []
+	for raw_id: String in status_ids:
+		var clean_id: String = raw_id.strip_edges().to_lower()
+		if clean_id.is_empty():
+			continue
+		if DISPLAY_STATUS_META.has(clean_id):
+			var meta: Dictionary = DISPLAY_STATUS_META[clean_id] as Dictionary
+			specs.append({
+				"id": clean_id,
+				"name_key": String(meta["name_key"]),
+				"aliases": (meta["aliases"] as Array).duplicate(),
+				"is_special": bool(meta["is_special"]),
+			})
+		else:
+			specs.append({
+				"id": clean_id,
+				"name_key": "UI_STATUS_AIL_%s" % clean_id.to_upper(),
+				"aliases": [clean_id],
+				"is_special": false,
+			})
+	return specs
+
 
 static func get_status_key(status: StatusId) -> String:
 	return String(STATUS_KEYS.get(status, "unknown"))

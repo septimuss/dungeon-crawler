@@ -13,6 +13,7 @@ var use_pixel_filter: bool = false
 
 var _texture_cache: Dictionary = {}
 var _ui_texture_cache: Dictionary = {}
+var _entity_icon_cache: Dictionary = {}
 var _audio_cache: Dictionary = {}
 var _vfx_scene_cache: Dictionary = {}
 var _vfx_preset_cache: Dictionary = {}
@@ -151,6 +152,43 @@ func has_logged_missing_ui_texture(path: String) -> bool:
 	return _missing_logged.has("ui_tex:" + path.strip_edges())
 
 
+## SPEC-18: 선택적 엔티티 아이콘 로더 (직업/종족/성별/성향 등 칩 아이콘용, 미존재 시 경고 없이 null 안전 폴백).
+func load_entity_icon(category: String, entity_id: String) -> Texture2D:
+	var clean_cat: String = category.strip_edges().trim_prefix("/").trim_suffix("/")
+	var clean_id: String = entity_id.strip_edges()
+	if clean_cat.is_empty() or clean_id.is_empty():
+		return null
+
+	var cache_key: String = "%s:%s" % [clean_cat, clean_id]
+	if _entity_icon_cache.has(cache_key):
+		var cached: Variant = _entity_icon_cache[cache_key]
+		return cached as Texture2D if cached is Texture2D else null
+
+	for ext: String in TEXTURE_EXTENSIONS:
+		var candidates: Array[String] = [
+			"res://assets/ui/icons/%s/%s.%s" % [clean_cat, clean_id, ext],
+			"res://assets/icons/%s/%s.%s" % [clean_cat, clean_id, ext],
+			"res://assets/ui/%s/%s.%s" % [clean_cat, clean_id, ext],
+		]
+		for path: String in candidates:
+			if ResourceLoader.exists(path):
+				var res: Resource = load(path)
+				if res is Texture2D:
+					_entity_icon_cache[cache_key] = res
+					return res as Texture2D
+			elif FileAccess.file_exists(path):
+				var img: Image = Image.load_from_file(ProjectSettings.globalize_path(path))
+				if img != null and not img.is_empty():
+					if not use_pixel_filter and not img.has_mipmaps():
+						img.generate_mipmaps()
+					var img_tex: ImageTexture = ImageTexture.create_from_image(img)
+					_entity_icon_cache[cache_key] = img_tex
+					return img_tex
+
+	_entity_icon_cache[cache_key] = null
+	return null
+
+
 func get_recommended_texture_filter() -> CanvasItem.TextureFilter:
 	return (
 		CanvasItem.TEXTURE_FILTER_NEAREST if use_pixel_filter
@@ -161,6 +199,7 @@ func get_recommended_texture_filter() -> CanvasItem.TextureFilter:
 func clear_cache() -> void:
 	_texture_cache.clear()
 	_ui_texture_cache.clear()
+	_entity_icon_cache.clear()
 	_audio_cache.clear()
 	_vfx_scene_cache.clear()
 	_vfx_preset_cache.clear()

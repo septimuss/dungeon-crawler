@@ -81,7 +81,6 @@ var _select_prompt_label: Label
 var _heal_config_panel: Panel
 var _config_title_label: Label
 var _config_rows: Array[Dictionary] = []
-var _config_footer_label: Label
 
 var _status_panel_ui: StatusPanelUI
 
@@ -90,6 +89,8 @@ var _inv_title_label: Label
 var _inv_rows: Array[Dictionary] = []
 var _inv_empty_label: Label
 var _inv_footer_label: Label
+var _equip_compare_bar: EquipmentCompareBarUI
+var _equip_detail_panel: EquipmentDetailPanelUI
 
 var _party_bar_ui: PartyBarUI
 var _modal_popup: ModalPopup
@@ -142,6 +143,12 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 
+	# SPEC-18: 2페이지 공용 장비 상세 패널이 열려 있으면 하위 캠프 입력을 전면 차단
+	if _equip_detail_panel != null and _equip_detail_panel.is_open():
+		_equip_detail_panel.handle_key_code(code)
+		get_viewport().set_input_as_handled()
+		return
+
 	match _screen_state:
 		ScreenState.CAMP_MAIN:
 			_handle_main_key(code)
@@ -156,11 +163,11 @@ func _input(event: InputEvent) -> void:
 		ScreenState.CAMP_INVENTORY_TARGET:
 			_handle_inventory_target_key(code)
 
-	# 캠프 열림 동안 탐험 이동(WASD)/상호작용(E/Space)/오토맵(M)/캠프(C)/STATUS 단축키(Q/Tab) 유출 완전 차단
+	# 캠프 열림 동안 탐험 이동(WASD)/상호작용(E/Space)/오토맵(M)/캠프(C)/STATUS·상세 단축키(Q/I/Tab) 유출 완전 차단
 	if code in [
 		KEY_W, KEY_A, KEY_S, KEY_D,
 		KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT,
-		KEY_Q, KEY_E, KEY_M, KEY_C, KEY_TAB, KEY_SPACE, KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE,
+		KEY_Q, KEY_E, KEY_I, KEY_M, KEY_C, KEY_TAB, KEY_SPACE, KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE,
 	]:
 		get_viewport().set_input_as_handled()
 
@@ -186,6 +193,8 @@ func open_camp() -> bool:
 func close_camp() -> void:
 	if not _is_open:
 		return
+	if _equip_detail_panel != null and _equip_detail_panel.is_open():
+		_equip_detail_panel.close_panel()
 	if _modal_popup != null and _modal_popup.is_open():
 		_modal_popup.close_popup()
 	_is_open = false
@@ -242,6 +251,18 @@ func get_status_panel_ui() -> StatusPanelUI:
 	return _status_panel_ui
 
 
+func get_top_nav_hint_text() -> String:
+	return _hint_label.text if _hint_label != null else ""
+
+
+func get_equipment_compare_bar_ui() -> EquipmentCompareBarUI:
+	return _equip_compare_bar
+
+
+func get_equipment_detail_panel_ui() -> EquipmentDetailPanelUI:
+	return _equip_detail_panel
+
+
 func get_inventory_panel() -> Panel:
 	return _inventory_panel
 
@@ -264,8 +285,10 @@ func get_inventory_view_text() -> String:
 		var pnl: Panel = row["panel"] as Panel
 		if pnl != null and pnl.visible:
 			parts.append("%s %s" % [(row["name_lbl"] as Label).text, (row["meta_lbl"] as Label).text])
-	if _inv_footer_label != null and not _inv_footer_label.text.is_empty():
+	if _inv_footer_label != null and _inv_footer_label.visible and not _inv_footer_label.text.is_empty():
 		parts.append(_inv_footer_label.text)
+	if _equip_compare_bar != null and _equip_compare_bar.visible:
+		parts.append(_equip_compare_bar.get_visible_text())
 	return "\n".join(parts)
 
 
@@ -318,6 +341,8 @@ func _can_open_camp() -> bool:
 
 func _on_mode_changed(new_mode: GameState.Mode) -> void:
 	if new_mode != GameState.Mode.CAMP and _is_open:
+		if _equip_detail_panel != null and _equip_detail_panel.is_open():
+			_equip_detail_panel.close_panel()
 		if _modal_popup != null and _modal_popup.is_open():
 			_modal_popup.close_popup()
 		_is_open = false
@@ -485,11 +510,11 @@ func _build_heal_config_panel() -> void:
 
 	_config_rows.clear()
 	for i: int in range(CONFIG_ROW_COUNT):
-		var row_y: float = 58.0 + float(i) * 38.0
+		var row_y: float = 58.0 + float(i) * 41.0
 		var row_panel: Panel = _make_fixed_panel(
 			"ConfigRow_%d" % i,
 			Vector2(20.0, row_y),
-			Vector2(720.0, 34.0),
+			Vector2(720.0, 35.0),
 			"panel_box_compact"
 		)
 		row_panel.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -516,10 +541,6 @@ func _build_heal_config_panel() -> void:
 			"val_lbl": val_lbl,
 		})
 
-	_config_footer_label = _make_clipped_label(Vector2(20.0, 410.0), Vector2(720.0, 28.0), 13, UIPalette.TEXT_MUTED)
-	_config_footer_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_heal_config_panel.add_child(_config_footer_label)
-
 
 func _build_status_view_panel() -> void:
 	# SPEC-17: TownUI와 동일한 공용 2-페이지 고정 상태창 (810 x 490, 스탠딩 상위 반투명 레이어)
@@ -529,6 +550,7 @@ func _build_status_view_panel() -> void:
 	_status_panel_ui.visible = false
 	_stage_frame.add_child(_status_panel_ui)
 	_status_panel_ui.setup(_get_asset_registry())
+	_status_panel_ui.page_changed.connect(func(_new_page: int) -> void: _refresh_top_nav_hint())
 
 
 func _build_inventory_panel() -> void:
@@ -552,11 +574,11 @@ func _build_inventory_panel() -> void:
 
 	_inv_rows.clear()
 	for i: int in range(INV_VISIBLE_ROWS):
-		var row_y: float = 58.0 + float(i) * 40.0
+		var row_y: float = 56.0 + float(i) * 37.0
 		var row_panel: Panel = _make_fixed_panel(
 			"InvRow_%d" % i,
 			Vector2(20.0, row_y),
-			Vector2(720.0, 36.0),
+			Vector2(720.0, 33.0),
 			"panel_box_compact"
 		)
 		row_panel.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -570,11 +592,11 @@ func _build_inventory_panel() -> void:
 		)
 		_inventory_panel.add_child(row_panel)
 
-		var name_lbl: Label = _make_clipped_label(Vector2(14.0, 6.0), Vector2(460.0, 24.0), 15, UIPalette.TEXT_PRIMARY)
+		var name_lbl: Label = _make_clipped_label(Vector2(14.0, 4.0), Vector2(460.0, 24.0), 15, UIPalette.TEXT_PRIMARY)
 		name_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		row_panel.add_child(name_lbl)
 
-		var meta_lbl: Label = _make_clipped_label(Vector2(484.0, 6.0), Vector2(222.0, 24.0), 14, UIPalette.TEXT_MUTED)
+		var meta_lbl: Label = _make_clipped_label(Vector2(484.0, 4.0), Vector2(222.0, 24.0), 14, UIPalette.TEXT_MUTED)
 		meta_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		meta_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		row_panel.add_child(meta_lbl)
@@ -585,16 +607,41 @@ func _build_inventory_panel() -> void:
 			"meta_lbl": meta_lbl,
 		})
 
-	_inv_empty_label = _make_clipped_label(Vector2(20.0, 180.0), Vector2(720.0, 40.0), 16, UIPalette.TEXT_MUTED)
+	_inv_empty_label = _make_clipped_label(Vector2(20.0, 174.0), Vector2(720.0, 40.0), 16, UIPalette.TEXT_MUTED)
 	_inv_empty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_inv_empty_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_inv_empty_label.visible = false
 	_inventory_panel.add_child(_inv_empty_label)
 
-	_inv_footer_label = _make_clipped_label(Vector2(20.0, 392.0), Vector2(720.0, 46.0), 13, UIPalette.TEXT_MUTED)
+	var inv_div2: ColorRect = ColorRect.new()
+	inv_div2.position = Vector2(20.0, 358.0)
+	inv_div2.size = Vector2(720.0, 2.0)
+	inv_div2.color = UIPalette.BORDER_STRONG
+	_inventory_panel.add_child(inv_div2)
+
+	_inv_footer_label = _make_clipped_label(Vector2(20.0, 374.0), Vector2(720.0, 58.0), 13, UIPalette.TEXT_MUTED)
 	_inv_footer_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_inv_footer_label.max_lines_visible = 2
 	_inventory_panel.add_child(_inv_footer_label)
+
+	# SPEC-18: 캠프 인벤토리 장비 비교 바 (장비 항목 선택 시 Before/After 2행 표시)
+	_equip_compare_bar = EquipmentCompareBarUI.new()
+	_equip_compare_bar.name = "CampEquipmentCompareBarUI"
+	_equip_compare_bar.position = Vector2(20.0, 366.0)
+	_equip_compare_bar.set_bar_width(720.0)
+	_equip_compare_bar.visible = false
+	_inventory_panel.add_child(_equip_compare_bar)
+	_equip_compare_bar.setup(_get_asset_registry())
+
+	# SPEC-18: TownUI와 100% 공용 2페이지 장비 상세 패널 (810 x 490, (242, 66), alpha = 0.91)
+	_equip_detail_panel = EquipmentDetailPanelUI.new()
+	_equip_detail_panel.name = "CampEquipmentDetailPanelUI"
+	_equip_detail_panel.position = EquipmentDetailPanelUI.PANEL_POS
+	_equip_detail_panel.visible = false
+	_stage_frame.add_child(_equip_detail_panel)
+	_equip_detail_panel.setup(_get_asset_registry())
+	_equip_detail_panel.page_changed.connect(func(_new_page: int) -> void: _refresh_top_nav_hint())
+	_equip_detail_panel.closed.connect(_on_equip_detail_closed)
 
 
 ## =========================================================
@@ -687,6 +734,9 @@ func _handle_inventory_key(code: int) -> void:
 			if count > 0:
 				_selected_inv_idx = posmod(_selected_inv_idx + 1, count)
 				_refresh_inventory_view()
+		KEY_I:
+			if count > 0 and _is_selected_inv_equipment():
+				_open_selected_inv_equipment_detail()
 		KEY_ENTER, KEY_KP_ENTER:
 			if count > 0 and _is_selected_inv_camp_usable():
 				_ensure_valid_party_slot()
@@ -798,13 +848,19 @@ func _adjust_config_row(row_idx: int, delta: int) -> void:
 
 func _set_screen_state(new_state: ScreenState) -> void:
 	var prev_state: ScreenState = _screen_state
+	if _equip_detail_panel != null and _equip_detail_panel.is_open() and new_state != ScreenState.CAMP_INVENTORY:
+		_equip_detail_panel.close_panel()
 	_screen_state = new_state
+	var detail_open: bool = _equip_detail_panel != null and _equip_detail_panel.is_open()
 	_left_menu_panel.visible = (_screen_state == ScreenState.CAMP_MAIN)
 	_select_prompt_panel.visible = (_screen_state in [ScreenState.CAMP_STATUS_SELECT, ScreenState.CAMP_INVENTORY_TARGET])
 	_heal_config_panel.visible = (_screen_state == ScreenState.CAMP_HEAL_CONFIG)
 	_status_panel_ui.visible = (_screen_state == ScreenState.CAMP_STATUS_VIEW)
-	_inventory_panel.visible = (_screen_state == ScreenState.CAMP_INVENTORY)
-	_standing_ui.visible = (_screen_state in [ScreenState.CAMP_STATUS_SELECT, ScreenState.CAMP_STATUS_VIEW, ScreenState.CAMP_INVENTORY_TARGET])
+	_inventory_panel.visible = (_screen_state == ScreenState.CAMP_INVENTORY) and not detail_open
+	_standing_ui.visible = (
+		_screen_state in [ScreenState.CAMP_STATUS_SELECT, ScreenState.CAMP_STATUS_VIEW, ScreenState.CAMP_INVENTORY_TARGET]
+		or detail_open
+	)
 	if _screen_state == ScreenState.CAMP_STATUS_VIEW and prev_state != ScreenState.CAMP_STATUS_VIEW and _status_panel_ui != null:
 		_status_panel_ui.reset_view_state()
 	_refresh_all()
@@ -836,8 +892,6 @@ func _refresh_localized_texts() -> void:
 		_select_prompt_label.text = LocalizationManager.t("UI_CAMP_SELECT_PROMPT")
 	if _config_title_label != null:
 		_config_title_label.text = LocalizationManager.t("UI_CAMP_CONFIG_TITLE")
-	if _config_footer_label != null:
-		_config_footer_label.text = LocalizationManager.t("UI_CAMP_CONFIG_FOOTER")
 
 
 func _refresh_top_bar() -> void:
@@ -845,23 +899,37 @@ func _refresh_top_bar() -> void:
 		var floor_id: int = game_state.current_floor if game_state != null else MapData.START_FLOOR
 		var floor_short: String = MapData.get_floor_short_name(floor_id)
 		_title_label.text = "%s (%s)" % [LocalizationManager.t("UI_CAMP_TITLE"), floor_short]
-	if _hint_label != null:
-		match _screen_state:
-			ScreenState.CAMP_HEAL_CONFIG:
-				_hint_label.text = LocalizationManager.t("UI_CAMP_HINT_CONFIG")
-			ScreenState.CAMP_STATUS_SELECT:
-				_hint_label.text = LocalizationManager.t("UI_CAMP_HINT_STATUS_SELECT")
-			ScreenState.CAMP_STATUS_VIEW:
-				_hint_label.text = LocalizationManager.t("UI_CAMP_HINT_STATUS_VIEW")
-			ScreenState.CAMP_INVENTORY:
-				_hint_label.text = LocalizationManager.t("UI_CAMP_HINT_INVENTORY")
-			ScreenState.CAMP_INVENTORY_TARGET:
-				_hint_label.text = LocalizationManager.t("UI_CAMP_HINT_INV_TARGET")
-			_:
-				_hint_label.text = LocalizationManager.t("UI_CAMP_HINT_MAIN")
+	_refresh_top_nav_hint()
 	if _gold_label != null:
 		var g: int = party_manager.gold if party_manager != null else 0
 		_gold_label.text = "GOLD: %d G" % g
+
+
+## SPEC-18: 캠프 상단 중앙 네비게이션 바 동적 갱신 일원화.
+func _refresh_top_nav_hint() -> void:
+	if _hint_label == null:
+		return
+	if _equip_detail_panel != null and _equip_detail_panel.is_open():
+		var is_p2: bool = (_equip_detail_panel.get_current_page() == EquipmentDetailPanelUI.Page.AFFINITY)
+		_hint_label.text = LocalizationManager.t("UI_NAV_EQUIP_DETAIL_P2" if is_p2 else "UI_NAV_EQUIP_DETAIL_P1")
+		return
+	match _screen_state:
+		ScreenState.CAMP_HEAL_CONFIG:
+			_hint_label.text = LocalizationManager.t("UI_CAMP_HINT_CONFIG")
+		ScreenState.CAMP_STATUS_SELECT:
+			_hint_label.text = LocalizationManager.t("UI_CAMP_HINT_STATUS_SELECT")
+		ScreenState.CAMP_STATUS_VIEW:
+			var on_p2: bool = _status_panel_ui != null and _status_panel_ui.get_current_page() == StatusPanelUI.Page.MATRIX
+			_hint_label.text = LocalizationManager.t("UI_NAV_STATUS_P2" if on_p2 else "UI_NAV_STATUS_P1")
+		ScreenState.CAMP_INVENTORY:
+			if _is_selected_inv_equipment():
+				_hint_label.text = LocalizationManager.t("UI_NAV_CAMP_INV_EQUIP")
+			else:
+				_hint_label.text = LocalizationManager.t("UI_CAMP_HINT_INVENTORY")
+		ScreenState.CAMP_INVENTORY_TARGET:
+			_hint_label.text = LocalizationManager.t("UI_CAMP_HINT_INV_TARGET")
+		_:
+			_hint_label.text = LocalizationManager.t("UI_CAMP_HINT_MAIN")
 
 
 func _refresh_left_menu_styles() -> void:
@@ -907,7 +975,6 @@ func _refresh_heal_config_view() -> void:
 	if _heal_config_panel == null or party_manager == null:
 		return
 	_config_title_label.text = LocalizationManager.t("UI_CAMP_CONFIG_TITLE")
-	_config_footer_label.text = LocalizationManager.t("UI_CAMP_CONFIG_FOOTER")
 
 	var rule: Dictionary = CampAutoHealSystem.normalize_rule(party_manager.camp_auto_heal_rule)
 	var pct: int = int(rule.get("hp_threshold_pct", 80))
@@ -978,7 +1045,11 @@ func _refresh_inventory_view() -> void:
 		_inv_scroll_offset = 0
 		for row: Dictionary in _inv_rows:
 			(row["panel"] as Panel).visible = false
-		_inv_footer_label.text = LocalizationManager.t("UI_CAMP_HINT_INVENTORY")
+		_inv_footer_label.text = ""
+		_inv_footer_label.visible = true
+		if _equip_compare_bar != null:
+			_equip_compare_bar.visible = false
+		_refresh_top_nav_hint()
 		return
 
 	_selected_inv_idx = clampi(_selected_inv_idx, 0, count - 1)
@@ -1026,14 +1097,80 @@ func _refresh_inventory_view() -> void:
 		)
 
 	var sel_inst: Dictionary = inv_items[_selected_inv_idx]
-	if not _identify_service.is_instance_identified(sel_inst):
-		_inv_footer_label.text = LocalizationManager.t("UI_ITEM_UNIDENTIFIED_DESC")
+	var sel_id: String = String(sel_inst.get("item_id", ""))
+	var sel_def: Dictionary = db.get_item(sel_id) if (db != null and db.is_loaded() and db.has_item(sel_id)) else {}
+	var is_eq: bool = String(sel_def.get("category", "")) == "equipment"
+
+	if is_eq and _equip_compare_bar != null:
+		var target_slot: String = String(sel_def.get("slot_type", "main_hand"))
+		if target_slot == "accessory":
+			target_slot = "accessory_1"
+		var ch: CharacterData = _get_focused_party_member()
+		var before_entry: Dictionary = {}
+		if ch != null:
+			if target_slot == "sub_hand" and String(ch.equipped_slots.get("sub_hand", "")) == EquipmentSystem.OCCUPIED_BY_MAIN:
+				before_entry = {"is_two_handed_occupied": true}
+			else:
+				before_entry = ch.get_equipped_instance(target_slot)
+		_equip_compare_bar.setup(_get_asset_registry())
+		_equip_compare_bar.set_comparison(target_slot, before_entry, sel_inst, db)
+		_equip_compare_bar.visible = true
+		_inv_footer_label.visible = false
 	else:
-		var sel_id: String = String(sel_inst.get("item_id", ""))
-		if db != null and db.is_loaded() and db.has_item(sel_id):
-			_inv_footer_label.text = LocalizationManager.t(String(db.get_item(sel_id).get("desc_key", "")))
+		if _equip_compare_bar != null:
+			_equip_compare_bar.visible = false
+		_inv_footer_label.visible = true
+		if not _identify_service.is_instance_identified(sel_inst):
+			_inv_footer_label.text = LocalizationManager.t("UI_ITEM_UNIDENTIFIED_DESC")
+		elif not sel_def.is_empty():
+			_inv_footer_label.text = LocalizationManager.t(String(sel_def.get("desc_key", "")))
 		else:
 			_inv_footer_label.text = ""
+
+	_refresh_top_nav_hint()
+
+
+func _is_selected_inv_equipment() -> bool:
+	if party_manager == null or _selected_inv_idx < 0 or _selected_inv_idx >= party_manager.party_inventory.items.size():
+		return false
+	var db: DataDB = _get_data_db()
+	if db == null or not db.is_loaded():
+		return false
+	var inst: Dictionary = party_manager.party_inventory.items[_selected_inv_idx]
+	var item_id: String = String(inst.get("item_id", ""))
+	if item_id.is_empty() or not db.has_item(item_id):
+		return false
+	return String(db.get_item(item_id).get("category", "")) == "equipment"
+
+
+func _open_selected_inv_equipment_detail() -> void:
+	if _equip_detail_panel == null or party_manager == null:
+		return
+	if _selected_inv_idx < 0 or _selected_inv_idx >= party_manager.party_inventory.items.size():
+		return
+	var db: DataDB = _get_data_db()
+	if db == null or not db.is_loaded():
+		return
+	var inst: Dictionary = party_manager.party_inventory.items[_selected_inv_idx]
+	var item_id: String = String(inst.get("item_id", ""))
+	if item_id.is_empty() or not db.has_item(item_id):
+		return
+	var item_def: Dictionary = db.get_item(item_id)
+	if String(item_def.get("category", "")) != "equipment":
+		return
+	_equip_detail_panel.setup(_get_asset_registry())
+	_equip_detail_panel.open_item(inst, item_def, db)
+	_inventory_panel.visible = false
+	_standing_ui.visible = true
+	_refresh_standing_panel()
+	_refresh_top_nav_hint()
+
+
+func _on_equip_detail_closed() -> void:
+	if _screen_state == ScreenState.CAMP_INVENTORY:
+		_inventory_panel.visible = true
+		_standing_ui.visible = false
+	_refresh_top_nav_hint()
 
 
 func _is_instance_camp_usable(inst: Dictionary, db: DataDB) -> bool:

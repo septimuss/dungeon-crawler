@@ -25,7 +25,7 @@ func _assert(condition: bool, label: String) -> void:
 
 
 func _run_all_tests() -> void:
-	print("=== SPEC-08 ~ SPEC-17 Headless Unit & Integration Test Runner ===")
+	print("=== SPEC-08 ~ SPEC-18 Headless Unit & Integration Test Runner ===")
 
 	# SPEC-08 suite
 	test_data_db_load_and_validate()
@@ -122,6 +122,13 @@ func _run_all_tests() -> void:
 	test_spec17_status_view_model_aggregation()
 	await test_spec17_status_panel_ui_pages_visuals_and_locale()
 	await test_spec17_town_and_camp_shared_status_integration()
+
+	# SPEC-18 suite
+	await test_spec18_item_detail_vm_chips_overflow_unid_cursed()
+	await test_spec18_before_after_compare_bar_verdicts()
+	await test_spec18_inline_removed_restrictions_and_save_compat()
+	await test_spec18_combat_affinity_panel_shared_sync()
+	await test_spec18_top_nav_unification_and_town_camp_equip_detail_flow()
 
 	# Standalone Windows Release Build Pipeline suite
 	await test_windows_release_build_pipeline()
@@ -6752,6 +6759,796 @@ func test_spec17_town_and_camp_shared_status_integration() -> void:
 
 	main.queue_free()
 	await process_frame
+
+
+## =========================================================
+## SPEC-18: 상단 키 네비게이션 통일, 장비 비교 바 개편 및 2페이지 공용 장비 상세 검증
+## =========================================================
+
+## 68. SPEC-18 ItemDetailViewModel 시안 B 하이브리드 요약 칩 / MAX_INLINE_CHIPS 초과 압축 / 미감정 / 저주 / Tab 매트릭스 검증
+func test_spec18_item_detail_vm_chips_overflow_unid_cursed() -> void:
+	print("-- test_spec18_item_detail_vm_chips_overflow_unid_cursed --")
+	var prev_locale: String = TranslationServer.get_locale()
+	TranslationServer.set_locale("ko")
+
+	# 동적 직업 10종 / 종족 8종 DB 구성 (하드코딩 금지 검증)
+	var classes_tbl: Array[Dictionary] = []
+	for ci: int in range(1, 11):
+		classes_tbl.append({
+			"id": "dyn_cls_%02d" % ci,
+			"name_key": "UI_STAT_STR" if ci == 1 else ("CLS_%02d" % ci),
+			"tier_tag": "basic",
+			"exp_table_id": "table_a",
+			"req_stats": {},
+			"allowed_alignments": ["all"],
+			"allowed_genders": ["all"],
+			"base_skill_ids": [],
+			"mastery_skill_ids": [],
+		})
+	var races_tbl: Array[Dictionary] = []
+	for ri: int in range(1, 9):
+		races_tbl.append({
+			"id": "dyn_race_%02d" % ri,
+			"name_key": "RACE_%02d" % ri,
+			"exp_table_id": "table_a",
+			"base_ac": 10,
+			"hp_weight": 1.0,
+			"base_stats": {"str": 8, "int": 8, "pie": 8, "vit": 8, "agi": 8, "luc": 8},
+			"max_increase_stats": {"str": 10, "int": 10, "pie": 10, "vit": 10, "agi": 10, "luc": 10},
+			"tags": [],
+			"passive_skill_ids": [],
+		})
+	var dyn_db: DataDB = DataDB.new()
+	dyn_db.load_from_dicts({
+		"alignments": [
+			{"id": "lawful", "name_key": "ALIGN_LAWFUL_NAME", "short_key": "L"},
+			{"id": "neutral", "name_key": "ALIGN_NEUTRAL_NAME", "short_key": "N"},
+			{"id": "evil", "name_key": "ALIGN_EVIL_NAME", "short_key": "E"},
+		],
+		"genders": [
+			{"id": "male", "name_key": "GENDER_MALE_NAME"},
+			{"id": "female", "name_key": "GENDER_FEMALE_NAME"},
+		],
+		"spell_schools": [
+			{"id": "mage", "name_key": "SCHOOL_MAGE_NAME", "primary_stat": "int", "resist_key": "mage"},
+			{"id": "cleric", "name_key": "SCHOOL_CLERIC_NAME", "primary_stat": "pie", "resist_key": "cleric"},
+		],
+		"spells": [
+			{"id": "sp_fire", "name_key": "UI_ELEM_FIRE", "desc_key": "UI_ELEM_FIRE", "school_id": "mage", "tier": 1, "usable_in": ["combat"], "target_scope": "single_enemy", "effect_type": "element_damage"},
+		],
+		"skills": [
+			{"id": "sk_slay", "name_key": "UI_STATUS_SKILL_PASSIVE", "desc_key": "UI_STATUS_SKILL_PASSIVE", "kind": "PASSIVE", "trigger_phase": "on_stat_calc", "unlock_lv": 1, "cost": {"type": "none"}, "conditions": [], "modifiers": []},
+		],
+		"races": races_tbl,
+		"classes": classes_tbl,
+		"items": [
+			{
+				"id": "item_all_sword",
+				"name_key": "ITEM_IRON_SWORD_NAME",
+				"unidentified_name_key": "ITEM_UNID_SWORD_NAME",
+				"desc_key": "ITEM_IRON_SWORD_DESC",
+				"category": "equipment",
+				"slot_type": "main_hand",
+				"is_two_handed": false,
+				"is_cursed": false,
+				"tags": ["weapon", "sword"],
+				"equip_requirements": {"allowed_classes": [], "allowed_races": [], "allowed_genders": [], "allowed_alignments": []},
+				"combat_stats": {"ac_delta": 0, "dmg_min": 4, "dmg_max": 10, "hit_bonus": 2, "hits_add": 1, "weapon_range": "S"},
+				"granted_skill_ids": [],
+				"use_spell_id": "",
+			},
+			{
+				"id": "item_cursed_overflow_blade",
+				"name_key": "ITEM_GREAT_AXE_NAME",
+				"unidentified_name_key": "ITEM_UNID_AXE_NAME",
+				"desc_key": "ITEM_GREAT_AXE_DESC",
+				"category": "equipment",
+				"slot_type": "main_hand",
+				"is_two_handed": true,
+				"is_cursed": true,
+				"lowered_ac_ability": true,
+				"status_recovery_rate": 12.5,
+				"turn_recovery": 3,
+				"tags": ["weapon", "axe", "two_handed"],
+				"equip_requirements": {
+					"allowed_classes": ["dyn_cls_01", "dyn_cls_02", "dyn_cls_03", "dyn_cls_04", "dyn_cls_05", "dyn_cls_06", "dyn_cls_07"],
+					"allowed_races": ["dyn_race_01", "dyn_race_02"],
+					"allowed_genders": ["male"],
+					"allowed_alignments": ["evil"],
+				},
+				"combat_stats": {"ac_delta": -2, "dmg_min": 10, "dmg_max": 20, "hit_bonus": 3, "hits_add": 1, "weapon_range": "M", "element_atk": {"fire": 30}, "race_mult": {"dragon": "☆"}},
+				"granted_skill_ids": ["sk_slay"],
+				"use_spell_id": "sp_fire",
+			},
+		],
+	})
+
+	# 1. 전체 허용 압축 (10직업 / 8종족 동적 카운트)
+	var all_model: Dictionary = ItemDetailViewModel.build_detail_model(
+		{"instance_id": "i1", "item_id": "item_all_sword", "is_identified": true},
+		dyn_db
+	)
+	var all_conds: Dictionary = all_model["page1_basic"]["conditions"] as Dictionary
+	_assert(
+		String(all_conds["classes"]["mode"]) == "all"
+		and int(all_conds["classes"]["total_count"]) == 10
+		and String(all_conds["races"]["mode"]) == "all"
+		and int(all_conds["races"]["total_count"]) == 8
+		and int(all_conds["classes"]["overflow_count"]) == 0,
+		"[18/VM] Unrestricted item compresses dynamically to All Classes (10) & All Races (8)"
+	)
+
+	# 2. 부분 허용 + MAX_INLINE_CHIPS(5) 초과 압축 + 저주 + 특수 성능
+	var over_entry: Dictionary = {"instance_id": "i2", "item_id": "item_cursed_overflow_blade", "is_identified": true}
+	var over_model: Dictionary = ItemDetailViewModel.build_detail_model(over_entry, dyn_db)
+	var over_cls: Dictionary = over_model["page1_basic"]["conditions"]["classes"] as Dictionary
+	_assert(
+		String(over_cls["mode"]) == "subset"
+		and (over_cls["inline_entries"] as Array).size() == ItemDetailViewModel.MAX_INLINE_CHIPS
+		and int(over_cls["overflow_count"]) == 2
+		and bool(over_model["is_cursed"]) == true
+		and bool(over_model["page1_basic"]["stats"]["lowered_ac_ability"]) == true
+		and is_equal_approx(float(over_model["page1_basic"]["stats"]["status_recovery_rate"]), 12.5)
+		and int(over_model["page1_basic"]["stats"]["turn_recovery"]) == 3,
+		"[18/VM] 7 allowed classes caps inline chips at 5 with overflow_count=2, cursed & extended stats preserved"
+	)
+
+	# 3. AssetRegistry.load_entity_icon 미존재 시 null 안전 폴백
+	var reg: AssetRegistry = AssetRegistry.new()
+	_assert(
+		reg.load_entity_icon("classes", "nonexistent_icon_999") == null
+		and reg.load_entity_icon("", "x") == null,
+		"[18/Asset] AssetRegistry.load_entity_icon returns null safely when icon asset is absent"
+	)
+
+	# 4. EquipmentDetailPanelUI 실제 렌더링 (고정 높이, 초과 배지, Tab 매트릭스, 미감정 마스킹)
+	var panel: EquipmentDetailPanelUI = EquipmentDetailPanelUI.new()
+	root.add_child(panel)
+	panel.setup(reg)
+	await process_frame
+
+	panel.open_item({"instance_id": "i1", "item_id": "item_all_sword", "is_identified": true}, {}, dyn_db)
+	var metrics_all: Dictionary = panel.get_layout_metrics()
+	var txt_all: String = panel.get_visible_text()
+	_assert(
+		panel.position == Vector2(242.0, 66.0)
+		and panel.size == Vector2(810.0, 490.0)
+		and txt_all.contains("전 직업 (10)")
+		and txt_all.contains("전 종족 (8)"),
+		"[18/DetailUI] Panel fixed at (242,66) 810x490 and renders dynamic All Classes (10) / All Races (8)"
+	)
+
+	panel.open_item(over_entry, {}, dyn_db)
+	var metrics_over: Dictionary = panel.get_layout_metrics()
+	var over_badge: Control = panel.get_condition_overflow_badge("classes")
+	var txt_over: String = panel.get_visible_text()
+	_assert(
+		metrics_over["cond_card_size"] == metrics_all["cond_card_size"]
+		and panel.get_condition_row_chips("classes").size() == 5
+		and over_badge != null
+		and txt_over.contains("+2 더보기 (Tab)")
+		and txt_over.contains("[저주]")
+		and panel.get_extra_effect_strip().visible,
+		"[18/DetailUI] Overflow renders 5 chips + '+2 더보기 (Tab)' gold badge, fixed cond_card height, cursed badge & extra strip"
+	)
+
+	# Tab으로 Page 1 전체 조건 매트릭스 드로어 토글 & E 전환 시 드로어 자동 닫힘
+	panel.handle_key_code(KEY_TAB)
+	_assert(panel.is_conditions_expanded(), "[18/DetailUI] Tab expands Full Conditions Matrix drawer on Page 1")
+	panel.handle_key_code(KEY_E)
+	_assert(
+		panel.get_current_page() == EquipmentDetailPanelUI.Page.AFFINITY and not panel.is_conditions_expanded(),
+		"[18/DetailUI] Switching to Page 2 auto-closes Page 1 conditions matrix drawer"
+	)
+
+	# 미감정 장비 열람: 조건/성능/Page2 '?' 마스킹 (유형 및 미감정명만 노출)
+	var unid_entry: Dictionary = {"instance_id": "i3", "item_id": "item_cursed_overflow_blade", "is_identified": false}
+	panel.open_item(unid_entry, {}, dyn_db)
+	var txt_unid_p1: String = panel.get_visible_text()
+	_assert(
+		txt_unid_p1.contains("[미감정]")
+		and panel.get_stat_value_label("type").text == "양손"
+		and panel.get_stat_value_label("damage").text == "?"
+		and panel.get_stat_value_label("accuracy").text == "?"
+		and panel.get_stat_value_label("range").text == "?"
+		and not panel.get_extra_effect_strip().visible
+		and panel.get_combat_affinity_panel().is_masked(),
+		"[18/DetailUI] Unidentified item displays [미감정] & slot type only while masking stats and Page 2 as '?'"
+	)
+	panel.handle_key_code(KEY_TAB)
+	_assert(not panel.is_conditions_expanded(), "[18/DetailUI] Tab does not expand conditions matrix for unidentified item")
+
+	panel.queue_free()
+	await process_frame
+	TranslationServer.set_locale(prev_locale)
+
+
+## 69. SPEC-18 Before / After 2행 비교 바 판정 (무기/방어구·역방향 AC/장비 해제/양손 점유/0px 언어 시프트) 검증
+func test_spec18_before_after_compare_bar_verdicts() -> void:
+	print("-- test_spec18_before_after_compare_bar_verdicts --")
+	var prev_locale: String = TranslationServer.get_locale()
+	TranslationServer.set_locale("ko")
+
+	var db: DataDB = DataDB.new()
+	db.load_all()
+
+	# 1. 무기 비교: item_iron_sword (S, +2, 4~10, hits=2) -> item_great_axe (M, +1, 9~18, hits=1)
+	var w_snap: Dictionary = ItemDetailViewModel.build_compare_snapshot(
+		"main_hand",
+		{"instance_id": "b1", "item_id": "item_iron_sword", "is_identified": true},
+		{"instance_id": "a1", "item_id": "item_great_axe", "is_identified": true},
+		db
+	)
+	var w_verdicts: Dictionary = w_snap["verdicts"] as Dictionary
+	_assert(
+		bool(w_snap["is_weapon_mode"])
+		and String(w_verdicts["range"]) == "better"
+		and String(w_verdicts["accuracy"]) == "worse"
+		and String(w_verdicts["damage"]) == "better"
+		and String(w_verdicts["attack_rate"]) == "worse",
+		"[18/CompareVM] Weapon mode verdicts accurately classify range/dmg better and acc/hits worse"
+	)
+
+	# 2. 방어구 비교 (위저드리 역방향 AC: -3이 -1보다 better, 0이 -3보다 worse)
+	var armor_better: Dictionary = {
+		"id": "custom_helm_plus",
+		"category": "equipment",
+		"slot_type": "head",
+		"is_two_handed": false,
+		"tags": ["armor", "helm"],
+		"turn_recovery": 2,
+		"combat_stats": {"ac_delta": -3, "hit_bonus": 1, "dmg_min": 0, "dmg_max": 0},
+	}
+	var a_snap: Dictionary = ItemDetailViewModel.build_compare_snapshot(
+		"head",
+		{"instance_id": "b2", "item_id": "item_iron_helm", "is_identified": true},
+		{"instance_id": "a2", "item_id": "custom_helm_plus", "is_identified": true},
+		db,
+		{},
+		armor_better
+	)
+	var a_verdicts: Dictionary = a_snap["verdicts"] as Dictionary
+	_assert(
+		not bool(a_snap["is_weapon_mode"])
+		and String(a_verdicts["ac"]) == "better"
+		and String(a_verdicts["accuracy"]) == "better"
+		and String(a_verdicts["turn_recovery"]) == "better",
+		"[18/CompareVM] Armor mode applies reverse-AC (-3 vs -1 => better) and positive recovery/acc verdicts"
+	)
+
+	var a_worse: Dictionary = ItemDetailViewModel.build_compare_snapshot(
+		"head",
+		{"instance_id": "b3", "item_id": "custom_helm_plus", "is_identified": true},
+		{"instance_id": "a3", "item_id": "item_iron_helm", "is_identified": true},
+		db,
+		armor_better,
+		{}
+	)
+	_assert(
+		String(a_worse["verdicts"]["ac"]) == "worse" and String(a_worse["verdicts"]["turn_recovery"]) == "worse",
+		"[18/CompareVM] Higher AC (-1 vs -3) and lower recovery accurately evaluate as 'worse'"
+	)
+
+	# 3. EquipmentCompareBarUI 색상 토큰, [장비 해제] 빈 After, 양손 점유 Before, ko->en 0px 시프트 검증
+	var bar: EquipmentCompareBarUI = EquipmentCompareBarUI.new()
+	bar.set_bar_width(720.0)
+	root.add_child(bar)
+	await process_frame
+
+	bar.set_compare_snapshot(w_snap)
+	var after_nodes: Dictionary = bar.get_after_row_nodes()
+	var dmg_col: Color = (after_nodes["col_dmg"]["val_lbl"] as Label).get_theme_color("font_color")
+	var acc_col: Color = (after_nodes["col_w_acc"]["val_lbl"] as Label).get_theme_color("font_color")
+	_assert(
+		bar.size == Vector2(720.0, 68.0)
+		and dmg_col == UIPalette.STATUS_SUCCESS
+		and acc_col == UIPalette.STATUS_DANGER,
+		"[18/CompareUI] Compare bar fixed at 720x68 and renders better (#879A39) / worse (#D14D41) Flexoki tokens"
+	)
+
+	# [장비 해제] (After empty) -> After [유형] 없음 + 우측 수치 컬럼 비움
+	bar.set_comparison("main_hand", {"instance_id": "b1", "item_id": "item_iron_sword", "is_identified": true}, {}, db)
+	var after_empty_nodes: Dictionary = bar.get_after_row_nodes()
+	_assert(
+		(after_empty_nodes["type_col"]["val_lbl"] as Label).text == "없음"
+		and not (after_empty_nodes["weapon_root"] as Control).visible
+		and not (after_empty_nodes["armor_root"] as Control).visible,
+		"[18/CompareUI] Unequip state renders 'After [유형] 없음' with right numeric columns hidden"
+	)
+
+	# sub_hand __OCCUPIED_BY_MAIN__ -> Before [유형] 양손 점유 + 우측 수치 컬럼 비움
+	bar.set_comparison("sub_hand", {"is_two_handed_occupied": true}, {"instance_id": "sh1", "item_id": "item_wood_shield", "is_identified": true}, db)
+	var before_2h_nodes: Dictionary = bar.get_before_row_nodes()
+	_assert(
+		(before_2h_nodes["type_col"]["val_lbl"] as Label).text == "양손 점유"
+		and not (before_2h_nodes["weapon_root"] as Control).visible
+		and not (before_2h_nodes["armor_root"] as Control).visible,
+		"[18/CompareUI] Two-handed occupied sub_hand renders '양손 점유' cleanly without numeric noise"
+	)
+
+	# ko -> en 0px 시프트
+	var size_ko: Vector2 = bar.size
+	TranslationServer.set_locale("en")
+	bar.set_comparison("main_hand", {"instance_id": "b1", "item_id": "item_iron_sword", "is_identified": true}, {}, db)
+	_assert(
+		bar.size == size_ko and (bar.get_after_row_nodes()["type_col"]["val_lbl"] as Label).text == "Nothing",
+		"[18/CompareUI] ko -> en locale switch maintains 0px layout shift and translates 'Nothing'"
+	)
+
+	bar.queue_free()
+	await process_frame
+	TranslationServer.set_locale(prev_locale)
+
+
+## 70. SPEC-18 연금 제약 해제(forged_mods.removed_restrictions) 인라인 직접 갱신 및 세이브 호환 검증
+func test_spec18_inline_removed_restrictions_and_save_compat() -> void:
+	print("-- test_spec18_inline_removed_restrictions_and_save_compat --")
+	var prev_locale: String = TranslationServer.get_locale()
+	TranslationServer.set_locale("ko")
+
+	var db: DataDB = DataDB.new()
+	db.load_all()
+
+	# 1. forged_mods.removed_restrictions 훅 주입 -> ViewModel + EquipmentDetailPanelUI 인라인 #3AA99F 직접 갱신
+	var forged_entry: Dictionary = {
+		"instance_id": "inst_forge_01",
+		"item_id": "item_great_axe",
+		"is_identified": true,
+		"forged_mods": {
+			"removed_restrictions": {
+				"class": true,
+				"race": true,
+				"gender": true,
+				"alignment": true,
+				"main": true,
+				"range": true,
+			},
+		},
+	}
+	var vm: Dictionary = ItemDetailViewModel.build_detail_model(forged_entry, db)
+	var conds: Dictionary = vm["page1_basic"]["conditions"] as Dictionary
+	var stats: Dictionary = vm["page1_basic"]["stats"] as Dictionary
+	_assert(
+		bool(vm["has_removed_restrictions"])
+		and String(conds["classes"]["mode"]) == "unlocked_all"
+		and String(conds["races"]["mode"]) == "unlocked_all"
+		and String(conds["genders"]["mode"]) == "unlocked_all"
+		and String(conds["alignments"]["mode"]) == "unlocked_all"
+		and bool(stats["type_unlocked"]) == true
+		and String(stats["type_key"]) == "UI_EQUIP_TYPE_MAIN_SUB_UNLOCKED"
+		and bool(stats["range_unlocked"]) == true
+		and String(stats["range_text"]) == "L",
+		"[18/AlchemyHook] removed_restrictions overrides class/race/gender/alignment/main/range inline in ViewModel"
+	)
+
+	var detail_ui: EquipmentDetailPanelUI = EquipmentDetailPanelUI.new()
+	root.add_child(detail_ui)
+	await process_frame
+	detail_ui.open_item(forged_entry, {}, db)
+
+	var type_lbl: Label = detail_ui.get_stat_value_label("type")
+	var range_lbl: Label = detail_ui.get_stat_value_label("range")
+	var cls_chips: Array[Control] = detail_ui.get_condition_row_chips("classes")
+	var cls_chip_lbl: Label = cls_chips[0].get_node("ChipLabel") as Label if not cls_chips.is_empty() else null
+	var d_txt: String = detail_ui.get_visible_text()
+	_assert(
+		d_txt.contains("[제약해제]")
+		and cls_chip_lbl != null
+		and cls_chip_lbl.text == "ALL (해제)"
+		and cls_chip_lbl.get_theme_color("font_color") == UIPalette.STATUS_TAG
+		and type_lbl.text == "주·보조 (해제)"
+		and type_lbl.get_theme_color("font_color") == UIPalette.STATUS_TAG
+		and range_lbl.text == "L (해제)"
+		and range_lbl.get_theme_color("font_color") == UIPalette.STATUS_TAG,
+		"[18/AlchemyHook] EquipmentDetailPanelUI renders cyan (#3AA99F) inline ALL (해제) / 주·보조 (해제) / L (해제)"
+	)
+	detail_ui.queue_free()
+	await process_frame
+
+	# 2. PartyInventory & SaveManager 직렬화 왕복 + 구버전 세이브(forged_mods 누락) 호환 검증
+	var pm: PartyManager = PartyManager.new()
+	var gs: GameState = GameState.new()
+	var sm: SaveManager = SaveManager.new()
+	sm.party_manager = pm
+	sm.game_state = gs
+	pm.init_default_party(db)
+	pm.party_inventory.clear()
+	_assert(pm.party_inventory.add_existing_instance(forged_entry), "[18/Save] Added forged_mods dict instance to PartyInventory")
+
+	var serialized: Dictionary = JSON.parse_string(JSON.stringify(sm.to_dict())) as Dictionary
+	pm.init_default_party(db)
+	_assert(sm.from_dict(serialized), "[18/Save] SaveManager roundtrip succeeded with forged_mods.removed_restrictions")
+	var reloaded_inst: Dictionary = pm.party_inventory.get_instance("inst_forge_01")
+	var reloaded_rr: Dictionary = PartyInventory.get_removed_restrictions(reloaded_inst)
+	_assert(
+		bool(reloaded_rr.get("class", false))
+		and bool(reloaded_rr.get("range", false))
+		and bool(reloaded_rr.get("main", false))
+		and PartyInventory.has_removed_restrictions(reloaded_inst),
+		"[18/Save] Reloaded inventory instance preserves all removed_restrictions flags intact"
+	)
+
+	# 구버전 세이브(forged_mods 키 자체 누락) -> 오류 없이 기본값 {} 복원
+	var legacy_payload: Dictionary = {
+		"version": 2,
+		"gold": 120,
+		"party": [{"id": "leg_1", "display_name": "레거시", "level": 1, "exp": 0, "mhp": 30, "chp": 30, "atk": 8, "dex": 8}],
+		"party_inventory": {
+			"max_capacity": 50,
+			"next_seq": 2,
+			"items": [{"instance_id": "leg_sw", "item_id": "item_iron_sword", "quantity": 1, "identified": true, "meta": {}}],
+		},
+		"explored_tiles": {},
+		"triggered_events": [],
+	}
+	_assert(sm.from_dict(legacy_payload), "[18/Save] Legacy save missing forged_mods loads cleanly")
+	var leg_inst: Dictionary = pm.party_inventory.get_instance("leg_sw")
+	var leg_vm: Dictionary = ItemDetailViewModel.build_detail_model(leg_inst, db)
+	_assert(
+		leg_inst.get("forged_mods", null) is Dictionary
+		and (leg_inst["forged_mods"] as Dictionary).is_empty()
+		and not bool(leg_vm["has_removed_restrictions"]),
+		"[18/Save] Missing forged_mods defaults safely to empty Dictionary and builds clean ViewModel"
+	)
+
+	sm.free()
+	gs.free()
+	pm.free()
+	TranslationServer.set_locale(prev_locale)
+
+
+## 71. SPEC-18 공용 CombatAffinityPanelUI 단일 컴포넌트 공유, StatusSystem.DISPLAY_STATUS_IDS 동기화 및 마스킹 검증
+func test_spec18_combat_affinity_panel_shared_sync() -> void:
+	print("-- test_spec18_combat_affinity_panel_shared_sync --")
+	var prev_locale: String = TranslationServer.get_locale()
+	TranslationServer.set_locale("ko")
+
+	var db: DataDB = DataDB.new()
+	db.load_all()
+
+	var status_ui: StatusPanelUI = StatusPanelUI.new()
+	var detail_ui: EquipmentDetailPanelUI = EquipmentDetailPanelUI.new()
+	root.add_child(status_ui)
+	root.add_child(detail_ui)
+	await process_frame
+
+	var s_aff: CombatAffinityPanelUI = status_ui.get_combat_affinity_panel()
+	var d_aff: CombatAffinityPanelUI = detail_ui.get_combat_affinity_panel()
+	_assert(
+		s_aff != null
+		and d_aff != null
+		and s_aff.get_script() == d_aff.get_script()
+		and s_aff.get_display_mode() == CombatAffinityPanelUI.StatusDisplayMode.CHARACTER_DUAL_HAND
+		and d_aff.get_display_mode() == CombatAffinityPanelUI.StatusDisplayMode.ITEM_SINGLE,
+		"[18/SharedP2] StatusPanelUI & EquipmentDetailPanelUI share identical CombatAffinityPanelUI script with dual/single modes"
+	)
+
+	var ch: CharacterData = _make_test_char("sync_hero", "싱크용사", 40)
+	status_ui.set_character(ch, db)
+	detail_ui.open_item({"instance_id": "sw_p2", "item_id": "item_flame_staff", "is_identified": true}, {}, db)
+
+	_assert(
+		s_aff.get_status_ids_order() == StatusSystem.DISPLAY_STATUS_IDS
+		and d_aff.get_status_ids_order() == StatusSystem.DISPLAY_STATUS_IDS
+		and s_aff.get_status_ids_order().size() == 9,
+		"[18/SharedP2] Both panels render identical StatusSystem.DISPLAY_STATUS_IDS canonical order (9 items)"
+	)
+
+	# 동적 항목 추가/제거 시 양쪽 컴포넌트가 동일하게 자동 동기화됨을 검증
+	var custom_rows: Array[Dictionary] = [
+		{"id": "sleep", "name_key": "UI_STATUS_AIL_SLEEP", "values": [20.0, 10.0], "main_pct": 20.0, "sub_pct": 5.0, "resist_pct": 10.0},
+		{"id": "poison", "name_key": "UI_STATUS_AIL_POISON", "values": [0.0, -15.0], "main_pct": 0.0, "sub_pct": 0.0, "resist_pct": -15.0},
+		{"id": "fear", "name_key": "COMBAT_STATUS_FEAR", "values": [35.0, 25.0], "main_pct": 35.0, "sub_pct": 0.0, "resist_pct": 25.0},
+	]
+	var custom_aff: Dictionary = {
+		"elements": [
+			{"id": "fire", "name_key": "UI_ELEM_FIRE", "atk": -20.0, "def": 15.0},
+			{"id": "water", "name_key": "UI_ELEM_WATER", "atk": 0.0, "def": 0.0},
+		],
+		"spell_resists": [
+			{"id": "mage", "school_id": "mage", "name_key": "SCHOOL_MAGE_NAME", "value": -10.0},
+		],
+		"status_rows": custom_rows,
+		"race_multipliers": [
+			{"id": "dragon", "name_key": "UI_MONSTER_RACE_DRAGON", "mult": 2.0, "state": "SLAYER"},
+		],
+	}
+	s_aff.set_affinity_data(custom_aff)
+	d_aff.set_affinity_data(custom_aff)
+	var expected_custom_ids: Array[String] = ["sleep", "poison", "fear"]
+	_assert(
+		s_aff.get_status_ids_order() == expected_custom_ids
+		and d_aff.get_status_ids_order() == expected_custom_ids,
+		"[18/SharedP2] Dynamic status list changes synchronize identically across CHARACTER_DUAL_HAND & ITEM_SINGLE modes"
+	)
+
+	# 음수 값 위험색(#D14D41) 및 마스킹('?') 검증
+	var fire_atk_lbl: Label = d_aff.get_element_rows()[0]["atk_lbl"] as Label
+	var poison_res_lbl: Label = d_aff.get_status_rows()[1]["resist_lbl"] as Label
+	var sp_res_lbl: Label = d_aff.get_spell_resist_cells()[0]["val_lbl"] as Label
+	_assert(
+		fire_atk_lbl.get_theme_color("font_color") == UIPalette.STATUS_DANGER
+		and poison_res_lbl.get_theme_color("font_color") == UIPalette.STATUS_DANGER
+		and sp_res_lbl.get_theme_color("font_color") == UIPalette.STATUS_DANGER,
+		"[18/SharedP2] Negative element/status/spell values render in STATUS_DANGER (#D14D41)"
+	)
+
+	d_aff.set_masked(true)
+	d_aff.set_race_expanded(true)
+	var sp_res_masked_lbl: Label = d_aff.get_spell_resist_cells()[0]["val_lbl"] as Label
+	_assert(
+		fire_atk_lbl.text == "?"
+		and poison_res_lbl.text == "?"
+		and sp_res_masked_lbl.text == "?"
+		and (d_aff.get_race_grid_cells()[0]["val_lbl"] as Label).text == "?",
+		"[18/SharedP2] set_masked(true) masks element, spell resist, status, and 8x2 race grid values as '?'"
+	)
+
+	status_ui.queue_free()
+	detail_ui.queue_free()
+	await process_frame
+	TranslationServer.set_locale(prev_locale)
+
+
+## 72. SPEC-18 상단 키 네비게이션 통일, 중복 힌트 제거, TownUI/CampUI 장비 상세 입력·가드·언어 전환 E2E 검증
+func test_spec18_top_nav_unification_and_town_camp_equip_detail_flow() -> void:
+	print("-- test_spec18_top_nav_unification_and_town_camp_equip_detail_flow --")
+	var loc: Node = root.get_node_or_null("LocalizationManager")
+	var prev_locale: String = TranslationServer.get_locale()
+	if loc != null:
+		loc.call("set_locale", "ko")
+	else:
+		TranslationServer.set_locale("ko")
+
+	var tr_fn: Callable = func(key: String) -> String:
+		if loc != null and loc.has_method("t"):
+			return String(loc.call("t", key))
+		return TranslationServer.translate(key)
+
+	var main_scene: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	var main: Node = main_scene.instantiate()
+	root.add_child(main)
+	await process_frame
+	await process_frame
+
+	var gs: Node = main.get_node("GameState")
+	var pm: Node = main.get_node("PartyManager")
+	var town_ui: Control = main.get_node("DebugHUD/TownUI") as Control
+	var camp_ui: Control = main.get_node("DebugHUD/CampUI") as Control
+	var player: Node = main.get_node("PlayerController")
+
+	# 1. 주점 메인 상단 네비게이션 디버그 빌드 분기 검증
+	town_ui._debug_bar_allowed_override = true
+	town_ui._refresh_header()
+	var hint_debug: String = town_ui.get_top_nav_hint_text()
+	town_ui._debug_bar_allowed_override = false
+	town_ui._refresh_header()
+	var hint_release: String = town_ui.get_top_nav_hint_text()
+	_assert(
+		hint_debug.contains("P: 디버그 바") and not hint_release.contains("P: 디버그 바"),
+		"[18/TopNav] Town main hint appends 'P: 디버그 바' only when debug bar is enabled (hidden in release)"
+	)
+	town_ui._debug_bar_allowed_override = null
+
+	# 2. 주점 상태창 진입: 우상단 [Q/E] 중복 힌트 완전 제거 & 상단 바 P1 <-> P2 동적 전환
+	town_ui._input(_make_key_event(KEY_ENTER)) # TAVERN_MAIN
+	town_ui._input(_make_key_event(KEY_S))     # 1: remove
+	town_ui._input(_make_key_event(KEY_S))     # 2: status
+	town_ui._input(_make_key_event(KEY_ENTER)) # TAVERN_STATUS_SELECT
+	var hint_party_sel: String = town_ui.get_top_nav_hint_text()
+	town_ui._input(_make_key_event(KEY_ENTER)) # TAVERN_STATUS_RESULT (P1)
+	var status_ui: StatusPanelUI = town_ui.get_status_panel_ui()
+	var hint_sp1: String = town_ui.get_top_nav_hint_text()
+	town_ui._input(_make_key_event(KEY_E))     # Status P2
+	var hint_sp2: String = town_ui.get_top_nav_hint_text()
+	_assert(
+		hint_party_sel.contains("A/D: 파티원 선택")
+		and not status_ui.get_all_pages_text().contains("[Q/E] 탭 전환")
+		and hint_sp1 == String(tr_fn.call("UI_NAV_STATUS_P1"))
+		and hint_sp2 == String(tr_fn.call("UI_NAV_STATUS_P2")),
+		"[18/TopNav] StatusPanelUI removed duplicate '[Q/E] 탭 전환' and top bar dynamically updates P1 <-> P2"
+	)
+
+	# 3. 스펠 화면 상단 네비게이션 및 A/D 파티원 전환
+	town_ui._input(_make_key_event(KEY_ENTER)) # TAVERN_STATUS_SPELLS (sub menu idx 0)
+	var sp_party_before: int = town_ui.get_selected_party_index()
+	town_ui._input(_make_key_event(KEY_D))
+	_assert(
+		town_ui.get_top_nav_hint_text() == String(tr_fn.call("UI_NAV_SPELL_VIEW"))
+		and town_ui.get_selected_party_index() != sp_party_before,
+		"[18/TopNav] Spell view shows UI_NAV_SPELL_VIEW and supports A/D party member switching"
+	)
+	town_ui._input(_make_key_event(KEY_SPACE)) # back to TAVERN_STATUS_RESULT
+
+	# 4. 장비 관리 진입: Before/After 비교 바 + 상단 바 슬롯/후보 전환 + KEY_I 장비 상세 플로우
+	var hero: CharacterData = pm.get_member_at(town_ui.get_selected_party_index())
+	pm.party_inventory.add_item_instance("item_great_axe", gs.data_db, 1, true)
+	town_ui._input(_make_key_event(KEY_S))     # sub menu idx 1: [장비]
+	town_ui._input(_make_key_event(KEY_ENTER)) # TAVERN_STATUS_EQUIP (pane 0)
+
+	var eq_hint_slot: String = town_ui.get_top_nav_hint_text()
+	var cmp_bar: EquipmentCompareBarUI = town_ui.get_equipment_compare_bar_ui()
+	var detail_ui: EquipmentDetailPanelUI = town_ui.get_equipment_detail_panel_ui()
+	_assert(
+		eq_hint_slot == String(tr_fn.call("UI_NAV_EQUIP_SLOT"))
+		and cmp_bar != null
+		and cmp_bar.visible
+		and town_ui.get_status_equip_panel().size == Vector2(760.0, 450.0)
+		and not town_ui.get_status_equip_text().contains("변화 미리보기:"),
+		"[18/TownEquip] Equipment screen shows UI_NAV_EQUIP_SLOT & 2-row CompareBarUI without legacy delta/hint"
+	)
+
+	# 비어 있는 슬롯(arms/feet 등)에 KEY_I 입력 시 무시(크래시 없음)
+	var empty_slot_idx: int = -1
+	for si: int in range(EquipmentSystem.SLOT_KEYS.size()):
+		var sk: String = EquipmentSystem.SLOT_KEYS[si]
+		if hero.get_equipped_instance(sk).is_empty() and String(hero.equipped_slots.get(sk, "")) != EquipmentSystem.OCCUPIED_BY_MAIN:
+			empty_slot_idx = si
+			break
+	if empty_slot_idx >= 0:
+		for _step: int in range(empty_slot_idx):
+			town_ui._input(_make_key_event(KEY_S))
+		town_ui._input(_make_key_event(KEY_I))
+		_assert(not detail_ui.is_open(), "[18/TownEquip] KEY_I on empty equipment slot is safely ignored")
+		for _back: int in range(EquipmentSystem.SLOT_KEYS.size() - empty_slot_idx):
+			town_ui._input(_make_key_event(KEY_S))
+
+	# 후보 페인(pane 1) 진입 -> UI_NAV_EQUIP_CANDIDATE & [장비 해제] 포커스 시 After 없음 + KEY_I 무시
+	town_ui._input(_make_key_event(KEY_D))
+	_assert(
+		town_ui.get_equip_focus_pane() == 1
+		and town_ui.get_top_nav_hint_text() == String(tr_fn.call("UI_NAV_EQUIP_CANDIDATE")),
+		"[18/TownEquip] Switching to candidate pane updates top nav to UI_NAV_EQUIP_CANDIDATE"
+	)
+	if not hero.get_equipped_instance("main_hand").is_empty():
+		_assert(
+			(cmp_bar.get_after_row_nodes()["type_col"]["val_lbl"] as Label).text == "없음",
+			"[18/TownEquip] Focusing [장비 해제] candidate renders After [유형] 없음"
+		)
+		town_ui._input(_make_key_event(KEY_I))
+		_assert(not detail_ui.is_open(), "[18/TownEquip] KEY_I on [장비 해제] entry is safely ignored")
+		town_ui._input(_make_key_event(KEY_S)) # 다음 실제 장비 후보로 이동
+
+	# 실제 장비 후보에서 KEY_I -> 2페이지 장비 상세 열기 + 하위 입력 차단 + Q/E/Tab/Space 복귀
+	var cand_slot_before: int = town_ui.get_selected_equip_slot_index()
+	town_ui._input(_make_key_event(KEY_I))
+	_assert(
+		detail_ui.is_open()
+		and detail_ui.position == Vector2(242.0, 66.0)
+		and detail_ui.size == Vector2(810.0, 490.0)
+		and not town_ui.get_status_equip_panel().visible
+		and town_ui.get_standing_portrait_ui().visible
+		and town_ui.get_party_bar_ui().visible
+		and town_ui.get_top_nav_hint_text() == String(tr_fn.call("UI_NAV_EQUIP_DETAIL_P1")),
+		"[18/TownEquip] KEY_I opens 810x490 detail panel over StandingPortraitUI & PartyBarUI with UI_NAV_EQUIP_DETAIL_P1"
+	)
+
+	# 상세 열린 상태에서 W/S/Enter 입력 차단 + Tab/E/Tab 페이지 & 매트릭스 동작
+	town_ui._input(_make_key_event(KEY_S))
+	town_ui._input(_make_key_event(KEY_ENTER))
+	town_ui._input(_make_key_event(KEY_TAB))
+	_assert(
+		town_ui.get_selected_equip_slot_index() == cand_slot_before
+		and detail_ui.is_open()
+		and detail_ui.is_conditions_expanded(),
+		"[18/TownEquip] Detail panel blocks underlying W/S/Enter and toggles Page 1 conditions matrix on Tab"
+	)
+	town_ui._input(_make_key_event(KEY_E))
+	town_ui._input(_make_key_event(KEY_TAB))
+	_assert(
+		detail_ui.get_current_page() == EquipmentDetailPanelUI.Page.AFFINITY
+		and not detail_ui.is_conditions_expanded()
+		and detail_ui.is_race_expanded()
+		and town_ui.get_top_nav_hint_text() == String(tr_fn.call("UI_NAV_EQUIP_DETAIL_P2")),
+		"[18/TownEquip] E switches detail panel to Page 2 (UI_NAV_EQUIP_DETAIL_P2) and Tab expands 16-race 8x2 grid"
+	)
+
+	# 실시간 언어 전환(ko -> en) 0px 레이아웃 시프트 검증 (상세 패널 열린 상태)
+	var detail_metrics_ko: Dictionary = detail_ui.get_layout_metrics()
+	if loc != null:
+		loc.call("set_locale", "en")
+	else:
+		TranslationServer.set_locale("en")
+	await process_frame
+	var detail_metrics_en: Dictionary = detail_ui.get_layout_metrics()
+	_assert(
+		detail_metrics_ko == detail_metrics_en
+		and town_ui.get_top_nav_hint_text() == String(tr_fn.call("UI_NAV_EQUIP_DETAIL_P2")),
+		"[18/i18n] Live ko -> en switch while detail panel is open produces 0px layout shift & re-translates top nav"
+	)
+	if loc != null:
+		loc.call("set_locale", "ko")
+	else:
+		TranslationServer.set_locale("ko")
+	await process_frame
+
+	# is_transitioning 가드 검증
+	gs.set_transitioning(true)
+	town_ui._input(_make_key_event(KEY_SPACE))
+	town_ui._input(_make_key_event(KEY_I))
+	_assert(detail_ui.is_open(), "[18/Guard] is_transitioning blocks Space/I closing EquipmentDetailPanelUI")
+	gs.set_transitioning(false)
+
+	# Space로 상세 닫기 -> 직전 후보 포커스 및 상단 네비게이션 완벽 복구
+	town_ui._input(_make_key_event(KEY_SPACE))
+	_assert(
+		not detail_ui.is_open()
+		and town_ui.get_status_equip_panel().visible
+		and town_ui.get_equip_focus_pane() == 1
+		and town_ui.get_top_nav_hint_text() == String(tr_fn.call("UI_NAV_EQUIP_CANDIDATE")),
+		"[18/TownEquip] Space closes detail panel cleanly and restores equip panel, focus pane, and top nav"
+	)
+
+	# 5. CampUI 통합 검증 (상단 바 동적 전환 + 인벤토리 장비 비교 바 + 공용 EquipmentDetailPanelUI)
+	pm.party_inventory.clear()
+	pm.party_inventory.add_item_instance("item_iron_sword", gs.data_db, 1, true)
+	pm.party_inventory.add_item_instance("item_healing_herb", gs.data_db, 2, true)
+	player.enter_dungeon(MapData.START_FLOOR)
+	await process_frame
+
+	camp_ui._input(_make_key_event(KEY_C))     # CAMP_MAIN
+	camp_ui._input(_make_key_event(KEY_S))     # 1
+	camp_ui._input(_make_key_event(KEY_S))     # 2: status
+	camp_ui._input(_make_key_event(KEY_ENTER)) # CAMP_STATUS_SELECT
+	camp_ui._input(_make_key_event(KEY_ENTER)) # CAMP_STATUS_VIEW (P1)
+	var camp_hint_p1: String = camp_ui.get_top_nav_hint_text()
+	camp_ui._input(_make_key_event(KEY_E))     # P2
+	var camp_hint_p2: String = camp_ui.get_top_nav_hint_text()
+	_assert(
+		camp_hint_p1 == String(tr_fn.call("UI_NAV_STATUS_P1"))
+		and camp_hint_p2 == String(tr_fn.call("UI_NAV_STATUS_P2")),
+		"[18/CampUI] Camp StatusPanelUI dynamically updates top nav P1 <-> P2"
+	)
+	camp_ui._input(_make_key_event(KEY_SPACE)) # CAMP_STATUS_SELECT
+	camp_ui._input(_make_key_event(KEY_SPACE)) # CAMP_MAIN
+
+	camp_ui._input(_make_key_event(KEY_S))     # 3: inventory
+	camp_ui._input(_make_key_event(KEY_ENTER)) # CAMP_INVENTORY (idx 0 = item_iron_sword)
+	var c_cmp: EquipmentCompareBarUI = camp_ui.get_equipment_compare_bar_ui()
+	var c_detail: EquipmentDetailPanelUI = camp_ui.get_equipment_detail_panel_ui()
+	_assert(
+		c_cmp != null
+		and c_cmp.visible
+		and camp_ui.get_top_nav_hint_text() == String(tr_fn.call("UI_NAV_CAMP_INV_EQUIP")),
+		"[18/CampUI] Camp inventory shows EquipmentCompareBarUI & UI_NAV_CAMP_INV_EQUIP on equipment item"
+	)
+
+	camp_ui._input(_make_key_event(KEY_I))
+	_assert(
+		c_detail.is_open()
+		and c_detail.get_script() == detail_ui.get_script()
+		and c_detail.position == Vector2(242.0, 66.0)
+		and c_detail.size == Vector2(810.0, 490.0)
+		and camp_ui.get_top_nav_hint_text() == String(tr_fn.call("UI_NAV_EQUIP_DETAIL_P1")),
+		"[18/CampUI] KEY_I in Camp inventory opens shared 810x490 EquipmentDetailPanelUI"
+	)
+	camp_ui._input(_make_key_event(KEY_E))
+	_assert(
+		camp_ui.get_top_nav_hint_text() == String(tr_fn.call("UI_NAV_EQUIP_DETAIL_P2")),
+		"[18/CampUI] E switches Camp EquipmentDetailPanelUI to Page 2 & updates top nav"
+	)
+	camp_ui._input(_make_key_event(KEY_I))
+	_assert(
+		not c_detail.is_open() and camp_ui.get_inventory_panel().visible,
+		"[18/CampUI] Second KEY_I closes Camp EquipmentDetailPanelUI back to inventory"
+	)
+
+	# 소모품(idx 1) 선택 시 비교 바 숨김 & KEY_I 무시
+	camp_ui._input(_make_key_event(KEY_S))
+	camp_ui._input(_make_key_event(KEY_I))
+	_assert(
+		not c_cmp.visible
+		and not c_detail.is_open()
+		and camp_ui.get_top_nav_hint_text() == String(tr_fn.call("UI_CAMP_HINT_INVENTORY")),
+		"[18/CampUI] Consumable hides compare bar, switches top nav back to UI_CAMP_HINT_INVENTORY, and ignores KEY_I"
+	)
+
+	main.queue_free()
+	await process_frame
+	if loc != null:
+		loc.call("set_locale", prev_locale)
+	else:
+		TranslationServer.set_locale(prev_locale)
 
 
 func _find_actor_result(results: Array[Dictionary], actor_id: String) -> Dictionary:

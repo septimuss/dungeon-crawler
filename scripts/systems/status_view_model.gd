@@ -231,13 +231,14 @@ static func build(
 			"is_muted": is_zero_approx(res_pct),
 		})
 
-	# 10. 9대 상태이상 공방 대칭 (부여 주/보 <-> 저항)
+	# 10. 9대 상태이상 공방 대칭 (부여 주/보 <-> 저항) — StatusSystem.DISPLAY_STATUS_IDS 단일 진실 공급원
 	var main_inflict_map: Dictionary = eq_extra["main_inflict"] as Dictionary
 	var sub_inflict_map: Dictionary = eq_extra["sub_inflict"] as Dictionary
 	var sc_inflict: Dictionary = stat_calc_mods.get("status_inflict_add", {}) as Dictionary
 	var dmg_inflict: Dictionary = dmg_calc_mods.get("status_inflict_add", {}) as Dictionary
 	var statuses_out: Array[Dictionary] = []
-	for st_spec: Dictionary in STATUS_SPECS:
+	var display_status_specs: Array[Dictionary] = StatusSystem.get_display_status_specs(StatusSystem.DISPLAY_STATUS_IDS)
+	for st_spec: Dictionary in display_status_specs:
 		var st_id: String = String(st_spec["id"])
 		var aliases: Array = st_spec["aliases"] as Array
 		var is_special: bool = bool(st_spec["is_special"])
@@ -254,6 +255,7 @@ static func build(
 			"main_pct": main_pct,
 			"sub_pct": sub_pct,
 			"resist_pct": resist_pct,
+			"values": [main_pct, sub_pct, resist_pct],
 			"main_muted": is_zero_approx(main_pct),
 			"sub_muted": is_zero_approx(sub_pct),
 			"resist_muted": is_zero_approx(resist_pct),
@@ -382,13 +384,15 @@ static func _build_empty_snapshot(schools: Array[Dictionary]) -> Dictionary:
 		})
 
 	var statuses_out: Array[Dictionary] = []
-	for st_spec: Dictionary in STATUS_SPECS:
+	var empty_status_specs: Array[Dictionary] = StatusSystem.get_display_status_specs(StatusSystem.DISPLAY_STATUS_IDS)
+	for st_spec: Dictionary in empty_status_specs:
 		statuses_out.append({
 			"id": String(st_spec["id"]),
 			"name_key": String(st_spec["name_key"]),
 			"main_pct": 0.0,
 			"sub_pct": 0.0,
 			"resist_pct": 0.0,
+			"values": [0.0, 0.0, 0.0],
 			"main_muted": true,
 			"sub_muted": true,
 			"resist_muted": true,
@@ -645,7 +649,7 @@ static func _resolve_condition(character: CharacterData) -> Dictionary:
 	# 선택적 활성 상태이상 메타 지원 (확장 훅)
 	if character.has_meta("active_status"):
 		var raw_st: String = String(character.get_meta("active_status")).strip_edges().to_lower()
-		for st_spec: Dictionary in STATUS_SPECS:
+		for st_spec: Dictionary in StatusSystem.get_display_status_specs(StatusSystem.DISPLAY_STATUS_IDS):
 			var aliases: Array = st_spec["aliases"] as Array
 			if aliases.has(raw_st):
 				return {"condition_key": String(st_spec["name_key"]), "is_healthy": false}
