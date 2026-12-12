@@ -25,7 +25,7 @@ func _assert(condition: bool, label: String) -> void:
 
 
 func _run_all_tests() -> void:
-	print("=== SPEC-08 ~ SPEC-16 Headless Unit & Integration Test Runner ===")
+	print("=== SPEC-08 ~ SPEC-17 Headless Unit & Integration Test Runner ===")
 
 	# SPEC-08 suite
 	test_data_db_load_and_validate()
@@ -117,6 +117,11 @@ func _run_all_tests() -> void:
 	await test_spec16_ui_kit_palette_fallbacks_and_overrides()
 	await test_spec16_combat_commands_and_input_guards()
 	await test_spec16_combat_log_formatter_and_live_logs()
+
+	# SPEC-17 suite
+	test_spec17_status_view_model_aggregation()
+	await test_spec17_status_panel_ui_pages_visuals_and_locale()
+	await test_spec17_town_and_camp_shared_status_integration()
 
 	# Standalone Windows Release Build Pipeline suite
 	await test_windows_release_build_pipeline()
@@ -1157,7 +1162,7 @@ func test_town_tavern_fixed_ui_flow() -> void:
 	_assert(sizes_ko["party_slot_0"] == Vector2(188.0, 124.0), "[FixedUI] Party slot fixed at Galleria 188x124")
 	_assert(sizes_ko["add_list"] == Vector2(520.0, 420.0), "[FixedUI] Tavern add list fixed at 520x420")
 	_assert(sizes_ko["status_dummy"] == Vector2(200.0, 240.0), "[FixedUI] Status dummy menu fixed at 200x240")
-	_assert(sizes_ko["status_detail"] == Vector2(760.0, 450.0), "[FixedUI] Status detail panel fixed at 760x450")
+	_assert(sizes_ko["status_detail"] == Vector2(810.0, 490.0), "[FixedUI] Shared SPEC-17 StatusPanelUI fixed at 810x490")
 	_assert(sizes_ko["stat_pip"] == Vector2(460.0, 450.0), "[FixedUI] Shared StatPipPanel fixed at 460x450")
 	_assert(sizes_ko["job_top_placeholder"] == Vector2(480.0, 150.0), "[FixedUI] Job top placeholder fixed at 480x150")
 	_assert(sizes_ko["job_list"] == Vector2(480.0, 288.0), "[FixedUI] Job list panel fixed at 480x288")
@@ -1309,7 +1314,7 @@ func test_tavern_add_remove_status_job_growth() -> void:
 	town_ui._input(_make_key_event(KEY_ENTER)) # TAVERN_STATUS_RESULT (8)
 	_assert(int(town_ui.get_screen_state()) == 8, "[Tavern] Entered TAVERN_STATUS_RESULT")
 	var st_txt: String = town_ui.get_status_detail_text()
-	_assert(st_txt.contains(ch0.display_name) and st_txt.contains("STR:") and st_txt.contains("T1:3/4"), "[Tavern] Status detail displays SPEC-09 stats and spell slots")
+	_assert(st_txt.contains(ch0.display_name) and st_txt.contains("STR") and st_txt.contains("3 / 0 / 0 / 0 / 0 / 0 / 0"), "[Tavern] Shared StatusPanelUI displays SPEC-17 stats and 1~7 tier spell stocks")
 	_assert(not town_ui._status_dummy_spells_btn.disabled and not town_ui._status_dummy_equip_btn.disabled, "[Tavern] Status Spells (SPEC-12) and Equip (SPEC-13) buttons are both active")
 	town_ui._input(_make_key_event(KEY_ENTER))
 	_assert(int(town_ui.get_screen_state()) == 13 and not modal.is_open(), "[Tavern] Enter in status result opens TAVERN_STATUS_SPELLS (13)")
@@ -3574,27 +3579,28 @@ func test_camp_ui_status_and_spells_view() -> void:
 		"[12.1/CampUI] A/D selects party slot 4 (mage) and updates StandingPortraitUI"
 	)
 
-	# Enter -> CAMP_STATUS_VIEW (3), 고정 760x450 및 스탠딩 하위 레이어 보장
+	# Enter -> CAMP_STATUS_VIEW (3), 고정 810x490 공용 StatusPanelUI 및 스탠딩 하위 레이어 보장
 	camp_ui._input(_make_key_event(KEY_ENTER))
 	var standing_ui: Control = camp_ui.get_standing_portrait_ui()
 	var status_panel: Panel = camp_ui.get_status_view_panel()
 	_assert(
 		int(camp_ui.get_screen_state()) == 3
 		and status_panel.visible
-		and status_panel.size == Vector2(760.0, 450.0)
+		and status_panel is StatusPanelUI
+		and status_panel.size == Vector2(810.0, 490.0)
 		and standing_ui.visible
 		and standing_ui.get_index() < status_panel.get_index(),
-		"[12.1/CampUI] CAMP_STATUS_VIEW shows fixed 760x450 panel above StandingPortraitUI"
+		"[12.1/CampUI] CAMP_STATUS_VIEW shows shared SPEC-17 fixed 810x490 StatusPanelUI above StandingPortraitUI"
 	)
 
 	var view_txt: String = camp_ui.get_status_view_text()
 	_assert(
-		view_txt.contains("STR:")
-		and view_txt.contains("INT:")
-		and view_txt.contains("T1:3/3")
-		and view_txt.contains("화염탄")
+		view_txt.contains("STR")
+		and view_txt.contains("INT")
+		and view_txt.contains("3 / 0 / 0 / 0 / 0 / 0 / 0")
+		and not view_txt.contains("화염탄")
 		and not view_txt.contains("MP:"),
-		"[12.1/CampUI] Status/Spells view displays stats, 1~7 spell_slots, learned_spells, and zero MP"
+		"[12.1/CampUI] Shared StatusPanelUI displays 6-axis stats, 1~7 spell tier stocks, zero spell list, and zero MP"
 	)
 
 	# Space 복귀 연쇄 확인 (VIEW -> SELECT -> MAIN)
@@ -6066,6 +6072,686 @@ func test_spec16_combat_log_formatter_and_live_logs() -> void:
 		await process_frame
 
 	TranslationServer.set_locale(prev_locale)
+
+
+## 65. SPEC-17 StatusViewModel 순수 RefCounted 집계 검증 (4학파 1~7티어 스톡, 0% 뮤팅 메타, 16종족 필터링, 처치/사망/AGE/GP 배제)
+func test_spec17_status_view_model_aggregation() -> void:
+	print("-- test_spec17_status_view_model_aggregation --")
+	var base_db: DataDB = DataDB.new()
+	_assert(base_db.load_all() == OK, "[17/VM] Base DataDB loaded")
+
+	# 1. null 캐릭터 안전 기본값 검증
+	var empty_snap: Dictionary = StatusViewModel.build(null, base_db)
+	var empty_id: Dictionary = empty_snap["identity"] as Dictionary
+	_assert(
+		String(empty_id["condition_key"]) == "UI_STATUS_COND_HEALTHY"
+		and bool(empty_id["is_healthy"])
+		and (empty_snap["stats"] as Array).size() == 6
+		and (empty_snap["elements"] as Array).size() == 5
+		and (empty_snap["statuses"] as Array).size() == 9
+		and (empty_snap["race_multipliers"] as Array).size() == 16
+		and StatusViewModel.get_active_race_multipliers(empty_snap).is_empty(),
+		"[17/VM] Null character produces deterministic safe defaults (6 stats, 5 elements, 9 statuses, 16 normal races)"
+	)
+	_assert(
+		not empty_id.has("kills") and not empty_id.has("deaths") and not empty_id.has("age") and not empty_id.has("gp")
+		and not empty_snap.has("kills") and not empty_snap.has("deaths"),
+		"[17/VM] Snapshot strictly omits kills, deaths, age, and personal gp fields"
+	)
+
+	# 2. 4학파 + 장비 스탯/속성/주·보조손 상태부여/16종족 특효·무효 + 스킬(ACTIVE/PASSIVE/REACTION, CLASS/EQUIP) 풀 집계 검증
+	var custom_db: DataDB = DataDB.new()
+	var custom_items: Array = base_db.get_all_items().duplicate(true)
+	custom_items.append({
+		"id": "spec17_holy_blade",
+		"name_key": "ITEM_IRON_SWORD_NAME",
+		"unidentified_name_key": "ITEM_UNID_SWORD_NAME",
+		"desc_key": "ITEM_IRON_SWORD_DESC",
+		"category": "equipment",
+		"stackable": false,
+		"slot_type": "main_hand",
+		"is_two_handed": false,
+		"is_cursed": false,
+		"tags": ["weapon", "sword"],
+		"equip_requirements": {},
+		"combat_stats": {
+			"ac_delta": -1,
+			"dmg_min": 5,
+			"dmg_max": 10,
+			"hit_bonus": 2,
+			"hits_add": 0,
+			"weapon_range": "S",
+			"stat_bonuses": {"str": 3, "luk": 2},
+			"element_atk": {"fire": 25.0, "holy": 40.0},
+			"element_def": {"dark": 20.0},
+			"race_mult": {"undead": "○", "ghost": "nullify"},
+			"status_resist": {"sleep": 15.0},
+			"status_inflict": {"poison": 30.0},
+			"special_inflict": {"behead": 5.0},
+		},
+		"granted_skill_ids": ["skill_iron_barrier"],
+		"use_spell_id": "",
+		"usable_in": [],
+		"consume_on_use": false,
+		"break_chance_pct": 0.0,
+		"max_ap": 10,
+	})
+	custom_items.append({
+		"id": "spec17_offhand_dagger",
+		"name_key": "ITEM_SHORT_BLADE_NAME",
+		"unidentified_name_key": "ITEM_UNID_DAGGER_NAME",
+		"desc_key": "ITEM_SHORT_BLADE_DESC",
+		"category": "equipment",
+		"stackable": false,
+		"slot_type": "sub_hand",
+		"is_two_handed": false,
+		"is_cursed": false,
+		"tags": ["weapon", "dagger"],
+		"equip_requirements": {},
+		"combat_stats": {
+			"ac_delta": -2,
+			"dmg_min": 2,
+			"dmg_max": 4,
+			"hit_bonus": 1,
+			"hits_add": 0,
+			"weapon_range": "S",
+			"element_atk": {},
+			"element_def": {"water": 35.0},
+			"race_mult": {},
+			"status_resist": {},
+			"status_inflict": {"sleep": 20.0},
+			"special_inflict": {"drain": 10.0},
+			"spell_resist": {"mage": 25.0},
+		},
+		"granted_skill_ids": ["skill_counter_stance"],
+		"use_spell_id": "",
+		"usable_in": [],
+		"consume_on_use": false,
+		"break_chance_pct": 0.0,
+		"max_ap": 8,
+	})
+	var custom_classes: Array = base_db.get_all_classes().duplicate(true)
+	custom_classes.append({
+		"id": "spec17_test_cls",
+		"name_key": "CLASS_CLASS_02_NAME",
+		"tier_tag": "advanced",
+		"req_stats": {},
+		"allowed_alignments": ["all"],
+		"allowed_genders": ["all"],
+		"required_tags": [],
+		"hp_weight": 1.0,
+		"bp_per_level": 1,
+		"attack_step_lv": 5,
+		"exp_table_id": "table_a",
+		"spell_schools": ["mage", "priest"],
+		"spell_growth": {},
+		"mastery_unlock_lv": 5,
+		"base_skill_ids": ["skill_blood_slash", "skill_vital_regen", "skill_innocent_grace", "skill_beast_slayer"],
+		"mastery_skill_ids": [],
+	})
+	custom_db.load_from_dicts({
+		"alignments": base_db.get_all_alignments(),
+		"genders": base_db.get_all_genders(),
+		"skills": base_db.get_all_skills(),
+		"spell_schools": [
+			{"id": "alchemy", "name_key": "SCHOOL_A_NAME", "primary_stat": "int", "resist_key": "alchemy"},
+			{"id": "mage", "name_key": "SCHOOL_A_NAME", "primary_stat": "int", "resist_key": "mage"},
+			{"id": "priest", "name_key": "SCHOOL_B_NAME", "primary_stat": "pie", "resist_key": "priest"},
+			{"id": "summon", "name_key": "SCHOOL_B_NAME", "primary_stat": "pie", "resist_key": "summon"},
+		],
+		"spells": [],
+		"races": base_db.get_all_races(),
+		"classes": custom_classes,
+		"monsters_combat": base_db.get_all_monsters_combat(),
+		"items": custom_items,
+		"growth_weights": base_db.get_growth_weights(),
+		"audio": base_db.get_audio_config(),
+		"vfx": base_db.get_all_vfx(),
+	})
+
+	var ch: CharacterData = CharacterData.new()
+	ch.id = "spec17_hero"
+	ch.display_name = "세라핌"
+	ch.race_id = "origin_02" # base_ac=9, spell_resist=10, status_resist_base_pct=10, status_recovery_pct=15
+	ch.class_id = "spec17_test_cls"
+	ch.alignment_id = "lawful"
+	ch.gender_id = "female"
+	ch.level = 12
+	ch.exp = 4560
+	ch.mhp = 100
+	ch.chp = 60 # <= 80% so skill_vital_regen triggers (vit=14 -> +7 HP)
+	ch.stats = {"str": 12, "int": 11, "pie": 10, "vit": 14, "agi": 10, "luc": 12}
+	ch.set_spell_slot("mage", 1, 4, 4)
+	ch.set_spell_slot("mage", 2, 3, 3)
+	ch.set_spell_slot("mage", 3, 2, 2)
+	ch.set_spell_slot("mage", 4, 1, 1)
+	ch.set_spell_slot("priest", 1, 3, 2)
+
+	var eq_sys: EquipmentSystem = EquipmentSystem.new()
+	var sk_eng: SkillModifierEngine = SkillModifierEngine.new()
+	var sp_sys: SpellSystem = SpellSystem.new()
+	var inv: PartyInventory = PartyInventory.new()
+	var inst_main: Dictionary = inv.add_item_instance("spec17_holy_blade", custom_db, 1, true)
+	var inst_sub: Dictionary = inv.add_item_instance("spec17_offhand_dagger", custom_db, 1, true)
+	eq_sys.equip_from_inventory(ch, inv, String(inst_main["instance_id"]), "main_hand", sk_eng, custom_db)
+	eq_sys.equip_from_inventory(ch, inv, String(inst_sub["instance_id"]), "sub_hand", sk_eng, custom_db)
+
+	var snap: Dictionary = StatusViewModel.build(ch, custom_db, eq_sys, sk_eng, sp_sys)
+	var ident: Dictionary = snap["identity"] as Dictionary
+	# base_ac(9) + main(-1) + sub(-2) + innocent_grace(-2) = 4
+	_assert(
+		String(ident["name"]) == "세라핌"
+		and int(ident["level"]) == 12
+		and int(ident["exp"]) == 4560
+		and int(ident["hp"]) == 60
+		and int(ident["max_hp"]) == 100
+		and int(ident["ac"]) == 4
+		and String(ident["race_key"]) == "RACE_ORIGIN_02_NAME"
+		and String(ident["class_key"]) == "CLASS_CLASS_02_NAME"
+		and String(ident["alignment_key"]) == "ALIGNMENT_LAWFUL_NAME"
+		and String(ident["gender_key"]) == "GENDER_FEMALE_NAME"
+		and String(ident["condition_key"]) == "UI_STATUS_COND_HEALTHY"
+		and bool(ident["is_healthy"]),
+		"[17/VM] Identity resolves full non-abbreviated keys, live AC(4), and Healthy condition"
+	)
+	_assert(
+		not ident.has("kills") and not ident.has("deaths") and not ident.has("age") and not ident.has("gp"),
+		"[17/VM] Populated identity has zero kills/deaths/age/gp fields"
+	)
+
+	# 6축 스탯 (기본 + 장비 보너스)
+	var stats_by_id: Dictionary = {}
+	for st: Variant in (snap["stats"] as Array):
+		stats_by_id[String((st as Dictionary)["id"])] = st
+	_assert(
+		int((stats_by_id["str"] as Dictionary)["base"]) == 12
+		and int((stats_by_id["str"] as Dictionary)["bonus"]) == 3
+		and int((stats_by_id["str"] as Dictionary)["total"]) == 15
+		and int((stats_by_id["luc"] as Dictionary)["bonus"]) == 2
+		and String((stats_by_id["luc"] as Dictionary)["label_key"]) == "UI_STAT_LUK",
+		"[17/VM] 6-axis stats aggregate base + equipment bonus (STR 12+3=15, LUK +2)"
+	)
+
+	# 4학파 1~7티어 스펠 스톡
+	var stocks_by_id: Dictionary = {}
+	for ss: Variant in (snap["spell_stocks"] as Array):
+		stocks_by_id[String((ss as Dictionary)["school_id"])] = ss
+	_assert((snap["spell_stocks"] as Array).size() == 4, "[17/VM] Spell stocks cover all 4 schools in spell_schools.json")
+	_assert(
+		StatusViewModel.format_spell_stock_tiers((stocks_by_id["mage"] as Dictionary)["tiers"] as Array) == "4 / 3 / 2 / 1 / 0 / 0 / 0"
+		and bool((stocks_by_id["mage"] as Dictionary)["has_any"])
+		and StatusViewModel.format_spell_stock_tiers((stocks_by_id["alchemy"] as Dictionary)["tiers"] as Array) == "0 / 0 / 0 / 0 / 0 / 0 / 0"
+		and not bool((stocks_by_id["alchemy"] as Dictionary)["has_any"]),
+		"[17/VM] 1-7 tier spell stocks format '4 / 3 / 2 / 1 / 0 / 0 / 0' and flag empty schools has_any=false"
+	)
+
+	# 보유 스킬 (CLASS vs EQUIP + ACTIVE/PASSIVE/REACTION)
+	var skill_by_id: Dictionary = {}
+	for sk: Variant in (snap["skills"] as Array):
+		skill_by_id[String((sk as Dictionary)["id"])] = sk
+	_assert(
+		String((skill_by_id["skill_blood_slash"] as Dictionary)["type"]) == "ACTIVE"
+		and String((skill_by_id["skill_blood_slash"] as Dictionary)["source"]) == "CLASS"
+		and String((skill_by_id["skill_iron_barrier"] as Dictionary)["type"]) == "PASSIVE"
+		and String((skill_by_id["skill_iron_barrier"] as Dictionary)["source"]) == "EQUIP"
+		and String((skill_by_id["skill_counter_stance"] as Dictionary)["type"]) == "REACTION"
+		and String((skill_by_id["skill_counter_stance"] as Dictionary)["source"]) == "EQUIP",
+		"[17/VM] Skills classify ACTIVE/PASSIVE/REACTION and CLASS/EQUIP sources accurately"
+	)
+
+	# 자연 회복 지표 (15 + (14+12)*0.5 = 28.0%, turn_hp_regen = 14*0.5 = 7)
+	var rec: Dictionary = snap["recovery"] as Dictionary
+	_assert(
+		is_equal_approx(float(rec["status_recovery_pct"]), 28.0) and int(rec["turn_hp_regen"]) == 7,
+		"[17/VM] Natural recovery computes status_recovery_pct=28% and live turn_hp_regen=7"
+	)
+
+	# 5대 속성 + 0% 뮤팅 메타
+	var elem_by_id: Dictionary = {}
+	for el: Variant in (snap["elements"] as Array):
+		elem_by_id[String((el as Dictionary)["id"])] = el
+	_assert(
+		is_equal_approx(float((elem_by_id["fire"] as Dictionary)["atk_pct"]), 25.0)
+		and not bool((elem_by_id["fire"] as Dictionary)["atk_muted"])
+		and bool((elem_by_id["fire"] as Dictionary)["def_muted"])
+		and is_equal_approx(float((elem_by_id["water"] as Dictionary)["def_pct"]), 35.0)
+		and is_equal_approx(float((elem_by_id["holy"] as Dictionary)["atk_pct"]), 40.0)
+		and is_equal_approx(float((elem_by_id["dark"] as Dictionary)["def_pct"]), 20.0)
+		and bool((elem_by_id["thunder"] as Dictionary)["atk_muted"])
+		and bool((elem_by_id["thunder"] as Dictionary)["def_muted"]),
+		"[17/VM] 5 elements aggregate ATK/DEF and expose exact 0% muting metadata"
+	)
+
+	# 학파 내성 (origin_02 base 10% + mage equip 25% = 35%)
+	var sp_res_by_id: Dictionary = {}
+	for sr: Variant in (snap["spell_resists"] as Array):
+		sp_res_by_id[String((sr as Dictionary)["school_id"])] = sr
+	_assert(
+		is_equal_approx(float((sp_res_by_id["mage"] as Dictionary)["resist_pct"]), 35.0)
+		and is_equal_approx(float((sp_res_by_id["priest"] as Dictionary)["resist_pct"]), 10.0)
+		and not bool((sp_res_by_id["mage"] as Dictionary)["is_muted"]),
+		"[17/VM] Spell school resistances aggregate race base + school-specific equipment bonuses"
+	)
+
+	# 9대 상태이상 (주/보 분리 + 저항 + 0% 뮤팅)
+	var st_by_id: Dictionary = {}
+	for srow: Variant in (snap["statuses"] as Array):
+		st_by_id[String((srow as Dictionary)["id"])] = srow
+	_assert(
+		is_equal_approx(float((st_by_id["sleep"] as Dictionary)["main_pct"]), 0.0)
+		and bool((st_by_id["sleep"] as Dictionary)["main_muted"])
+		and is_equal_approx(float((st_by_id["sleep"] as Dictionary)["sub_pct"]), 20.0)
+		and is_equal_approx(float((st_by_id["sleep"] as Dictionary)["resist_pct"]), 40.0)
+		and is_equal_approx(float((st_by_id["poison"] as Dictionary)["main_pct"]), 30.0)
+		and bool((st_by_id["poison"] as Dictionary)["sub_muted"])
+		and is_equal_approx(float((st_by_id["behead"] as Dictionary)["main_pct"]), 5.0)
+		and is_equal_approx(float((st_by_id["drain"] as Dictionary)["sub_pct"]), 10.0),
+		"[17/VM] 9 status rows separate main/sub infliction, aggregate resistances, and expose 0% muting"
+	)
+
+	# 16종족 공격 배율 및 유효 필터링 (undead SLAYER 1.5, beast SLAYER 1.5 from skill_beast_slayer, ghost NULLIFY 0.0)
+	var active_races: Array[Dictionary] = StatusViewModel.get_active_race_multipliers(snap)
+	var race_by_id: Dictionary = {}
+	for rm: Variant in (snap["race_multipliers"] as Array):
+		race_by_id[String((rm as Dictionary)["id"])] = rm
+	_assert(
+		(snap["race_multipliers"] as Array).size() == 16
+		and active_races.size() == 3
+		and String((race_by_id["undead"] as Dictionary)["state"]) == "SLAYER"
+		and is_equal_approx(float((race_by_id["undead"] as Dictionary)["mult"]), 1.5)
+		and String((race_by_id["beast"] as Dictionary)["state"]) == "SLAYER"
+		and is_equal_approx(float((race_by_id["beast"] as Dictionary)["mult"]), 1.5)
+		and String((race_by_id["ghost"] as Dictionary)["state"]) == "NULLIFY"
+		and is_equal_approx(float((race_by_id["ghost"] as Dictionary)["mult"]), 0.0)
+		and String((race_by_id["dragon"] as Dictionary)["state"]) == "NORMAL"
+		and bool((race_by_id["dragon"] as Dictionary)["is_muted"]),
+		"[17/VM] 16-race multipliers resolve SLAYER(undead/beast 1.5), NULLIFY(ghost 0.0), and filter 3 active entries"
+	)
+
+
+## 66. SPEC-17 StatusPanelUI 2-페이지 렌더링·0% 뮤팅·8×2 종족 그리드·ko/en 0px 레이아웃 전환 검증
+func test_spec17_status_panel_ui_pages_visuals_and_locale() -> void:
+	print("-- test_spec17_status_panel_ui_pages_visuals_and_locale --")
+	var loc: Node = root.get_node_or_null("LocalizationManager")
+	var prev_loc: String = loc.current_locale if loc != null else "ko"
+	if loc != null:
+		loc.set_locale("ko")
+
+	var panel: StatusPanelUI = StatusPanelUI.new()
+	panel.position = StatusPanelUI.PANEL_POS
+	root.add_child(panel)
+	await process_frame
+
+	var reg: AssetRegistry = AssetRegistry.new()
+	panel.setup(reg)
+
+	var snap: Dictionary = {
+		"identity": {
+			"name": "엘리시아",
+			"level": 9,
+			"exp": 1240,
+			"hp": 25,
+			"max_hp": 100,
+			"ac": 3,
+			"race_key": "RACE_ORIGIN_01_NAME",
+			"class_key": "CLASS_CLASS_02_NAME",
+			"alignment_key": "ALIGNMENT_LAWFUL_NAME",
+			"gender_key": "GENDER_FEMALE_NAME",
+			"condition_key": "UI_STATUS_COND_HEALTHY",
+			"is_healthy": true,
+		},
+		"stats": [
+			{"id": "str", "label_key": "UI_STAT_STR", "total": 14, "base": 11, "bonus": 3},
+			{"id": "int", "label_key": "UI_STAT_INT", "total": 10, "base": 10, "bonus": 0},
+			{"id": "pie", "label_key": "UI_STAT_PIE", "total": 12, "base": 12, "bonus": 0},
+			{"id": "vit", "label_key": "UI_STAT_VIT", "total": 11, "base": 11, "bonus": 0},
+			{"id": "agi", "label_key": "UI_STAT_AGI", "total": 9, "base": 9, "bonus": 0},
+			{"id": "luc", "label_key": "UI_STAT_LUK", "total": 8, "base": 8, "bonus": 0},
+		],
+		"spell_stocks": [
+			{"school_id": "mage", "name_key": "SCHOOL_A_NAME", "tiers": [4, 3, 2, 1, 0, 0, 0], "has_any": true},
+			{"school_id": "priest", "name_key": "SCHOOL_B_NAME", "tiers": [0, 0, 0, 0, 0, 0, 0], "has_any": false},
+		],
+		"skills": [
+			{"id": "skill_blood_slash", "name_key": "SKILL_BLOOD_SLASH_NAME", "type": "ACTIVE", "source": "CLASS"},
+			{"id": "skill_counter_stance", "name_key": "SKILL_COUNTER_STANCE_NAME", "type": "REACTION", "source": "CLASS"},
+			{"id": "skill_iron_barrier", "name_key": "SKILL_IRON_BARRIER_NAME", "type": "PASSIVE", "source": "EQUIP"},
+		],
+		"recovery": {"status_recovery_pct": 35.0, "turn_hp_regen": 0},
+		"elements": [
+			{"id": "fire", "name_key": "UI_ELEM_FIRE", "atk_pct": 25.0, "def_pct": 0.0},
+			{"id": "water", "name_key": "UI_ELEM_WATER", "atk_pct": 0.0, "def_pct": 30.0},
+			{"id": "thunder", "name_key": "UI_ELEM_THUNDER", "atk_pct": 0.0, "def_pct": 0.0},
+			{"id": "holy", "name_key": "UI_ELEM_HOLY", "atk_pct": 0.0, "def_pct": 0.0},
+			{"id": "dark", "name_key": "UI_ELEM_DARK", "atk_pct": 0.0, "def_pct": 15.0},
+		],
+		"spell_resists": [
+			{"school_id": "mage", "name_key": "SCHOOL_A_NAME", "resist_pct": 20.0},
+			{"school_id": "priest", "name_key": "SCHOOL_B_NAME", "resist_pct": 0.0},
+		],
+		"statuses": [
+			{"id": "sleep", "name_key": "UI_STATUS_AIL_SLEEP", "main_pct": 0.0, "sub_pct": 15.0, "resist_pct": 40.0},
+			{"id": "poison", "name_key": "UI_STATUS_AIL_POISON", "main_pct": 30.0, "sub_pct": 0.0, "resist_pct": 0.0},
+			{"id": "paralyze", "name_key": "UI_STATUS_AIL_PARALYZE", "main_pct": 0.0, "sub_pct": 0.0, "resist_pct": 0.0},
+			{"id": "silence", "name_key": "UI_STATUS_AIL_SILENCE", "main_pct": 0.0, "sub_pct": 0.0, "resist_pct": 0.0},
+			{"id": "confuse", "name_key": "UI_STATUS_AIL_CONFUSE", "main_pct": 0.0, "sub_pct": 0.0, "resist_pct": 0.0},
+			{"id": "charm", "name_key": "UI_STATUS_AIL_CHARM", "main_pct": 0.0, "sub_pct": 0.0, "resist_pct": 0.0},
+			{"id": "petrify", "name_key": "UI_STATUS_AIL_PETRIFY", "main_pct": 0.0, "sub_pct": 0.0, "resist_pct": 0.0},
+			{"id": "behead", "name_key": "UI_STATUS_AIL_BEHEAD", "main_pct": 5.0, "sub_pct": 0.0, "resist_pct": 0.0},
+			{"id": "drain", "name_key": "UI_STATUS_AIL_DRAIN", "main_pct": 0.0, "sub_pct": 0.0, "resist_pct": 0.0},
+		],
+		"race_multipliers": [
+			{"id": "fighter", "name_key": "UI_MONSTER_RACE_FIGHTER", "mult": 1.0, "state": "NORMAL"},
+			{"id": "mage", "name_key": "UI_MONSTER_RACE_MAGE", "mult": 1.0, "state": "NORMAL"},
+			{"id": "cleric", "name_key": "UI_MONSTER_RACE_CLERIC", "mult": 1.0, "state": "NORMAL"},
+			{"id": "thief", "name_key": "UI_MONSTER_RACE_THIEF", "mult": 1.0, "state": "NORMAL"},
+			{"id": "undead", "name_key": "UI_MONSTER_RACE_UNDEAD", "mult": 1.5, "state": "SLAYER"},
+			{"id": "ghost", "name_key": "UI_MONSTER_RACE_GHOST", "mult": 0.0, "state": "NULLIFY"},
+			{"id": "devil", "name_key": "UI_MONSTER_RACE_DEVIL", "mult": 1.0, "state": "NORMAL"},
+			{"id": "dragon", "name_key": "UI_MONSTER_RACE_DRAGON", "mult": 1.0, "state": "NORMAL"},
+			{"id": "beast", "name_key": "UI_MONSTER_RACE_BEAST", "mult": 1.0, "state": "NORMAL"},
+			{"id": "animal", "name_key": "UI_MONSTER_RACE_ANIMAL", "mult": 1.0, "state": "NORMAL"},
+			{"id": "insect", "name_key": "UI_MONSTER_RACE_INSECT", "mult": 1.0, "state": "NORMAL"},
+			{"id": "giant", "name_key": "UI_MONSTER_RACE_GIANT", "mult": 1.0, "state": "NORMAL"},
+			{"id": "elemental", "name_key": "UI_MONSTER_RACE_ELEMENTAL", "mult": 1.0, "state": "NORMAL"},
+			{"id": "chimeric", "name_key": "UI_MONSTER_RACE_CHIMERIC", "mult": 1.0, "state": "NORMAL"},
+			{"id": "mythical", "name_key": "UI_MONSTER_RACE_MYTHICAL", "mult": 1.0, "state": "NORMAL"},
+			{"id": "god", "name_key": "UI_MONSTER_RACE_GOD", "mult": 1.0, "state": "NORMAL"},
+		],
+	}
+	panel.set_snapshot(snap)
+	await process_frame
+
+	# 1. 고정 기하 및 외곽 panel_box 9-slice TILE / 0.91 알파 검증
+	var outer_sb: StyleBox = panel.get_theme_stylebox("panel")
+	_assert(
+		panel.size == Vector2(810.0, 490.0) and panel.clip_contents,
+		"[17/UI] StatusPanelUI fixed at 810x490 with clip_contents=true"
+	)
+	_assert(
+		outer_sb is StyleBoxTexture
+		and (outer_sb as StyleBoxTexture).axis_stretch_horizontal == StyleBoxTexture.AXIS_STRETCH_MODE_TILE
+		and is_equal_approx((outer_sb as StyleBoxTexture).modulate_color.a, 0.91),
+		"[17/UI] Outer panel uses UIStyleKit panel_box TILE 9-slice with 0.91 translucency"
+	)
+
+	# 2. Page 1 콘텐츠·Pip·스펠 스톡 색상·처치/사망/AGE/GP 배제 검증
+	var p1_txt: String = panel.get_visible_text()
+	_assert(
+		panel.get_current_page() == StatusPanelUI.Page.CORE
+		and p1_txt.contains("엘리시아")
+		and p1_txt.contains("Lv.9")
+		and p1_txt.contains("정상")
+		and p1_txt.contains("기원종 A")
+		and p1_txt.contains("상위직 B")
+		and p1_txt.contains("질서")
+		and p1_txt.contains("여성")
+		and p1_txt.contains("HP 25 / 100")
+		and p1_txt.contains("AC 3")
+		and p1_txt.contains("EXP 1240")
+		and p1_txt.contains("4 / 3 / 2 / 1 / 0 / 0 / 0")
+		and p1_txt.contains("혈참")
+		and p1_txt.contains("액티브")
+		and p1_txt.contains("반격 태세")
+		and p1_txt.contains("리액션")
+		and p1_txt.contains("철벽 결계")
+		and p1_txt.contains("패시브")
+		and p1_txt.contains("상태 회복률 35%"),
+		"[17/UI] Page 1 renders full non-abbreviated identity, KPIs, spell stocks, skills, and recovery"
+	)
+	var all_txt_ko: String = panel.get_all_pages_text()
+	_assert(
+		not all_txt_ko.contains("처치")
+		and not all_txt_ko.contains("사망")
+		and not all_txt_ko.contains("KILLS")
+		and not all_txt_ko.contains("DEATHS")
+		and not all_txt_ko.contains("AGE")
+		and not all_txt_ko.contains(" GP"),
+		"[17/UI] Zero kills/deaths/AGE/personal GP displayed anywhere in StatusPanelUI"
+	)
+
+	var str_pips: Array = panel.get_stat_pip_nodes("str")
+	var base_cnt: int = 0
+	var gain_cnt: int = 0
+	var empty_cnt: int = 0
+	for slot_raw: Variant in str_pips:
+		var st_s: String = String((slot_raw as Dictionary)["state"])
+		if st_s == "base":
+			base_cnt += 1
+		elif st_s == "gain":
+			gain_cnt += 1
+		else:
+			empty_cnt += 1
+	_assert(
+		str_pips.size() == 20 and base_cnt == 11 and gain_cnt == 3 and empty_cnt == 6,
+		"[17/UI] STR 20 diamond pips split accurately (11 base + 3 bonus gain + 6 empty)"
+	)
+
+	var stock_rows: Array[Dictionary] = panel.get_spell_stock_rows()
+	var mage_tiers: Array = stock_rows[0]["tier_labels"] as Array
+	var t1_col: Color = (mage_tiers[0] as Label).get_theme_color("font_color")
+	var t5_col: Color = (mage_tiers[4] as Label).get_theme_color("font_color")
+	var empty_school_col: Color = (stock_rows[1]["name_lbl"] as Label).get_theme_color("font_color")
+	_assert(
+		t1_col.is_equal_approx(UIPalette.STATUS_INFO)
+		and t5_col.is_equal_approx(UIPalette.TEXT_DISABLED)
+		and empty_school_col.is_equal_approx(UIPalette.TEXT_DISABLED),
+		"[17/UI] Spell stock tiers highlight non-zero in #4385BE and mute zeros/empty schools to #575653"
+	)
+
+	# Page 1에서 Tab 무시 확인
+	_assert(not panel.handle_key_code(KEY_TAB) and not panel.is_race_expanded(), "[17/UI] Tab is ignored on Page 1")
+
+	# 3. Q/E로 Page 2 전환 + 공방 대칭표 + 0% 뮤팅 + 16종족 요약↔8×2 수평 그리드 검증
+	_assert(panel.handle_key_code(KEY_E) and panel.get_current_page() == StatusPanelUI.Page.MATRIX, "[17/UI] E switches to Page 2 (Combat Matrix)")
+	var elem_rows: Array[Dictionary] = panel.get_element_rows()
+	var fire_atk_col: Color = (elem_rows[0]["atk_lbl"] as Label).get_theme_color("font_color")
+	var fire_def_col: Color = (elem_rows[0]["def_lbl"] as Label).get_theme_color("font_color")
+	var water_def_col: Color = (elem_rows[1]["def_lbl"] as Label).get_theme_color("font_color")
+	_assert(
+		fire_atk_col.is_equal_approx(UIPalette.ACCENT_ORANGE)
+		and fire_def_col.is_equal_approx(UIPalette.TEXT_DISABLED)
+		and water_def_col.is_equal_approx(UIPalette.STATUS_INFO),
+		"[17/UI] 5-Element mirror uses #DA702C ATK, #4385BE DEF, and #575653 for 0%"
+	)
+
+	var st_rows: Array[Dictionary] = panel.get_status_rows()
+	var sleep_main_col: Color = (st_rows[0]["main_lbl"] as Label).get_theme_color("font_color")
+	var sleep_sub_col: Color = (st_rows[0]["sub_lbl"] as Label).get_theme_color("font_color")
+	var sleep_res_col: Color = (st_rows[0]["resist_lbl"] as Label).get_theme_color("font_color")
+	_assert(
+		st_rows.size() == 9
+		and sleep_main_col.is_equal_approx(UIPalette.TEXT_DISABLED)
+		and sleep_sub_col.is_equal_approx(UIPalette.STATUS_CURSE)
+		and sleep_res_col.is_equal_approx(UIPalette.STATUS_INFO),
+		"[17/UI] 9-Status mirror uses #8B7EC8 inflict, #4385BE resist, and #575653 for 0%"
+	)
+
+	var p2_summary_txt: String = panel.get_visible_text()
+	_assert(
+		not panel.is_race_expanded()
+		and panel.get_race_summary_pills().size() == 2
+		and p2_summary_txt.contains("▲ 언데드 ×1.5")
+		and p2_summary_txt.contains("✕ 영체 무효")
+		and not p2_summary_txt.contains("="),
+		"[17/UI] Page 2 defaults to Summary pill row with active modifiers only (zero '=' or 'X')"
+	)
+
+	# Tab으로 16종족 8×2 수평 그리드 펼치기 검증
+	_assert(panel.handle_key_code(KEY_TAB) and panel.is_race_expanded(), "[17/UI] Tab on Page 2 expands 16-race 8x2 grid")
+	var grid: GridContainer = panel.get_race_grid_container()
+	var cells: Array[Dictionary] = panel.get_race_grid_cells()
+	var all_horizontal_and_clean: bool = (grid.columns == 8 and cells.size() == 16)
+	for cell: Dictionary in cells:
+		var n_lbl: Label = cell["name_lbl"] as Label
+		var v_lbl: Label = cell["val_lbl"] as Label
+		if not is_zero_approx(n_lbl.rotation) or not is_zero_approx(v_lbl.rotation):
+			all_horizontal_and_clean = false
+		if v_lbl.text == "=" or v_lbl.text == "X":
+			all_horizontal_and_clean = false
+	_assert(all_horizontal_and_clean, "[17/UI] Expanded 16-race grid is 8x2 horizontal with zero rotated text and zero '=' or 'X'")
+	_assert(
+		((cells[4]["val_lbl"] as Label).get_theme_color("font_color")).is_equal_approx(UIPalette.ACCENT_ORANGE)
+		and ((cells[5]["val_lbl"] as Label).get_theme_color("font_color")).is_equal_approx(UIPalette.STATUS_DANGER)
+		and ((cells[0]["val_lbl"] as Label).get_theme_color("font_color")).is_equal_approx(UIPalette.TEXT_DISABLED),
+		"[17/UI] 8x2 grid highlights SLAYER(#DA702C), NULLIFY(#D14D41), and mutes NORMAL(#575653)"
+	)
+
+	# 4. ko <-> en 언어 전환 시 0px 레이아웃 시프트 검증
+	var sizes_ko: Dictionary = panel.get_subcard_sizes()
+	if loc != null:
+		loc.set_locale("en")
+		await process_frame
+		var sizes_en: Dictionary = panel.get_subcard_sizes()
+		var p2_en_txt: String = panel.get_visible_text()
+		panel.handle_key_code(KEY_Q)
+		var p1_en_txt: String = panel.get_visible_text()
+		_assert(sizes_en == sizes_ko, "[17/i18n] StatusPanelUI produces 0px layout shift on ko -> en switch")
+		_assert(
+			p2_en_txt.contains("Undead") and p2_en_txt.contains("Ghost") and p2_en_txt.contains("NULL")
+			and p1_en_txt.contains("Healthy") and p1_en_txt.contains("Core Attributes") and p1_en_txt.contains("Owned Skills"),
+			"[17/i18n] EN locale updates Page 1 & Page 2 headers, race names, and condition badge cleanly"
+		)
+		loc.set_locale(prev_loc)
+		await process_frame
+
+	panel.queue_free()
+	await process_frame
+
+
+## 67. SPEC-17 TownUI & CampUI 공용 StatusPanelUI 통합 (Q/E, A/D 동기화, Tab, Space, is_transitioning 가드) 검증
+func test_spec17_town_and_camp_shared_status_integration() -> void:
+	print("-- test_spec17_town_and_camp_shared_status_integration --")
+	var main_packed: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	if main_packed == null:
+		_assert(false, "[17/Integration] main.tscn loaded")
+		return
+
+	var main: Node = main_packed.instantiate()
+	root.add_child(main)
+	await process_frame
+	await process_frame
+
+	var gs: Node = main.get_node("GameState")
+	var pm: Node = main.get_node("PartyManager")
+	var player: Node = main.get_node("PlayerController")
+	var town_ui: Control = main.get_node("DebugHUD/TownUI") as Control
+	var camp_ui: Control = main.get_node("DebugHUD/CampUI") as Control
+
+	# === A. TownUI (Mode.TOWN) ===
+	town_ui._input(_make_key_event(KEY_ENTER)) # TAVERN_MAIN (3)
+	town_ui._input(_make_key_event(KEY_S))     # 1
+	town_ui._input(_make_key_event(KEY_S))     # 2: 상태
+	town_ui._input(_make_key_event(KEY_ENTER)) # TAVERN_STATUS_SELECT (7)
+	town_ui._input(_make_key_event(KEY_ENTER)) # TAVERN_STATUS_RESULT (8)
+
+	var t_status: StatusPanelUI = town_ui.get_status_panel_ui()
+	var t_standing: Control = town_ui.get_standing_portrait_ui()
+	var t_party_bar: Control = town_ui.get_party_bar_ui()
+	_assert(
+		t_status != null
+		and t_status.visible
+		and t_status.position == Vector2(242.0, 66.0)
+		and t_status.size == Vector2(810.0, 490.0)
+		and t_standing.visible
+		and t_party_bar.visible
+		and t_party_bar.get_slot_frame(0).size == Vector2(188.0, 124.0),
+		"[17/TownUI] Shared StatusPanelUI (242,66 / 810x490) active with StandingPortraitUI & Galleria PartyBarUI intact"
+	)
+
+	# Q/E 페이지 전환 + Page 2 Tab 16종족 토글
+	town_ui._input(_make_key_event(KEY_E))
+	_assert(t_status.get_current_page() == StatusPanelUI.Page.MATRIX, "[17/TownUI] E switches Town StatusPanelUI to Page 2")
+	town_ui._input(_make_key_event(KEY_TAB))
+	_assert(t_status.is_race_expanded(), "[17/TownUI] Tab toggles 16-race 8x2 grid in Town StatusPanelUI")
+	town_ui._input(_make_key_event(KEY_Q))
+	_assert(t_status.get_current_page() == StatusPanelUI.Page.CORE, "[17/TownUI] Q returns Town StatusPanelUI to Page 1")
+
+	# A/D 파티원 전환 -> PartyBarUI / StandingPortraitUI / StatusPanelUI 즉시 동기화
+	var slot_before: int = town_ui.get_selected_party_index()
+	town_ui._input(_make_key_event(KEY_D))
+	var slot_after: int = town_ui.get_selected_party_index()
+	var expected_ch: CharacterData = pm.get_member_at(slot_after)
+	_assert(
+		slot_after != slot_before
+		and t_standing.get_displayed_character() == expected_ch
+		and town_ui.get_status_detail_text().contains(expected_ch.display_name),
+		"[17/TownUI] D switches active party member and syncs StandingPortraitUI + StatusPanelUI"
+	)
+
+	# is_transitioning == true 입력 전면 차단 확인
+	gs.set_transitioning(true)
+	town_ui._input(_make_key_event(KEY_E))
+	town_ui._input(_make_key_event(KEY_D))
+	town_ui._input(_make_key_event(KEY_SPACE))
+	_assert(
+		int(town_ui.get_screen_state()) == 8
+		and t_status.get_current_page() == StatusPanelUI.Page.CORE
+		and town_ui.get_selected_party_index() == slot_after,
+		"[17/TownUI] is_transitioning cleanly blocks Q/E/A/D/Space inputs"
+	)
+	gs.set_transitioning(false)
+
+	# Space -> TAVERN_STATUS_SELECT 복귀 (ui_accept 미오작동)
+	town_ui._input(_make_key_event(KEY_SPACE))
+	_assert(int(town_ui.get_screen_state()) == 7, "[17/TownUI] Space closes StatusPanelUI to TAVERN_STATUS_SELECT")
+
+	# === B. CampUI (Mode.CAMP) ===
+	player.enter_dungeon(MapData.START_FLOOR)
+	await process_frame
+
+	camp_ui._input(_make_key_event(KEY_C))     # CAMP_MAIN (0)
+	camp_ui._input(_make_key_event(KEY_S))     # 1
+	camp_ui._input(_make_key_event(KEY_S))     # 2: 상태/스펠
+	camp_ui._input(_make_key_event(KEY_ENTER)) # CAMP_STATUS_SELECT (2)
+	camp_ui._input(_make_key_event(KEY_ENTER)) # CAMP_STATUS_VIEW (3)
+
+	var c_status: StatusPanelUI = camp_ui.get_status_panel_ui()
+	var c_standing: Control = camp_ui.get_standing_portrait_ui()
+	var c_party_bar: Control = camp_ui.get_party_bar_ui()
+	_assert(
+		c_status != null
+		and c_status.visible
+		and c_status.get_script() == t_status.get_script()
+		and c_status.position == Vector2(242.0, 66.0)
+		and c_status.size == Vector2(810.0, 490.0)
+		and c_standing.visible
+		and c_party_bar.visible,
+		"[17/CampUI] CampUI reuses identical StatusPanelUI script & (242,66 / 810x490) bounds"
+	)
+
+	# CampUI Q/E, Tab, A/D, is_transitioning, Space
+	camp_ui._input(_make_key_event(KEY_E))
+	camp_ui._input(_make_key_event(KEY_TAB))
+	_assert(
+		c_status.get_current_page() == StatusPanelUI.Page.MATRIX and c_status.is_race_expanded(),
+		"[17/CampUI] E and Tab work identically inside CampUI StatusPanelUI"
+	)
+	var c_slot_before: int = camp_ui.get_selected_party_index()
+	camp_ui._input(_make_key_event(KEY_RIGHT))
+	var c_slot_after: int = camp_ui.get_selected_party_index()
+	var c_expected: CharacterData = pm.get_member_at(c_slot_after)
+	_assert(
+		c_slot_after != c_slot_before
+		and c_standing.get_displayed_character() == c_expected
+		and String(c_status.get_snapshot()["identity"]["name"]) == c_expected.display_name,
+		"[17/CampUI] Right arrow switches character and syncs Camp StandingPortraitUI + StatusPanelUI"
+	)
+
+	gs.set_transitioning(true)
+	camp_ui._input(_make_key_event(KEY_Q))
+	camp_ui._input(_make_key_event(KEY_SPACE))
+	_assert(
+		int(camp_ui.get_screen_state()) == 3 and c_status.get_current_page() == StatusPanelUI.Page.MATRIX,
+		"[17/CampUI] is_transitioning blocks CampUI StatusPanelUI inputs cleanly"
+	)
+	gs.set_transitioning(false)
+
+	camp_ui._input(_make_key_event(KEY_SPACE))
+	_assert(int(camp_ui.get_screen_state()) == 2, "[17/CampUI] Space returns cleanly from CAMP_STATUS_VIEW to CAMP_STATUS_SELECT")
+
+	main.queue_free()
+	await process_frame
 
 
 func _find_actor_result(results: Array[Dictionary], actor_id: String) -> Dictionary:

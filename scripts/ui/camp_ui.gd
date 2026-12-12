@@ -48,6 +48,8 @@ var _camp_auto_heal_system: CampAutoHealSystem = CampAutoHealSystem.new()
 var _growth_system: GrowthSystem = GrowthSystem.new()
 var _equipment_system: EquipmentSystem = EquipmentSystem.new()
 var _identify_service: IdentifyService = IdentifyService.new()
+var _skill_engine: SkillModifierEngine = SkillModifierEngine.new()
+var _spell_system: SpellSystem = SpellSystem.new()
 
 var _is_open: bool = false
 var _screen_state: ScreenState = ScreenState.CAMP_MAIN
@@ -81,16 +83,7 @@ var _config_title_label: Label
 var _config_rows: Array[Dictionary] = []
 var _config_footer_label: Label
 
-var _status_view_panel: Panel
-var _status_title_label: Label
-var _status_identity_label: Label
-var _status_hp_life_label: Label
-var _status_stats_header_label: Label
-var _status_stat_labels: Array[Label] = []
-var _status_slots_header_label: Label
-var _status_slots_label: Label
-var _status_spells_header_label: Label
-var _status_spells_label: Label
+var _status_panel_ui: StatusPanelUI
 
 var _inventory_panel: Panel
 var _inv_title_label: Label
@@ -163,11 +156,11 @@ func _input(event: InputEvent) -> void:
 		ScreenState.CAMP_INVENTORY_TARGET:
 			_handle_inventory_target_key(code)
 
-	# 캠프 열림 동안 탐험 이동(WASD)/상호작용(E/Space)/오토맵(M)/캠프(C) 키 유출 완전 차단
+	# 캠프 열림 동안 탐험 이동(WASD)/상호작용(E/Space)/오토맵(M)/캠프(C)/STATUS 단축키(Q/Tab) 유출 완전 차단
 	if code in [
 		KEY_W, KEY_A, KEY_S, KEY_D,
 		KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT,
-		KEY_E, KEY_M, KEY_C, KEY_SPACE, KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE,
+		KEY_Q, KEY_E, KEY_M, KEY_C, KEY_TAB, KEY_SPACE, KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE,
 	]:
 		get_viewport().set_input_as_handled()
 
@@ -242,7 +235,11 @@ func get_heal_config_panel() -> Panel:
 
 
 func get_status_view_panel() -> Panel:
-	return _status_view_panel
+	return _status_panel_ui
+
+
+func get_status_panel_ui() -> StatusPanelUI:
+	return _status_panel_ui
 
 
 func get_inventory_panel() -> Panel:
@@ -281,34 +278,14 @@ func get_fixed_panel_sizes() -> Dictionary:
 		"location_box": _location_panel.size if _location_panel != null else Vector2.ZERO,
 		"left_menu": _left_menu_panel.size if _left_menu_panel != null else Vector2.ZERO,
 		"heal_config": _heal_config_panel.size if _heal_config_panel != null else Vector2.ZERO,
-		"status_view": _status_view_panel.size if _status_view_panel != null else Vector2.ZERO,
+		"status_view": _status_panel_ui.size if _status_panel_ui != null else Vector2.ZERO,
 		"party_bar": _party_bar_ui.size if _party_bar_ui != null else Vector2.ZERO,
 		"standing": _standing_ui.size if _standing_ui != null else Vector2.ZERO,
 	}
 
 
 func get_status_view_text() -> String:
-	var parts: PackedStringArray = PackedStringArray()
-	for lbl: Label in [
-		_status_title_label,
-		_status_identity_label,
-		_status_hp_life_label,
-		_status_stats_header_label,
-	]:
-		if lbl != null and not lbl.text.is_empty():
-			parts.append(lbl.text)
-	for s_lbl: Label in _status_stat_labels:
-		if s_lbl != null and not s_lbl.text.is_empty():
-			parts.append(s_lbl.text)
-	for lbl2: Label in [
-		_status_slots_header_label,
-		_status_slots_label,
-		_status_spells_header_label,
-		_status_spells_label,
-	]:
-		if lbl2 != null and not lbl2.text.is_empty():
-			parts.append(lbl2.text)
-	return "\n".join(parts)
+	return _status_panel_ui.get_visible_text() if _status_panel_ui != null else ""
 
 
 func get_config_view_text() -> String:
@@ -545,71 +522,13 @@ func _build_heal_config_panel() -> void:
 
 
 func _build_status_view_panel() -> void:
-	_status_view_panel = _make_fixed_panel(
-		"CampStatusViewPanel",
-		Vector2(240.0, 84.0),
-		DETAIL_PANEL_SIZE,
-		"panel_box"
-	)
-	_status_view_panel.visible = false
-	_stage_frame.add_child(_status_view_panel)
-
-	_status_title_label = _make_clipped_label(Vector2(20.0, 12.0), Vector2(720.0, 30.0), 20, UIPalette.ACCENT_GOLD)
-	_status_identity_label = _make_clipped_label(Vector2(20.0, 44.0), Vector2(720.0, 24.0), 14, UIPalette.TEXT_PRIMARY)
-	_status_hp_life_label = _make_clipped_label(Vector2(20.0, 70.0), Vector2(720.0, 24.0), 15, UIPalette.STATUS_SUCCESS)
-	_status_view_panel.add_child(_status_title_label)
-	_status_view_panel.add_child(_status_identity_label)
-	_status_view_panel.add_child(_status_hp_life_label)
-
-	var div1: ColorRect = ColorRect.new()
-	div1.position = Vector2(20.0, 100.0)
-	div1.size = Vector2(720.0, 2.0)
-	div1.color = UIPalette.BORDER_STRONG
-	_status_view_panel.add_child(div1)
-
-	_status_stats_header_label = _make_clipped_label(Vector2(20.0, 108.0), Vector2(720.0, 22.0), 14, UIPalette.STATUS_TAG)
-	_status_view_panel.add_child(_status_stats_header_label)
-
-	_status_stat_labels.clear()
-	for i: int in range(CharacterData.STAT_KEYS.size()):
-		var col: int = i % 3
-		var row: int = int(i / 3)
-		var s_lbl: Label = _make_clipped_label(
-			Vector2(20.0 + float(col) * 240.0, 134.0 + float(row) * 26.0),
-			Vector2(230.0, 24.0),
-			14,
-			UIPalette.TEXT_PRIMARY
-		)
-		_status_view_panel.add_child(s_lbl)
-		_status_stat_labels.append(s_lbl)
-
-	var div2: ColorRect = ColorRect.new()
-	div2.position = Vector2(20.0, 192.0)
-	div2.size = Vector2(720.0, 2.0)
-	div2.color = UIPalette.BORDER_STRONG
-	_status_view_panel.add_child(div2)
-
-	_status_slots_header_label = _make_clipped_label(Vector2(20.0, 200.0), Vector2(720.0, 22.0), 14, UIPalette.STATUS_INFO)
-	_status_view_panel.add_child(_status_slots_header_label)
-
-	_status_slots_label = _make_clipped_label(Vector2(20.0, 226.0), Vector2(720.0, 68.0), 13, UIPalette.TEXT_PRIMARY)
-	_status_slots_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_status_slots_label.max_lines_visible = 3
-	_status_view_panel.add_child(_status_slots_label)
-
-	var div3: ColorRect = ColorRect.new()
-	div3.position = Vector2(20.0, 300.0)
-	div3.size = Vector2(720.0, 2.0)
-	div3.color = UIPalette.BORDER_STRONG
-	_status_view_panel.add_child(div3)
-
-	_status_spells_header_label = _make_clipped_label(Vector2(20.0, 308.0), Vector2(720.0, 22.0), 14, UIPalette.ACCENT_GOLD)
-	_status_view_panel.add_child(_status_spells_header_label)
-
-	_status_spells_label = _make_clipped_label(Vector2(20.0, 334.0), Vector2(720.0, 104.0), 13, UIPalette.TEXT_PRIMARY)
-	_status_spells_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_status_spells_label.max_lines_visible = 5
-	_status_view_panel.add_child(_status_spells_label)
+	# SPEC-17: TownUI와 동일한 공용 2-페이지 고정 상태창 (810 x 490, 스탠딩 상위 반투명 레이어)
+	_status_panel_ui = StatusPanelUI.new()
+	_status_panel_ui.name = "CampStatusPanelUI"
+	_status_panel_ui.position = StatusPanelUI.PANEL_POS
+	_status_panel_ui.visible = false
+	_stage_frame.add_child(_status_panel_ui)
+	_status_panel_ui.setup(_get_asset_registry())
 
 
 func _build_inventory_panel() -> void:
@@ -744,6 +663,8 @@ func _handle_status_select_key(code: int) -> void:
 
 
 func _handle_status_view_key(code: int) -> void:
+	if _status_panel_ui != null and _status_panel_ui.handle_key_code(code):
+		return
 	match code:
 		KEY_A, KEY_LEFT:
 			_move_party_cursor(-1)
@@ -805,6 +726,11 @@ func _on_party_slot_clicked(slot_index: int) -> void:
 	if _screen_state == ScreenState.CAMP_STATUS_SELECT:
 		_selected_party_idx = slot_index
 		_set_screen_state(ScreenState.CAMP_STATUS_VIEW)
+	elif _screen_state == ScreenState.CAMP_STATUS_VIEW:
+		_selected_party_idx = slot_index
+		_refresh_standing_panel()
+		_refresh_party_bar()
+		_refresh_status_view()
 	elif _screen_state == ScreenState.CAMP_INVENTORY_TARGET:
 		_selected_party_idx = slot_index
 		_execute_camp_inventory_item()
@@ -871,13 +797,16 @@ func _adjust_config_row(row_idx: int, delta: int) -> void:
 ## =========================================================
 
 func _set_screen_state(new_state: ScreenState) -> void:
+	var prev_state: ScreenState = _screen_state
 	_screen_state = new_state
 	_left_menu_panel.visible = (_screen_state == ScreenState.CAMP_MAIN)
 	_select_prompt_panel.visible = (_screen_state in [ScreenState.CAMP_STATUS_SELECT, ScreenState.CAMP_INVENTORY_TARGET])
 	_heal_config_panel.visible = (_screen_state == ScreenState.CAMP_HEAL_CONFIG)
-	_status_view_panel.visible = (_screen_state == ScreenState.CAMP_STATUS_VIEW)
+	_status_panel_ui.visible = (_screen_state == ScreenState.CAMP_STATUS_VIEW)
 	_inventory_panel.visible = (_screen_state == ScreenState.CAMP_INVENTORY)
 	_standing_ui.visible = (_screen_state in [ScreenState.CAMP_STATUS_SELECT, ScreenState.CAMP_STATUS_VIEW, ScreenState.CAMP_INVENTORY_TARGET])
+	if _screen_state == ScreenState.CAMP_STATUS_VIEW and prev_state != ScreenState.CAMP_STATUS_VIEW and _status_panel_ui != null:
+		_status_panel_ui.reset_view_state()
 	_refresh_all()
 
 
@@ -1022,74 +951,13 @@ func _refresh_heal_config_view() -> void:
 
 
 func _refresh_status_view() -> void:
-	if _status_view_panel == null:
+	if _status_panel_ui == null:
 		return
 	var ch: CharacterData = _get_focused_party_member()
 	if ch == null:
 		return
-
-	var db: DataDB = _get_data_db()
-	var race_name: String = _resolve_race_name(ch.race_id, db)
-	var cls_name: String = _resolve_class_name(ch.class_id, db)
-	var life_text: String = LocalizationManager.t("UI_STATUS_ALIVE" if ch.is_alive() else "UI_STATUS_DEAD")
-	var next_exp: int = _growth_system.get_required_exp_for_level(ch.level + 1, ch.race_id, ch.class_id, db)
-
-	_status_title_label.text = LocalizationManager.t("UI_CAMP_STATUS_TITLE", {"name": ch.display_name})
-	_status_identity_label.text = "%s / %s  |  Lv.%d  (EXP %d / %d, BP %d)" % [
-		race_name,
-		cls_name,
-		ch.level,
-		ch.exp,
-		next_exp,
-		ch.unspent_bp,
-	]
-	_status_hp_life_label.text = LocalizationManager.t("UI_PM_STATUS_HP_LIFE", {
-		"hp": ch.chp,
-		"mhp": ch.mhp,
-		"life": life_text,
-	})
-	_status_stats_header_label.text = LocalizationManager.t("UI_PM_STATUS_STATS_HEADER")
-	_status_slots_header_label.text = LocalizationManager.t("UI_PM_STATUS_SPELLS_HEADER")
-	_status_spells_header_label.text = LocalizationManager.t("UI_SPELL_LEARNED_HEADER")
-
-	for i: int in range(mini(CharacterData.STAT_KEYS.size(), _status_stat_labels.size())):
-		var stat_id: String = CharacterData.STAT_KEYS[i]
-		_status_stat_labels[i].text = "%s: %d / %d" % [stat_id.to_upper(), ch.get_stat(stat_id), ch.get_stat_cap(stat_id, db)]
-
-	# 계통별 1~7단계 spell_slots (current / max)
-	if ch.spell_slots.is_empty():
-		_status_slots_label.text = LocalizationManager.t("UI_PM_NONE")
-	else:
-		var slot_lines: PackedStringArray = PackedStringArray()
-		var keys: Array = ch.spell_slots.keys()
-		keys.sort()
-		for sk_raw: Variant in keys:
-			var sc_id: String = String(sk_raw)
-			var sc_name: String = _resolve_school_name(sc_id, db)
-			var tier_parts: PackedStringArray = PackedStringArray()
-			for tier: int in range(1, CharacterData.MAX_SPELL_TIER + 1):
-				var sl: Dictionary = ch.get_spell_slot(sc_id, tier)
-				tier_parts.append("T%d:%d/%d" % [tier, int(sl.get("current", 0)), int(sl.get("max", 0))])
-			slot_lines.append("[%s] %s" % [sc_name, "  ".join(tier_parts)])
-		_status_slots_label.text = "\n".join(slot_lines)
-
-	# 습득 주문(learned_spells) 목록
-	if ch.learned_spells.is_empty():
-		_status_spells_label.text = LocalizationManager.t("UI_SPELL_NONE_LEARNED")
-	else:
-		var sp_lines: PackedStringArray = PackedStringArray()
-		for sp_id: String in ch.learned_spells:
-			if db != null and db.is_loaded():
-				var sp_def: Dictionary = db.get_spell(sp_id)
-				if not sp_def.is_empty():
-					var sp_name: String = LocalizationManager.t(String(sp_def.get("name_key", sp_id)))
-					var sp_desc: String = LocalizationManager.t(String(sp_def.get("desc_key", "")))
-					var t_num: int = int(sp_def.get("tier", 1))
-					var forget_tag: String = " " + LocalizationManager.t("UI_SPELL_FORGETS_TAG") if bool(sp_def.get("forgets_on_use", false)) else ""
-					sp_lines.append("[T%d] %s%s — %s" % [t_num, sp_name, forget_tag, sp_desc])
-					continue
-			sp_lines.append("- %s" % sp_id)
-		_status_spells_label.text = "\n".join(sp_lines)
+	_status_panel_ui.setup(_get_asset_registry())
+	_status_panel_ui.set_character(ch, _get_data_db(), _equipment_system, _skill_engine, _spell_system)
 
 
 func _refresh_inventory_view() -> void:

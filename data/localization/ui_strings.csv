@@ -235,7 +235,7 @@ UI_CAMP_MENU_CLOSE,닫기,Close
 UI_CAMP_HINT_MAIN,W/S: 메뉴 선택 | Enter: 확정 | Space: 탐험 복귀,W/S: Select | Enter: Confirm | Space: Resume Explore
 UI_CAMP_HINT_CONFIG,W/S: 항목 이동 | A/D: 수치 변경 | Space: 뒤로,W/S: Row | A/D: Adjust | Space: Back
 UI_CAMP_HINT_STATUS_SELECT,A/D: 파티원 선택 | Enter: 상세 열람 | Space: 뒤로,A/D: Select Member | Enter: Inspect | Space: Back
-UI_CAMP_HINT_STATUS_VIEW,A/D: 파티원 전환 | Space: 목록 복귀,A/D: Switch Member | Space: Back
+UI_CAMP_HINT_STATUS_VIEW,Q/E: 페이지 | A/D: 파티원 | Tab: 16종족 | Space: 뒤로,Q/E: Page | A/D: Member | Tab: 16 Races | Space: Back
 UI_CAMP_SELECT_PROMPT,상태와 보유 스펠을 확인할 파티원을 선택하세요.,Select a party member to inspect status and spells.
 UI_CAMP_CONFIG_TITLE,자동 회복 설정,Auto-Heal Settings
 UI_CAMP_CONFIG_THRESHOLD,회복 발동 HP 임계치,Heal HP Threshold
@@ -336,3 +336,69 @@ COMBAT_LOG_RES_STEAL_FAIL,훔치기 실패,Steal Failed
 COMBAT_LOG_RES_FLEE_OK,도주 성공,Escaped
 COMBAT_LOG_RES_FLEE_FAIL,도주 실패,Escape Failed
 COMBAT_LOG_DEATH_SUFFIX,{targets} 사망,{targets} Defeated
+UI_STATUS_TAB_CORE,[1] 기본 · 6축 · 스펠 스톡 · 스킬,[1] Core · Stats · Spells · Skills
+UI_STATUS_TAB_MATRIX,[2] 공방 대칭표 · 종족 특효,[2] Combat Matrix · Race Slayer
+UI_STATUS_HINT_TAB,[Q/E] 탭 전환,[Q/E] Switch Tab
+UI_STATUS_IDENTITY_LINE,종족 {race} · 직업 {class_name} · 성향 {alignment} · 성별 {gender},Race {race} · Class {class_name} · Align {alignment} · Gender {gender}
+UI_STATUS_COND_HEALTHY,정상,Healthy
+UI_STATUS_COND_DEAD,사망,Dead
+UI_STAT_STR,STR,STR
+UI_STAT_INT,INT,INT
+UI_STAT_PIE,PIE,PIE
+UI_STAT_VIT,VIT,VIT
+UI_STAT_AGI,AGI,AGI
+UI_STAT_LUK,LUK,LUK
+UI_STATUS_SEC_STATS,6축 기본 능력치,Core Attributes
+UI_STATUS_SEC_SPELL_STOCKS,계열별 스펠 티어 스톡 (1~7티어),Spell Tier Stocks (Tier 1–7)
+UI_STATUS_SEC_SKILLS,보유 스킬,Owned Skills
+UI_STATUS_SKILLS_EMPTY,보유 스킬 없음,No Skills
+UI_STATUS_SKILL_ACTIVE,액티브,ACTIVE
+UI_STATUS_SKILL_REACTION,리액션,REACT
+UI_STATUS_SKILL_PASSIVE,패시브,PASSIVE
+UI_STATUS_RECOVERY_STATUS,상태 회복률 {pct}%,Status Recovery {pct}%
+UI_STATUS_RECOVERY_TURN_HP,턴당 HP 회복 +{amount} HP,Turn Regen +{amount} HP
+UI_STATUS_SEC_ELEMENTS,5대 속성 공방 대칭,Elemental Offense / Defense
+UI_STATUS_COL_ELEMENT,속성,Element
+UI_STATUS_COL_ATK,공격 ATK,Offense ATK
+UI_STATUS_COL_DEF,방어 DEF,Defense DEF
+UI_STATUS_SEC_SPELL_RESIST,스펠 학파 내성,Spell School Resistance
+UI_STATUS_SEC_STATUS_MATRIX,9대 상태이상 공방 대칭,Status Inflict / Resist
+UI_STATUS_COL_AILMENT,상태이상,Ailment
+UI_STATUS_COL_INFLICT,부여(주/보),Inflict (M/S)
+UI_STATUS_COL_RESIST,저항,Resist
+UI_STATUS_SEC_RACE_SUMMARY,종족 공격 배율 (유효 요약),Race Multipliers (Active)
+UI_STATUS_SEC_RACE_ALL,종족 공격 배율 (전체 16종족),Race Multipliers (All 16)
+UI_STATUS_RACE_TOGGLE_ALL,[Tab] 16종족 전체 펼치기,[Tab] Show All 16
+UI_STATUS_RACE_TOGGLE_SUMMARY,[Tab] 요약 보기,[Tab] Summary
+UI_STATUS_RACE_ALL_NORMAL,전 종족 기본 배율 (×1.0),Standard vs. All Races (×1.0)
+UI_STATUS_RACE_NULLIFY,무효,NULL
+UI_ELEM_FIRE,화염,Fire
+UI_ELEM_WATER,수속,Water
+UI_ELEM_THUNDER,뇌속,Thunder
+UI_ELEM_HOLY,신성,Holy
+UI_ELEM_DARK,암흑,Dark
+UI_STATUS_AIL_SLEEP,수면,Sleep
+UI_STATUS_AIL_POISON,독,Poison
+UI_STATUS_AIL_PARALYZE,마비,Paralysis
+UI_STATUS_AIL_SILENCE,침묵,Silence
+UI_STATUS_AIL_CONFUSE,혼란,Confusion
+UI_STATUS_AIL_CHARM,매혹,Charm
+UI_STATUS_AIL_PETRIFY,석화,Petrify
+UI_STATUS_AIL_BEHEAD,목베기,Behead
+UI_STATUS_AIL_DRAIN,드레인,Drain
+UI_MONSTER_RACE_FIGHTER,전사계,Fighter
+UI_MONSTER_RACE_MAGE,마법계,Mage
+UI_MONSTER_RACE_CLERIC,승려계,Cleric
+UI_MONSTER_RACE_THIEF,도적계,Thief
+UI_MONSTER_RACE_UNDEAD,언데드,Undead
+UI_MONSTER_RACE_GHOST,영체,Ghost
+UI_MONSTER_RACE_DEVIL,악마,Devil
+UI_MONSTER_RACE_DRAGON,용족,Dragon
+UI_MONSTER_RACE_BEAST,야수,Beast
+UI_MONSTER_RACE_ANIMAL,동물,Animal
+UI_MONSTER_RACE_INSECT,곤충,Insect
+UI_MONSTER_RACE_GIANT,거인,Giant
+UI_MONSTER_RACE_ELEMENTAL,정령,Elemental
+UI_MONSTER_RACE_CHIMERIC,키메라,Chimeric
+UI_MONSTER_RACE_MYTHICAL,환수,Mythical
+UI_MONSTER_RACE_GOD,신격,God
