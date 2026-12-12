@@ -28,34 +28,33 @@ extends Control
 		_update_standing_layout()
 
 const BATTLE_BG_DIR: String = "res://assets/backgrounds"
-const FALLBACK_BATTLE_BG_COLOR: Color = Color(0.06, 0.05, 0.08, 1.0)
+const FALLBACK_BATTLE_BG_COLOR: Color = UIPalette.BG_DIM
 const BASE_VFX_SCENE: PackedScene = preload("res://scenes/vfx/base_vfx.tscn")
 const VFX_CANVAS_LAYER_INDEX: int = 2
 const COMBAT_HUD_CANVAS_LAYER_INDEX: int = 10
 
-const PANEL_BG: Color = Color(0.05, 0.06, 0.10, 0.88)
-const PANEL_BG_SOFT: Color = Color(0.06, 0.07, 0.11, 0.72)
-const PANEL_BORDER_NORMAL: Color = Color(0.46, 0.50, 0.60, 0.92)
-const PANEL_BORDER_ACTIVE: Color = Color(1.0, 0.85, 0.30, 1.0)
-const PANEL_BORDER_TARGET: Color = Color(1.0, 0.48, 0.34, 1.0)
-const PANEL_BORDER_HEAL: Color = Color(0.34, 0.96, 0.58, 1.0)
-const PANEL_BORDER_DEAD: Color = Color(0.42, 0.20, 0.22, 0.85)
-const HP_FILL_HIGH: Color = Color(0.28, 0.78, 0.42, 1.0)
-const HP_FILL_MID: Color = Color(0.92, 0.76, 0.24, 1.0)
-const HP_FILL_LOW: Color = Color(0.88, 0.28, 0.26, 1.0)
-const HP_BG_COLOR: Color = Color(0.10, 0.11, 0.15, 0.95)
+const PANEL_BG: Color = Color(UIPalette.SURFACE_MAIN.r, UIPalette.SURFACE_MAIN.g, UIPalette.SURFACE_MAIN.b, UIPalette.PANEL_MAIN_ALPHA)
+const PANEL_BG_SOFT: Color = Color(UIPalette.SURFACE_MAIN.r, UIPalette.SURFACE_MAIN.g, UIPalette.SURFACE_MAIN.b, 0.72)
+const PANEL_BORDER_NORMAL: Color = UIPalette.BORDER_STRONG
+const PANEL_BORDER_ACTIVE: Color = UIPalette.ACCENT_GOLD
+const PANEL_BORDER_TARGET: Color = UIPalette.ACCENT_ORANGE
+const PANEL_BORDER_HEAL: Color = UIPalette.STATUS_SUCCESS
+const PANEL_BORDER_DEAD: Color = UIPalette.STATUS_DANGER
+const HP_FILL_HIGH: Color = UIPalette.STATUS_SUCCESS
+const HP_FILL_MID: Color = UIPalette.ACCENT_GOLD
+const HP_FILL_LOW: Color = UIPalette.STATUS_DANGER
+const HP_BG_COLOR: Color = UIPalette.SURFACE_SUB
 
+# SPEC-12 / SPEC-16: Streamlined top-level combat character commands (Skill & Spell separated per SPEC-12).
+# Cancel (Space), Repeat (R), Auto-Attack (T) are remappable InputMap actions.
+# Hide & Steal are shown strictly inside the Skill submenu when owned by the actor.
 const CMD_TEXT_KEYS: Array[String] = [
 	"UI_CMD_ATTACK",
 	"UI_CMD_SKILL",
+	"UI_CMD_SPELL",
+	"UI_CMD_ITEM",
 	"UI_CMD_DEFEND",
 	"UI_CMD_FLEE",
-	"UI_CMD_CANCEL",
-	"UI_CMD_HIDE",
-	"UI_CMD_STEAL",
-	"UI_CMD_REPEAT",
-	"UI_CMD_AUTO_ATTACK",
-	"UI_CMD_ITEM",
 ]
 
 enum InputSubMode {
@@ -64,6 +63,7 @@ enum InputSubMode {
 	ENEMY_TARGETING,
 	ALLY_TARGETING,
 	ITEM_SELECT,
+	SPELL_SELECT,
 }
 
 var _input_sub_mode: InputSubMode = InputSubMode.COMMAND
@@ -75,6 +75,7 @@ var _selected_skill_index: int = 0
 var _pending_data_skill: Dictionary = {}
 var _pending_spell: Dictionary = {}
 var _pending_item_entry: Dictionary = {}
+var _pending_special_cmd: String = "" # "ambush" / "steal" when initiated from SKILL_SELECT
 var _pending_enemy_action: CombatManager.ActionType = CombatManager.ActionType.ATTACK
 var _identify_service: IdentifyService = IdentifyService.new()
 
@@ -96,19 +97,19 @@ var _standing_ui: StandingPortraitUI
 var _top_left_actor_panel: PanelContainer
 var _actor_name_label: Label
 
-# 좌측 세로 커맨드 버튼 스택 (COMMAND 전용)
+# 좌측 세로 커맨드 버튼 스택 (COMMAND 전용 — SPEC-12 스킬/주문 분리 포함 6종 캐릭터 액션)
 var _command_panel: PanelContainer
 var _attack_btn: Button
 var _skill_btn: Button
+var _spell_btn: Button
+var _item_btn: Button
 var _defend_btn: Button
 var _flee_btn: Button
-var _cancel_btn: Button
-var _hide_ambush_btn: Button
-var _steal_btn: Button
-var _repeat_btn: Button
-var _auto_attack_btn: Button
-var _item_btn: Button
 var _command_buttons: Array[Button] = []
+
+# 좌측 하단 동적 단축키 힌트 스트립 (INPUT_PHASE / COMMAND 전용)
+var _shortcut_hint_label: RichTextLabel
+var _shortcut_hint_plain: String = ""
 
 # 좌측 스킬 선택 서브 메뉴 (SKILL_SELECT 전용)
 var _skill_panel: PanelContainer
@@ -120,7 +121,6 @@ var _skill_entries: Array[Dictionary] = []
 
 # 상단 우측 대상 이름 (ENEMY_TARGETING / ALLY_TARGETING 전용)
 var _top_right_target_panel: PanelContainer
-var _top_right_target_style: StyleBoxFlat
 var _target_name_label: Label
 
 # 상단 좌측 간략 배틀 로그창 (EXECUTE_PHASE / ENDING 전용)
@@ -151,6 +151,7 @@ var _vfx_spawn_history: Array[Dictionary] = []
 
 
 func _ready() -> void:
+	CombatInputActions.ensure_default_actions()
 	visible = false
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_build_layout()
@@ -160,6 +161,7 @@ func _ready() -> void:
 		resized.connect(_update_standing_layout)
 	_update_standing_layout()
 	_refresh_party_cards()
+	_refresh_shortcut_hint()
 
 
 func _notification(what: int) -> void:
@@ -211,6 +213,14 @@ func get_skill_entries() -> Array[Dictionary]:
 	return _skill_entries
 
 
+func get_skill_button() -> Button:
+	return _skill_btn
+
+
+func get_spell_button() -> Button:
+	return _spell_btn
+
+
 func get_item_button() -> Button:
 	return _item_btn
 
@@ -219,10 +229,38 @@ func get_input_sub_mode() -> InputSubMode:
 	return _input_sub_mode
 
 
+func get_battle_log_panel() -> PanelContainer:
+	return _battle_log_panel
+
+
+func get_battle_log_line_labels() -> Array[Label]:
+	var out: Array[Label] = []
+	if _battle_log_vbox == null:
+		return out
+	for child: Node in _battle_log_vbox.get_children():
+		if child is Label:
+			out.append(child as Label)
+	return out
+
+
+func get_command_panel() -> PanelContainer:
+	return _command_panel
+
+
+func get_shortcut_hint_text() -> String:
+	return _shortcut_hint_plain
+
+
+func is_shortcut_hint_visible() -> bool:
+	return _shortcut_hint_label != null and _shortcut_hint_label.visible
+
+
 func _input(event: InputEvent) -> void:
 	if not visible or combat_manager == null:
 		return
 	if _is_transition_locked():
+		return
+	if _is_blocking_overlay_open():
 		return
 	if game_state != null and game_state.current_mode != GameState.Mode.COMBAT:
 		return
@@ -233,10 +271,35 @@ func _input(event: InputEvent) -> void:
 	if not key_ev.pressed or key_ev.echo:
 		return
 
-	# 조우 배너 / 실행 / 종료 단계에서는 사용자 입력을 일절 받지 않고 소비
+	# 조우 배너 / 실행 / 종료 단계에서는 모든 전투 입력(R/T/Space 포함)을 일절 처리하지 않고 차단
 	if combat_manager.phase != CombatManager.Phase.INPUT_PHASE:
 		if _is_ui_control_key(key_ev.physical_keycode):
 			get_viewport().set_input_as_handled()
+		return
+
+	# SPEC-16 Section 4.2 & 4.3: Remappable combat_cancel (Space) + Escape fallback
+	var is_cancel: bool = (
+		CombatInputActions.is_action_just_pressed(event, CombatInputActions.ACTION_CANCEL)
+		or key_ev.physical_keycode == KEY_ESCAPE
+	)
+
+	# SPEC-16 Section 4.3: combat_repeat (R) & combat_auto_attack (T) strictly guarded to COMMAND top-level ONLY
+	var is_repeat: bool = CombatInputActions.is_action_just_pressed(event, CombatInputActions.ACTION_REPEAT)
+	var is_auto_attack: bool = CombatInputActions.is_action_just_pressed(event, CombatInputActions.ACTION_AUTO_ATTACK)
+
+	if is_repeat or is_auto_attack:
+		if _input_sub_mode != InputSubMode.COMMAND:
+			return
+		if is_repeat:
+			_on_repeat_pressed()
+		else:
+			_on_auto_attack_pressed()
+		get_viewport().set_input_as_handled()
+		return
+
+	if is_cancel:
+		_on_cancel_pressed()
+		get_viewport().set_input_as_handled()
 		return
 
 	match _input_sub_mode:
@@ -250,14 +313,6 @@ func _input(event: InputEvent) -> void:
 					get_viewport().set_input_as_handled()
 				KEY_ENTER, KEY_KP_ENTER:
 					_try_select_enemy_target(_selected_target_index)
-					get_viewport().set_input_as_handled()
-				KEY_SPACE, KEY_ESCAPE:
-					if not _pending_item_entry.is_empty():
-						_set_input_sub_mode(InputSubMode.ITEM_SELECT)
-					elif not _pending_data_skill.is_empty() or not _pending_spell.is_empty():
-						_set_input_sub_mode(InputSubMode.SKILL_SELECT)
-					else:
-						_set_input_sub_mode(InputSubMode.COMMAND)
 					get_viewport().set_input_as_handled()
 				KEY_1, KEY_KP_1:
 					_try_select_enemy_target(0)
@@ -279,12 +334,6 @@ func _input(event: InputEvent) -> void:
 				KEY_ENTER, KEY_KP_ENTER:
 					_try_select_ally_target(_selected_ally_target_index)
 					get_viewport().set_input_as_handled()
-				KEY_SPACE, KEY_ESCAPE:
-					if not _pending_item_entry.is_empty():
-						_set_input_sub_mode(InputSubMode.ITEM_SELECT)
-					else:
-						_set_input_sub_mode(InputSubMode.SKILL_SELECT)
-					get_viewport().set_input_as_handled()
 				KEY_1, KEY_KP_1:
 					_try_select_ally_target(0)
 					get_viewport().set_input_as_handled()
@@ -303,7 +352,7 @@ func _input(event: InputEvent) -> void:
 				KEY_6, KEY_KP_6:
 					_try_select_ally_target(5)
 					get_viewport().set_input_as_handled()
-		InputSubMode.SKILL_SELECT, InputSubMode.ITEM_SELECT:
+		InputSubMode.SKILL_SELECT, InputSubMode.SPELL_SELECT, InputSubMode.ITEM_SELECT:
 			match key_ev.physical_keycode:
 				KEY_UP, KEY_LEFT, KEY_W, KEY_A:
 					_move_skill_cursor(-1)
@@ -313,12 +362,6 @@ func _input(event: InputEvent) -> void:
 					get_viewport().set_input_as_handled()
 				KEY_ENTER, KEY_KP_ENTER:
 					_activate_selected_skill()
-					get_viewport().set_input_as_handled()
-				KEY_SPACE, KEY_ESCAPE:
-					_pending_data_skill = {}
-					_pending_spell = {}
-					_pending_item_entry = {}
-					_set_input_sub_mode(InputSubMode.COMMAND)
 					get_viewport().set_input_as_handled()
 		_:
 			match key_ev.physical_keycode:
@@ -331,16 +374,35 @@ func _input(event: InputEvent) -> void:
 				KEY_ENTER, KEY_KP_ENTER:
 					_activate_selected_command()
 					get_viewport().set_input_as_handled()
-				KEY_SPACE, KEY_ESCAPE:
-					if combat_manager.can_cancel_command():
-						combat_manager.cancel_previous_command()
-					get_viewport().set_input_as_handled()
+
+
+func _is_blocking_overlay_open() -> bool:
+	var hud_parent: Node = get_parent()
+	var main_root: Node = hud_parent.get_parent() if hud_parent != null else null
+	if main_root != null:
+		var dlg: Node = main_root.get_node_or_null("DialogUI")
+		if dlg != null:
+			if dlg.has_method("is_open") and bool(dlg.call("is_open")):
+				return true
+			if dlg is CanvasLayer and (dlg as CanvasLayer).visible:
+				return true
+		var town_node: Node = main_root.get_node_or_null("DebugHUD/TownUI")
+		if town_node != null and town_node.has_method("get_modal_popup"):
+			var t_mp: Variant = town_node.call("get_modal_popup")
+			if t_mp != null and t_mp.has_method("is_open") and bool(t_mp.call("is_open")):
+				return true
+		var camp_node: Node = main_root.get_node_or_null("DebugHUD/CampUI")
+		if camp_node != null and camp_node.has_method("get_modal_popup"):
+			var c_mp: Variant = camp_node.call("get_modal_popup")
+			if c_mp != null and c_mp.has_method("is_open") and bool(c_mp.call("is_open")):
+				return true
+	return false
 
 
 func _is_ui_control_key(keycode: int) -> bool:
 	return keycode in [
 		KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN,
-		KEY_W, KEY_A, KEY_S, KEY_D, KEY_E, KEY_M,
+		KEY_W, KEY_A, KEY_S, KEY_D, KEY_E, KEY_M, KEY_R, KEY_T,
 		KEY_ENTER, KEY_KP_ENTER, KEY_SPACE, KEY_ESCAPE,
 		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6,
 		KEY_KP_1, KEY_KP_2, KEY_KP_3, KEY_KP_4, KEY_KP_5, KEY_KP_6,
@@ -476,54 +538,48 @@ func _build_layout() -> void:
 	_combat_hud_layer.add_child(_combat_hud_root)
 
 	# 1-D. 상단 좌측 행동 캐릭터 이름 박스 (COMMAND / TARGETING)
+	var reg: AssetRegistry = _get_asset_registry()
 	_top_left_actor_panel = PanelContainer.new()
 	_top_left_actor_panel.name = "TopLeftActorPanel"
 	_top_left_actor_panel.anchor_left = 0.0
 	_top_left_actor_panel.anchor_top = 0.0
 	_top_left_actor_panel.offset_left = 20.0
 	_top_left_actor_panel.offset_top = 18.0
-	_top_left_actor_panel.offset_right = 224.0
+	_top_left_actor_panel.offset_right = 240.0
 	_top_left_actor_panel.offset_bottom = 64.0
-	_top_left_actor_panel.add_theme_stylebox_override("panel", _make_panel_style(PANEL_BORDER_ACTIVE, PANEL_BG))
+	_top_left_actor_panel.add_theme_stylebox_override("panel", UIStyleKit.get_panel_style("panel_box_compact", "", reg))
 	_top_left_actor_panel.visible = false
 	_combat_hud_root.add_child(_top_left_actor_panel)
 
 	var actor_margin: MarginContainer = MarginContainer.new()
-	actor_margin.add_theme_constant_override("margin_left", 14)
-	actor_margin.add_theme_constant_override("margin_right", 14)
-	actor_margin.add_theme_constant_override("margin_top", 6)
-	actor_margin.add_theme_constant_override("margin_bottom", 6)
+	actor_margin.add_theme_constant_override("margin_left", 4)
+	actor_margin.add_theme_constant_override("margin_right", 4)
+	actor_margin.add_theme_constant_override("margin_top", 0)
+	actor_margin.add_theme_constant_override("margin_bottom", 0)
 	_top_left_actor_panel.add_child(actor_margin)
 
 	_actor_name_label = Label.new()
 	_actor_name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_actor_name_label.add_theme_font_size_override("font_size", 20)
-	_actor_name_label.add_theme_color_override("font_color", Color(0.98, 0.96, 0.88))
+	_actor_name_label.add_theme_color_override("font_color", UIPalette.ACCENT_GOLD)
 	actor_margin.add_child(_actor_name_label)
 
-	# 1-E. 좌측 세로 1열 커맨드 버튼 스택 (COMMAND 전용, 캐릭터 이름 바로 아래)
+	# 1-E. 좌측 세로 1열 커맨드 버튼 스택 (SPEC-12 스킬/주문 분리 + SPEC-16 캐릭터 액션 전용)
 	_command_panel = PanelContainer.new()
 	_command_panel.name = "CommandPanel"
 	_command_panel.anchor_left = 0.0
 	_command_panel.anchor_top = 0.0
 	_command_panel.offset_left = 20.0
 	_command_panel.offset_top = 72.0
-	_command_panel.offset_right = 236.0
-	_command_panel.offset_bottom = 486.0
-	_command_panel.add_theme_stylebox_override("panel", _make_panel_style(PANEL_BORDER_NORMAL, PANEL_BG))
+	_command_panel.offset_right = 264.0
+	_command_panel.offset_bottom = 412.0
+	_command_panel.add_theme_stylebox_override("panel", UIStyleKit.get_panel_style("panel_box", "", reg))
 	_command_panel.visible = false
 	_combat_hud_root.add_child(_command_panel)
 
-	var cmd_margin: MarginContainer = MarginContainer.new()
-	cmd_margin.add_theme_constant_override("margin_left", 10)
-	cmd_margin.add_theme_constant_override("margin_right", 10)
-	cmd_margin.add_theme_constant_override("margin_top", 10)
-	cmd_margin.add_theme_constant_override("margin_bottom", 10)
-	_command_panel.add_child(cmd_margin)
-
 	var cmd_vbox: VBoxContainer = VBoxContainer.new()
-	cmd_vbox.add_theme_constant_override("separation", 5)
-	cmd_margin.add_child(cmd_vbox)
+	cmd_vbox.add_theme_constant_override("separation", 8)
+	_command_panel.add_child(cmd_vbox)
 
 	_attack_btn = _create_cmd_button(LocalizationManager.t("UI_CMD_ATTACK"), 0)
 	_attack_btn.pressed.connect(_on_attack_pressed)
@@ -533,80 +589,72 @@ func _build_layout() -> void:
 	_skill_btn.pressed.connect(_on_skill_pressed)
 	cmd_vbox.add_child(_skill_btn)
 
-	_defend_btn = _create_cmd_button(LocalizationManager.t("UI_CMD_DEFEND"), 2)
+	_spell_btn = _create_cmd_button(LocalizationManager.t("UI_CMD_SPELL"), 2)
+	_spell_btn.pressed.connect(_on_spell_pressed)
+	cmd_vbox.add_child(_spell_btn)
+
+	_item_btn = _create_cmd_button(LocalizationManager.t("UI_CMD_ITEM"), 3)
+	_item_btn.pressed.connect(_on_item_pressed)
+	cmd_vbox.add_child(_item_btn)
+
+	_defend_btn = _create_cmd_button(LocalizationManager.t("UI_CMD_DEFEND"), 4)
 	_defend_btn.pressed.connect(_on_defend_pressed)
 	cmd_vbox.add_child(_defend_btn)
 
-	_flee_btn = _create_cmd_button(LocalizationManager.t("UI_CMD_FLEE"), 3)
+	_flee_btn = _create_cmd_button(LocalizationManager.t("UI_CMD_FLEE"), 5)
 	_flee_btn.pressed.connect(_on_flee_pressed)
 	cmd_vbox.add_child(_flee_btn)
-
-	_cancel_btn = _create_cmd_button(LocalizationManager.t("UI_CMD_CANCEL"), 4)
-	_cancel_btn.pressed.connect(_on_cancel_pressed)
-	cmd_vbox.add_child(_cancel_btn)
-
-	_hide_ambush_btn = _create_cmd_button(LocalizationManager.t("UI_CMD_HIDE"), 5)
-	_hide_ambush_btn.pressed.connect(_on_hide_or_ambush_pressed)
-	cmd_vbox.add_child(_hide_ambush_btn)
-
-	_steal_btn = _create_cmd_button(LocalizationManager.t("UI_CMD_STEAL"), 6)
-	_steal_btn.pressed.connect(_on_steal_pressed)
-	cmd_vbox.add_child(_steal_btn)
-
-	_repeat_btn = _create_cmd_button(LocalizationManager.t("UI_CMD_REPEAT"), 7)
-	_repeat_btn.pressed.connect(_on_repeat_pressed)
-	cmd_vbox.add_child(_repeat_btn)
-
-	_auto_attack_btn = _create_cmd_button(LocalizationManager.t("UI_CMD_AUTO_ATTACK"), 8)
-	_auto_attack_btn.pressed.connect(_on_auto_attack_pressed)
-	cmd_vbox.add_child(_auto_attack_btn)
-
-	_item_btn = _create_cmd_button(LocalizationManager.t("UI_CMD_ITEM"), 9)
-	_item_btn.pressed.connect(_on_item_pressed)
-	cmd_vbox.add_child(_item_btn)
 
 	_command_buttons = [
 		_attack_btn,
 		_skill_btn,
+		_spell_btn,
+		_item_btn,
 		_defend_btn,
 		_flee_btn,
-		_cancel_btn,
-		_hide_ambush_btn,
-		_steal_btn,
-		_repeat_btn,
-		_auto_attack_btn,
-		_item_btn,
 	]
 
-	# 1-E2. 좌측 스킬 선택 서브 메뉴 (SKILL_SELECT 전용, 커맨드 영역 대체)
+	# 1-E1. 좌측 하단 동적 단축키 힌트 스트립 (INPUT_PHASE / COMMAND 전용, 비대화형)
+	_shortcut_hint_label = RichTextLabel.new()
+	_shortcut_hint_label.name = "CombatShortcutHint"
+	_shortcut_hint_label.anchor_left = 0.0
+	_shortcut_hint_label.anchor_top = 1.0
+	_shortcut_hint_label.anchor_bottom = 1.0
+	_shortcut_hint_label.offset_left = 24.0
+	_shortcut_hint_label.offset_right = 560.0
+	_shortcut_hint_label.offset_top = -168.0
+	_shortcut_hint_label.offset_bottom = -142.0
+	_shortcut_hint_label.bbcode_enabled = true
+	_shortcut_hint_label.scroll_active = false
+	_shortcut_hint_label.fit_content = false
+	_shortcut_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_shortcut_hint_label.add_theme_font_size_override("normal_font_size", 14)
+	_shortcut_hint_label.add_theme_color_override("default_color", UIPalette.TEXT_MUTED)
+	_shortcut_hint_label.visible = false
+	_combat_hud_root.add_child(_shortcut_hint_label)
+
+	# 1-E2. 좌측 스킬 선택 서브 메뉴 (SKILL_SELECT / ITEM_SELECT 전용, 커맨드 영역 대체)
 	_skill_panel = PanelContainer.new()
 	_skill_panel.name = "SkillPanel"
 	_skill_panel.anchor_left = 0.0
 	_skill_panel.anchor_top = 0.0
 	_skill_panel.offset_left = 20.0
 	_skill_panel.offset_top = 72.0
-	_skill_panel.offset_right = 276.0
-	_skill_panel.offset_bottom = 314.0
-	_skill_panel.custom_minimum_size = Vector2(256.0, 0.0)
-	_skill_panel.add_theme_stylebox_override("panel", _make_panel_style(PANEL_BORDER_ACTIVE, PANEL_BG))
+	_skill_panel.offset_right = 310.0
+	_skill_panel.offset_bottom = 358.0
+	_skill_panel.custom_minimum_size = Vector2(290.0, 0.0)
+	_skill_panel.add_theme_stylebox_override("panel", UIStyleKit.get_panel_style("panel_box", "", reg))
 	_skill_panel.visible = false
 	_combat_hud_root.add_child(_skill_panel)
 
-	var skill_margin: MarginContainer = MarginContainer.new()
-	skill_margin.add_theme_constant_override("margin_left", 10)
-	skill_margin.add_theme_constant_override("margin_right", 10)
-	skill_margin.add_theme_constant_override("margin_top", 10)
-	skill_margin.add_theme_constant_override("margin_bottom", 10)
-	_skill_panel.add_child(skill_margin)
-
 	var skill_outer_vbox: VBoxContainer = VBoxContainer.new()
 	skill_outer_vbox.add_theme_constant_override("separation", 8)
-	skill_margin.add_child(skill_outer_vbox)
+	_skill_panel.add_child(skill_outer_vbox)
 
 	_skill_header_label = Label.new()
 	_skill_header_label.name = "SkillHeaderLabel"
 	_skill_header_label.add_theme_font_size_override("font_size", 15)
-	_skill_header_label.add_theme_color_override("font_color", Color(0.56, 0.86, 1.0))
+	_skill_header_label.add_theme_color_override("font_color", UIPalette.STATUS_INFO)
 	skill_outer_vbox.add_child(_skill_header_label)
 
 	var skill_sep: HSeparator = HSeparator.new()
@@ -621,7 +669,7 @@ func _build_layout() -> void:
 	_skill_desc_label.name = "SkillDescLabel"
 	_skill_desc_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_skill_desc_label.add_theme_font_size_override("font_size", 12)
-	_skill_desc_label.add_theme_color_override("font_color", Color(0.76, 0.82, 0.90))
+	_skill_desc_label.add_theme_color_override("font_color", UIPalette.TEXT_MUTED)
 	skill_outer_vbox.add_child(_skill_desc_label)
 
 	# 1-F. 상단 우측 대상 이름 박스 (ENEMY_TARGETING / ALLY_TARGETING 전용)
@@ -630,54 +678,46 @@ func _build_layout() -> void:
 	_top_right_target_panel.anchor_left = 1.0
 	_top_right_target_panel.anchor_right = 1.0
 	_top_right_target_panel.anchor_top = 0.0
-	_top_right_target_panel.offset_left = -244.0
+	_top_right_target_panel.offset_left = -260.0
 	_top_right_target_panel.offset_right = -20.0
 	_top_right_target_panel.offset_top = 18.0
 	_top_right_target_panel.offset_bottom = 64.0
-	_top_right_target_style = _make_panel_style(PANEL_BORDER_TARGET, PANEL_BG)
-	_top_right_target_panel.add_theme_stylebox_override("panel", _top_right_target_style)
+	_top_right_target_panel.add_theme_stylebox_override("panel", UIStyleKit.get_panel_style("panel_box_compact", "", reg))
 	_top_right_target_panel.visible = false
 	_combat_hud_root.add_child(_top_right_target_panel)
 
 	var target_margin: MarginContainer = MarginContainer.new()
-	target_margin.add_theme_constant_override("margin_left", 14)
-	target_margin.add_theme_constant_override("margin_right", 14)
-	target_margin.add_theme_constant_override("margin_top", 6)
-	target_margin.add_theme_constant_override("margin_bottom", 6)
+	target_margin.add_theme_constant_override("margin_left", 4)
+	target_margin.add_theme_constant_override("margin_right", 4)
+	target_margin.add_theme_constant_override("margin_top", 0)
+	target_margin.add_theme_constant_override("margin_bottom", 0)
 	_top_right_target_panel.add_child(target_margin)
 
 	_target_name_label = Label.new()
 	_target_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_target_name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_target_name_label.add_theme_font_size_override("font_size", 20)
-	_target_name_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.72))
+	_target_name_label.add_theme_color_override("font_color", UIPalette.ACCENT_ORANGE)
 	target_margin.add_child(_target_name_label)
 
-	# 1-G. 상단 좌측 간략 배틀 로그창 (EXECUTE_PHASE / ENDING 전용)
+	# 1-G. 상단 좌측 간략 배틀 로그창 (460px 폭, panel_box_9slice.png TILE 바인딩, 최대 5줄 순차 출력 여유 확보)
 	_battle_log_panel = PanelContainer.new()
 	_battle_log_panel.name = "BattleLogPanel"
 	_battle_log_panel.anchor_left = 0.0
 	_battle_log_panel.anchor_top = 0.0
 	_battle_log_panel.offset_left = 20.0
 	_battle_log_panel.offset_top = 18.0
-	_battle_log_panel.offset_right = 460.0
-	_battle_log_panel.offset_bottom = 166.0
-	_battle_log_panel.custom_minimum_size = Vector2(440.0, 128.0)
-	_battle_log_panel.add_theme_stylebox_override("panel", _make_panel_style(PANEL_BORDER_NORMAL, PANEL_BG))
+	_battle_log_panel.offset_right = 480.0
+	_battle_log_panel.offset_bottom = 200.0
+	_battle_log_panel.custom_minimum_size = Vector2(460.0, 148.0)
+	_battle_log_panel.add_theme_stylebox_override("panel", UIStyleKit.get_panel_style("panel_box", "", reg))
 	_battle_log_panel.visible = false
 	_combat_hud_root.add_child(_battle_log_panel)
-
-	var log_margin: MarginContainer = MarginContainer.new()
-	log_margin.add_theme_constant_override("margin_left", 16)
-	log_margin.add_theme_constant_override("margin_right", 16)
-	log_margin.add_theme_constant_override("margin_top", 12)
-	log_margin.add_theme_constant_override("margin_bottom", 12)
-	_battle_log_panel.add_child(log_margin)
 
 	_battle_log_vbox = VBoxContainer.new()
 	_battle_log_vbox.name = "BattleLogLines"
 	_battle_log_vbox.add_theme_constant_override("separation", 6)
-	log_margin.add_child(_battle_log_vbox)
+	_battle_log_panel.add_child(_battle_log_vbox)
 
 	# =========================================================
 	# 2. 조우 배너 팝업 (ENCOUNTER_INTRO 전용 — 3D 던전 뷰 위에 오버레이)
@@ -696,7 +736,7 @@ func _build_layout() -> void:
 	_encounter_banner_panel.anchor_top = 0.36
 	_encounter_banner_panel.anchor_bottom = 0.50
 	_encounter_banner_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_encounter_banner_panel.add_theme_stylebox_override("panel", _make_banner_style())
+	_encounter_banner_panel.add_theme_stylebox_override("panel", UIStyleKit.get_panel_style("panel_box", "", reg))
 	_encounter_overlay.add_child(_encounter_banner_panel)
 
 	_encounter_label = Label.new()
@@ -704,10 +744,7 @@ func _build_layout() -> void:
 	_encounter_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_encounter_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_encounter_label.add_theme_font_size_override("font_size", 32)
-	_encounter_label.add_theme_color_override("font_color", Color(1.0, 0.94, 0.74))
-	_encounter_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.90))
-	_encounter_label.add_theme_constant_override("shadow_offset_x", 2)
-	_encounter_label.add_theme_constant_override("shadow_offset_y", 2)
+	_encounter_label.add_theme_color_override("font_color", UIPalette.ACCENT_GOLD)
 	_encounter_label.text = LocalizationManager.t("COMBAT_ENCOUNTER_BANNER")
 	_encounter_banner_panel.add_child(_encounter_label)
 
@@ -746,13 +783,17 @@ func _build_layout() -> void:
 	_vfx_canvas_layer.add_child(_vfx_layer)
 
 
+func _get_asset_registry() -> AssetRegistry:
+	return game_state.asset_registry if game_state != null else null
+
+
 func _create_cmd_button(label_text: String, btn_index: int) -> Button:
 	var btn: Button = Button.new()
-	btn.custom_minimum_size = Vector2(0.0, 34.0)
+	btn.custom_minimum_size = Vector2(0.0, 44.0)
 	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn.focus_mode = Control.FOCUS_NONE
-	btn.add_theme_font_size_override("font_size", 15)
-	MenuStyleHelper.apply_menu_button_style(btn, label_text, btn_index == _selected_cmd_index, false)
+	btn.add_theme_font_size_override("font_size", 16)
+	MenuStyleHelper.apply_menu_button_style(btn, label_text, btn_index == _selected_cmd_index, false, null, _get_asset_registry())
 	btn.mouse_entered.connect(func() -> void:
 		if not btn.disabled and _input_sub_mode == InputSubMode.COMMAND:
 			_selected_cmd_index = btn_index
@@ -796,27 +837,46 @@ func _create_enemy_slot(slot_idx: int, enemy: CombatManager.EnemyInstance, slot_
 	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	slot_root.add_child(vbox)
 
-	# 적 상단 중앙 타겟 커서 영역 (▼ 바운스 마커)
+	# 적 상단 중앙 타겟 커서 영역 (icon_cursor_diamond.png 스프라이트 + ▼ 폴백)
 	var cursor_holder: Control = Control.new()
 	cursor_holder.name = "CursorHolder"
 	cursor_holder.custom_minimum_size = Vector2(0.0, 38.0)
 	cursor_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vbox.add_child(cursor_holder)
 
-	var cursor_label: Label = Label.new()
-	cursor_label.name = "TargetCursor"
-	cursor_label.set_anchors_preset(Control.PRESET_FULL_RECT)
-	cursor_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	cursor_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	cursor_label.add_theme_font_size_override("font_size", 28)
-	cursor_label.add_theme_color_override("font_color", PANEL_BORDER_ACTIVE)
-	cursor_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.95))
-	cursor_label.add_theme_constant_override("shadow_offset_x", 2)
-	cursor_label.add_theme_constant_override("shadow_offset_y", 2)
-	cursor_label.text = "▼"
-	cursor_label.visible = false
-	cursor_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	cursor_holder.add_child(cursor_label)
+	var cursor_tex: Texture2D = UIStyleKit.get_texture("icon_cursor", "", _get_asset_registry())
+	var cursor_node: Control
+	if cursor_tex != null:
+		var cursor_icon: TextureRect = TextureRect.new()
+		cursor_icon.name = "TargetCursor"
+		cursor_icon.set_anchors_preset(Control.PRESET_CENTER)
+		cursor_icon.offset_left = -12.0
+		cursor_icon.offset_right = 12.0
+		cursor_icon.offset_top = -12.0
+		cursor_icon.offset_bottom = 12.0
+		cursor_icon.custom_minimum_size = Vector2(24.0, 24.0)
+		cursor_icon.size = Vector2(24.0, 24.0)
+		cursor_icon.texture = cursor_tex
+		cursor_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		cursor_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		cursor_icon.texture_filter = _get_2d_filter()
+		cursor_icon.visible = false
+		cursor_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cursor_holder.add_child(cursor_icon)
+		cursor_node = cursor_icon
+	else:
+		var cursor_label: Label = Label.new()
+		cursor_label.name = "TargetCursor"
+		cursor_label.set_anchors_preset(Control.PRESET_FULL_RECT)
+		cursor_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cursor_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		cursor_label.add_theme_font_size_override("font_size", 28)
+		cursor_label.add_theme_color_override("font_color", UIPalette.ACCENT_GOLD)
+		cursor_label.text = "▼"
+		cursor_label.visible = false
+		cursor_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cursor_holder.add_child(cursor_label)
+		cursor_node = cursor_label
 
 	# 대형 몬스터 스프라이트 홀더 (배경 없이 깔끔하게 중앙 배치)
 	var visual_holder: Control = Control.new()
@@ -869,7 +929,8 @@ func _create_enemy_slot(slot_idx: int, enemy: CombatManager.EnemyInstance, slot_
 
 	return {
 		"slot_root": slot_root,
-		"cursor_label": cursor_label,
+		"cursor_label": cursor_node,
+		"cursor_base_y": cursor_node.position.y,
 		"visual_root": visual_root,
 		"has_texture": tex != null,
 	}
@@ -931,47 +992,6 @@ func get_battle_log_lines() -> Array[String]:
 	return _battle_log_lines.duplicate()
 
 
-func _make_panel_style(border_color: Color, bg_color: Color = PANEL_BG) -> StyleBoxFlat:
-	var style: StyleBoxFlat = StyleBoxFlat.new()
-	style.bg_color = bg_color
-	style.border_color = border_color
-	style.border_width_left = 2
-	style.border_width_top = 2
-	style.border_width_right = 2
-	style.border_width_bottom = 2
-	style.corner_radius_top_left = 4
-	style.corner_radius_top_right = 4
-	style.corner_radius_bottom_left = 4
-	style.corner_radius_bottom_right = 4
-	return style
-
-
-func _make_banner_style() -> StyleBoxFlat:
-	var style: StyleBoxFlat = StyleBoxFlat.new()
-	style.bg_color = Color(0.04, 0.05, 0.09, 0.86)
-	style.border_color = PANEL_BORDER_ACTIVE
-	style.border_width_top = 3
-	style.border_width_bottom = 3
-	style.border_width_left = 0
-	style.border_width_right = 0
-	return style
-
-
-func _make_focus_style() -> StyleBoxFlat:
-	var style: StyleBoxFlat = StyleBoxFlat.new()
-	style.bg_color = Color(0.24, 0.28, 0.38, 0.94)
-	style.border_color = PANEL_BORDER_ACTIVE
-	style.border_width_left = 2
-	style.border_width_top = 2
-	style.border_width_right = 2
-	style.border_width_bottom = 2
-	style.corner_radius_top_left = 4
-	style.corner_radius_top_right = 4
-	style.corner_radius_bottom_left = 4
-	style.corner_radius_bottom_right = 4
-	return style
-
-
 func _focus_attack_command() -> void:
 	if not visible or _input_sub_mode != InputSubMode.COMMAND:
 		return
@@ -981,8 +1001,16 @@ func _focus_attack_command() -> void:
 	_refresh_command_button_styles()
 
 
+func _is_submenu_mode(mode: InputSubMode = _input_sub_mode) -> bool:
+	return (
+		mode == InputSubMode.SKILL_SELECT
+		or mode == InputSubMode.SPELL_SELECT
+		or mode == InputSubMode.ITEM_SELECT
+	)
+
+
 func _focus_first_enabled_skill() -> void:
-	if not visible or _input_sub_mode != InputSubMode.SKILL_SELECT:
+	if not visible or not _is_submenu_mode():
 		return
 	if combat_manager == null or combat_manager.phase != CombatManager.Phase.INPUT_PHASE:
 		return
@@ -1089,22 +1117,22 @@ func _stop_cursor_bounce() -> void:
 		_cursor_bounce_tween.kill()
 	_cursor_bounce_tween = null
 	for slot: Dictionary in _enemy_slots:
-		var lbl: Label = slot["cursor_label"]
-		if is_instance_valid(lbl):
-			lbl.position.y = 0.0
+		var ctrl: Control = slot["cursor_label"] as Control
+		if is_instance_valid(ctrl):
+			ctrl.position.y = float(slot.get("cursor_base_y", 0.0))
 
 
-func _start_cursor_bounce(cursor_label: Label) -> void:
+func _start_cursor_bounce(cursor_ctrl: Control, base_y: float = 0.0) -> void:
 	_stop_cursor_bounce()
-	if cursor_label == null or not is_instance_valid(cursor_label):
+	if cursor_ctrl == null or not is_instance_valid(cursor_ctrl):
 		return
-	cursor_label.position.y = 0.0
+	cursor_ctrl.position.y = base_y
 	_cursor_bounce_tween = create_tween()
 	_cursor_bounce_tween.set_loops()
 	_cursor_bounce_tween.set_trans(Tween.TRANS_SINE)
 	_cursor_bounce_tween.set_ease(Tween.EASE_IN_OUT)
-	_cursor_bounce_tween.tween_property(cursor_label, "position:y", 7.0, 0.32)
-	_cursor_bounce_tween.tween_property(cursor_label, "position:y", 0.0, 0.32)
+	_cursor_bounce_tween.tween_property(cursor_ctrl, "position:y", base_y + 7.0, 0.32)
+	_cursor_bounce_tween.tween_property(cursor_ctrl, "position:y", base_y, 0.32)
 
 
 func _reset_input_state() -> void:
@@ -1117,6 +1145,7 @@ func _reset_input_state() -> void:
 	_pending_data_skill = {}
 	_pending_spell = {}
 	_pending_item_entry = {}
+	_pending_special_cmd = ""
 
 
 func _on_mode_changed(new_mode: GameState.Mode) -> void:
@@ -1137,7 +1166,7 @@ func _on_transition_state_changed(active: bool) -> void:
 		return
 	if _input_sub_mode == InputSubMode.COMMAND:
 		call_deferred("_focus_attack_command")
-	elif _input_sub_mode == InputSubMode.SKILL_SELECT or _input_sub_mode == InputSubMode.ITEM_SELECT:
+	elif _is_submenu_mode():
 		call_deferred("_focus_first_enabled_skill")
 
 
@@ -1155,6 +1184,8 @@ func _on_locale_changed(_new_locale: String) -> void:
 	_refresh_localized_texts()
 	if _input_sub_mode == InputSubMode.SKILL_SELECT:
 		_rebuild_skill_menu(_get_active_character())
+	elif _input_sub_mode == InputSubMode.SPELL_SELECT:
+		_rebuild_spell_menu(_get_active_character())
 	elif _input_sub_mode == InputSubMode.ITEM_SELECT:
 		_rebuild_item_menu()
 	_refresh_target_header()
@@ -1162,8 +1193,15 @@ func _on_locale_changed(_new_locale: String) -> void:
 
 func _refresh_localized_texts() -> void:
 	_refresh_command_button_styles()
+	_refresh_shortcut_hint()
 	if _encounter_label != null:
 		_encounter_label.text = LocalizationManager.t("COMBAT_ENCOUNTER_BANNER")
+
+
+func _refresh_shortcut_hint() -> void:
+	_shortcut_hint_plain = CombatInputActions.format_shortcut_hint_plain()
+	if _shortcut_hint_label != null:
+		_shortcut_hint_label.text = CombatInputActions.format_shortcut_hint_bbcode()
 
 
 func _on_combat_started(enemies: Array) -> void:
@@ -1255,15 +1293,31 @@ func _on_skill_pressed() -> void:
 		return
 	var ch: CharacterData = _get_active_character()
 	var active_idx: int = combat_manager.get_current_input_member_index()
-	var has_data_skills: bool = active_idx >= 0 and not combat_manager.get_active_data_skills_for_slot(active_idx).is_empty()
-	var has_combat_spells: bool = active_idx >= 0 and not combat_manager.get_combat_spells_for_slot(active_idx).is_empty()
-	if ch == null or (not has_data_skills and not has_combat_spells):
+	if ch == null or active_idx < 0 or not combat_manager.has_usable_skill_for_slot(active_idx):
 		return
 	_pending_data_skill = {}
 	_pending_spell = {}
 	_pending_item_entry = {}
+	_pending_special_cmd = ""
 	_rebuild_skill_menu(ch)
 	_set_input_sub_mode(InputSubMode.SKILL_SELECT)
+
+
+func _on_spell_pressed() -> void:
+	if _is_transition_locked():
+		return
+	if combat_manager == null or combat_manager.phase != CombatManager.Phase.INPUT_PHASE:
+		return
+	var ch: CharacterData = _get_active_character()
+	var active_idx: int = combat_manager.get_current_input_member_index()
+	if ch == null or active_idx < 0 or not combat_manager.has_usable_spell_for_slot(active_idx):
+		return
+	_pending_data_skill = {}
+	_pending_spell = {}
+	_pending_item_entry = {}
+	_pending_special_cmd = ""
+	_rebuild_spell_menu(ch)
+	_set_input_sub_mode(InputSubMode.SPELL_SELECT)
 
 
 func _on_item_pressed() -> void:
@@ -1294,6 +1348,30 @@ func _on_skill_item_pressed(skill_idx: int) -> void:
 
 	var entry: Dictionary = _skill_entries[skill_idx]
 	var entry_kind: String = String(entry.get("kind", "data"))
+	if entry_kind == "special_cmd":
+		var cmd_id: String = String(entry.get("cmd_id", ""))
+		if cmd_id == "hide":
+			_pending_special_cmd = ""
+			_set_input_sub_mode(InputSubMode.COMMAND)
+			combat_manager.submit_command(CombatManager.ActionType.HIDE)
+		elif cmd_id == "ambush":
+			var alive_e_amb: Array[int] = combat_manager.get_alive_enemy_indices()
+			if alive_e_amb.is_empty():
+				return
+			_pending_special_cmd = "ambush"
+			_pending_enemy_action = CombatManager.ActionType.AMBUSH
+			_selected_target_index = alive_e_amb[0]
+			_set_input_sub_mode(InputSubMode.ENEMY_TARGETING)
+		elif cmd_id == "steal":
+			var alive_e_st: Array[int] = combat_manager.get_alive_enemy_indices()
+			if alive_e_st.is_empty():
+				return
+			_pending_special_cmd = "steal"
+			_pending_enemy_action = CombatManager.ActionType.STEAL
+			_selected_target_index = alive_e_st[0]
+			_set_input_sub_mode(InputSubMode.ENEMY_TARGETING)
+		return
+
 	if entry_kind == "item":
 		var sp_def_it: Dictionary = entry.get("spell_def", {}) as Dictionary
 		var item_def_it: Dictionary = entry.get("item_def", {}) as Dictionary
@@ -1455,62 +1533,51 @@ func _on_cancel_pressed() -> void:
 	if _is_transition_locked():
 		return
 	if _input_sub_mode == InputSubMode.ALLY_TARGETING:
-		_set_input_sub_mode(InputSubMode.ITEM_SELECT if not _pending_item_entry.is_empty() else InputSubMode.SKILL_SELECT)
+		if not _pending_item_entry.is_empty():
+			_set_input_sub_mode(InputSubMode.ITEM_SELECT)
+		elif not _pending_spell.is_empty():
+			_set_input_sub_mode(InputSubMode.SPELL_SELECT)
+		else:
+			_set_input_sub_mode(InputSubMode.SKILL_SELECT)
 		return
 	if _input_sub_mode == InputSubMode.ENEMY_TARGETING:
 		if not _pending_item_entry.is_empty():
 			_set_input_sub_mode(InputSubMode.ITEM_SELECT)
-		elif not _pending_data_skill.is_empty() or not _pending_spell.is_empty():
+		elif not _pending_spell.is_empty():
+			_set_input_sub_mode(InputSubMode.SPELL_SELECT)
+		elif not _pending_data_skill.is_empty() or not _pending_special_cmd.is_empty():
+			_pending_special_cmd = ""
+			_pending_enemy_action = CombatManager.ActionType.ATTACK
 			_set_input_sub_mode(InputSubMode.SKILL_SELECT)
 		else:
 			_set_input_sub_mode(InputSubMode.COMMAND)
 		return
-	if _input_sub_mode == InputSubMode.SKILL_SELECT or _input_sub_mode == InputSubMode.ITEM_SELECT:
+	if _is_submenu_mode():
 		_pending_data_skill = {}
 		_pending_spell = {}
 		_pending_item_entry = {}
+		_pending_special_cmd = ""
 		_set_input_sub_mode(InputSubMode.COMMAND)
 		return
 	if combat_manager != null and combat_manager.can_cancel_command():
 		combat_manager.cancel_previous_command()
 
 
-func _on_hide_or_ambush_pressed() -> void:
-	if _is_transition_locked() or combat_manager == null or combat_manager.phase != CombatManager.Phase.INPUT_PHASE:
-		return
-	var active_idx: int = combat_manager.get_current_input_member_index()
-	if combat_manager.is_member_hidden(active_idx):
-		var alive_enemies: Array[int] = combat_manager.get_alive_enemy_indices()
-		if alive_enemies.is_empty():
-			return
-		_pending_enemy_action = CombatManager.ActionType.AMBUSH
-		_selected_target_index = alive_enemies[0]
-		_set_input_sub_mode(InputSubMode.ENEMY_TARGETING)
-	else:
-		_set_input_sub_mode(InputSubMode.COMMAND)
-		combat_manager.submit_command(CombatManager.ActionType.HIDE)
-
-
-func _on_steal_pressed() -> void:
-	if _is_transition_locked() or combat_manager == null or combat_manager.phase != CombatManager.Phase.INPUT_PHASE:
-		return
-	var alive_enemies: Array[int] = combat_manager.get_alive_enemy_indices()
-	if alive_enemies.is_empty():
-		return
-	_pending_enemy_action = CombatManager.ActionType.STEAL
-	_selected_target_index = alive_enemies[0]
-	_set_input_sub_mode(InputSubMode.ENEMY_TARGETING)
-
-
 func _on_repeat_pressed() -> void:
-	if _is_transition_locked() or combat_manager == null or combat_manager.phase != CombatManager.Phase.INPUT_PHASE:
+	if _is_transition_locked() or combat_manager == null:
+		return
+	if combat_manager.phase != CombatManager.Phase.INPUT_PHASE or _input_sub_mode != InputSubMode.COMMAND:
+		return
+	if not combat_manager.has_repeat_commands():
 		return
 	_set_input_sub_mode(InputSubMode.COMMAND)
 	combat_manager.submit_repeat_commands()
 
 
 func _on_auto_attack_pressed() -> void:
-	if _is_transition_locked() or combat_manager == null or combat_manager.phase != CombatManager.Phase.INPUT_PHASE:
+	if _is_transition_locked() or combat_manager == null:
+		return
+	if combat_manager.phase != CombatManager.Phase.INPUT_PHASE or _input_sub_mode != InputSubMode.COMMAND:
 		return
 	_set_input_sub_mode(InputSubMode.COMMAND)
 	combat_manager.submit_auto_attack_commands()
@@ -1668,7 +1735,7 @@ func _set_input_sub_mode(new_mode: InputSubMode) -> void:
 		_selected_ally_target_index = -1
 		_selected_cmd_index = 0
 		_stop_cursor_bounce()
-	elif new_mode == InputSubMode.SKILL_SELECT or new_mode == InputSubMode.ITEM_SELECT:
+	elif _is_submenu_mode(new_mode):
 		_selected_target_index = -1
 		_selected_ally_target_index = -1
 		_stop_cursor_bounce()
@@ -1677,7 +1744,7 @@ func _set_input_sub_mode(new_mode: InputSubMode) -> void:
 
 	if new_mode == InputSubMode.COMMAND:
 		call_deferred("_focus_attack_command")
-	elif new_mode == InputSubMode.SKILL_SELECT or new_mode == InputSubMode.ITEM_SELECT:
+	elif _is_submenu_mode(new_mode):
 		call_deferred("_focus_first_enabled_skill")
 
 
@@ -1690,41 +1757,56 @@ func _rebuild_skill_menu(ch: CharacterData) -> void:
 	_selected_skill_index = -1
 
 	if _skill_header_label != null:
-		_skill_header_label.text = LocalizationManager.t("UI_COMBAT_SKILL_MENU_HEADER")
+		_skill_header_label.text = LocalizationManager.t("UI_CMD_SKILL")
+		_skill_header_label.add_theme_color_override("font_color", UIPalette.ACCENT_GOLD)
 
 	if ch == null:
 		_skill_desc_label.text = ""
 		return
 
-	# SPEC-11: skills.json 기반 보유 ACTIVE 스킬(비용/잔여 횟수 + 사용 불가 시 비활성) 표시
+	# SPEC-11 / SPEC-12 / SPEC-16: 스킬 전용 서브메뉴 (skills.json ACTIVE 스킬 + 보유 시 숨기/기습 & 훔치기, 주문 분리)
 	if combat_manager != null:
 		var active_idx: int = combat_manager.get_current_input_member_index()
-		var data_skills: Array[Dictionary] = combat_manager.get_active_data_skills_for_slot(active_idx)
-		for sk_def: Dictionary in data_skills:
+		var sub_entries: Array[Dictionary] = combat_manager.get_skill_submenu_entries_for_slot(active_idx)
+		for entry: Dictionary in sub_entries:
 			var idx_capture: int = _skill_entries.size()
-			var usable: bool = combat_manager.can_use_data_skill(active_idx, sk_def)
+			var usable: bool = bool(entry.get("usable", true))
 			var btn: Button = _create_skill_entry_button(idx_capture, not usable)
 			_skill_buttons_vbox.add_child(btn)
 			_skill_buttons.append(btn)
-			_skill_entries.append({
-				"kind": "data",
-				"skill_def": sk_def,
-				"slot_idx": active_idx,
-			})
+			_skill_entries.append(entry)
 
-		# SPEC-12: 습득 전투 주문 목록 (계통·티어·잔여 슬롯 current/max, forgets_on_use [1회], 침묵/슬롯0 비활성)
-		var combat_spells: Array[Dictionary] = combat_manager.get_combat_spells_for_slot(active_idx)
-		for sp_def: Dictionary in combat_spells:
-			var idx_sp: int = _skill_entries.size()
-			var castable: bool = combat_manager.can_cast_combat_spell(active_idx, sp_def)
-			var sp_btn: Button = _create_skill_entry_button(idx_sp, not castable)
-			_skill_buttons_vbox.add_child(sp_btn)
-			_skill_buttons.append(sp_btn)
-			_skill_entries.append({
-				"kind": "spell",
-				"spell_def": sp_def,
-				"slot_idx": active_idx,
-			})
+	_refresh_skill_button_styles()
+	_update_skill_description()
+
+
+func _rebuild_spell_menu(ch: CharacterData) -> void:
+	for child: Node in _skill_buttons_vbox.get_children():
+		_skill_buttons_vbox.remove_child(child)
+		child.queue_free()
+	_skill_buttons.clear()
+	_skill_entries.clear()
+	_selected_skill_index = -1
+
+	if _skill_header_label != null:
+		_skill_header_label.text = LocalizationManager.t("UI_CMD_SPELL")
+		_skill_header_label.add_theme_color_override("font_color", UIPalette.STATUS_INFO)
+
+	if ch == null:
+		_skill_desc_label.text = ""
+		return
+
+	# SPEC-12: 주문(스펠) 전용 서브메뉴 (spells.json 전투용 습득 주문, 티어/잔여 슬롯·[1회]·침묵/슬롯 0 비활성)
+	if combat_manager != null:
+		var active_idx: int = combat_manager.get_current_input_member_index()
+		var spell_entries: Array[Dictionary] = combat_manager.get_spell_submenu_entries_for_slot(active_idx)
+		for entry: Dictionary in spell_entries:
+			var idx_capture: int = _skill_entries.size()
+			var usable: bool = bool(entry.get("usable", true))
+			var btn: Button = _create_skill_entry_button(idx_capture, not usable)
+			_skill_buttons_vbox.add_child(btn)
+			_skill_buttons.append(btn)
+			_skill_entries.append(entry)
 
 	_refresh_skill_button_styles()
 	_update_skill_description()
@@ -1740,6 +1822,7 @@ func _rebuild_item_menu() -> void:
 
 	if _skill_header_label != null:
 		_skill_header_label.text = LocalizationManager.t("UI_CMD_ITEM")
+		_skill_header_label.add_theme_color_override("font_color", UIPalette.STATUS_TAG)
 
 	if combat_manager != null:
 		var active_idx: int = combat_manager.get_current_input_member_index()
@@ -1766,7 +1849,7 @@ func _create_skill_entry_button(idx_capture: int, is_disabled: bool) -> Button:
 	btn.disabled = is_disabled
 	btn.pressed.connect(func() -> void: _on_skill_item_pressed(idx_capture))
 	btn.mouse_entered.connect(func() -> void:
-		if not btn.disabled and (_input_sub_mode == InputSubMode.SKILL_SELECT or _input_sub_mode == InputSubMode.ITEM_SELECT):
+		if not btn.disabled and _is_submenu_mode():
 			_selected_skill_index = idx_capture
 			_refresh_skill_button_styles()
 			_update_skill_description()
@@ -1796,11 +1879,14 @@ func _format_data_skill_cost_tag(slot_idx: int, sk_def: Dictionary) -> String:
 
 
 func _refresh_skill_button_styles() -> void:
+	var reg: AssetRegistry = _get_asset_registry()
 	for i: int in range(mini(_skill_buttons.size(), _skill_entries.size())):
 		var entry: Dictionary = _skill_entries[i]
 		var label_str: String = ""
 		var e_kind: String = String(entry.get("kind", "data"))
-		if e_kind == "item":
+		if e_kind == "special_cmd":
+			label_str = LocalizationManager.t(String(entry.get("name_key", "UI_CMD_SKILL")))
+		elif e_kind == "item":
 			var inst_i: Dictionary = entry.get("instance", {}) as Dictionary
 			var db_i: DataDB = game_state.data_db if game_state != null else null
 			var it_name: String = LocalizationManager.t(_identify_service.get_display_name_key(inst_i, db_i)) if db_i != null else String(inst_i.get("item_id", ""))
@@ -1827,7 +1913,9 @@ func _refresh_skill_button_styles() -> void:
 			_skill_buttons[i],
 			label_str,
 			i == _selected_skill_index,
-			_skill_buttons[i].disabled
+			_skill_buttons[i].disabled,
+			null,
+			reg
 		)
 
 
@@ -1837,7 +1925,10 @@ func _update_skill_description() -> void:
 	if _selected_skill_index >= 0 and _selected_skill_index < _skill_entries.size():
 		var entry: Dictionary = _skill_entries[_selected_skill_index]
 		var e_kind: String = String(entry.get("kind", "data"))
-		if e_kind == "item":
+		if e_kind == "special_cmd":
+			var desc_k: String = String(entry.get("desc_key", ""))
+			_skill_desc_label.text = LocalizationManager.t(desc_k) if not desc_k.is_empty() else ""
+		elif e_kind == "item":
 			var it_def_d: Dictionary = entry.get("item_def", {}) as Dictionary
 			var inst_d: Dictionary = entry.get("instance", {}) as Dictionary
 			if _identify_service.is_instance_identified(inst_d):
@@ -1860,6 +1951,7 @@ func _refresh_all() -> void:
 	_sync_phase_panels()
 	_refresh_actor_and_standing()
 	_refresh_command_buttons()
+	_refresh_shortcut_hint()
 	_refresh_enemy_slots()
 	_refresh_target_header()
 	_refresh_party_cards()
@@ -1876,6 +1968,8 @@ func _sync_phase_panels() -> void:
 			_encounter_overlay.visible = true
 			_top_left_actor_panel.visible = false
 			_command_panel.visible = false
+			if _shortcut_hint_label != null:
+				_shortcut_hint_label.visible = false
 			_skill_panel.visible = false
 			_standing_ui.visible = false
 			_top_right_target_panel.visible = false
@@ -1886,14 +1980,12 @@ func _sync_phase_panels() -> void:
 			_encounter_overlay.visible = false
 			_top_left_actor_panel.visible = true
 			_command_panel.visible = (_input_sub_mode == InputSubMode.COMMAND)
-			_skill_panel.visible = (
-				_input_sub_mode == InputSubMode.SKILL_SELECT
-				or _input_sub_mode == InputSubMode.ITEM_SELECT
-			)
+			if _shortcut_hint_label != null:
+				_shortcut_hint_label.visible = (_input_sub_mode == InputSubMode.COMMAND)
+			_skill_panel.visible = _is_submenu_mode()
 			_standing_ui.visible = (
 				_input_sub_mode == InputSubMode.COMMAND
-				or _input_sub_mode == InputSubMode.SKILL_SELECT
-				or _input_sub_mode == InputSubMode.ITEM_SELECT
+				or _is_submenu_mode()
 			)
 			_top_right_target_panel.visible = (
 				_input_sub_mode == InputSubMode.ENEMY_TARGETING
@@ -1906,6 +1998,8 @@ func _sync_phase_panels() -> void:
 			_encounter_overlay.visible = false
 			_top_left_actor_panel.visible = false
 			_command_panel.visible = false
+			if _shortcut_hint_label != null:
+				_shortcut_hint_label.visible = false
 			_skill_panel.visible = false
 			_standing_ui.visible = false
 			_top_right_target_panel.visible = false
@@ -1914,6 +2008,8 @@ func _sync_phase_panels() -> void:
 		_:
 			_battle_stage.visible = false
 			_encounter_overlay.visible = false
+			if _shortcut_hint_label != null:
+				_shortcut_hint_label.visible = false
 
 
 func _refresh_actor_and_standing() -> void:
@@ -1954,39 +2050,39 @@ func _refresh_command_buttons() -> void:
 	)
 	var active_idx: int = combat_manager.get_current_input_member_index()
 	var active_ch: CharacterData = _get_active_character()
-	var has_data_skills: bool = active_idx >= 0 and not combat_manager.get_active_data_skills_for_slot(active_idx).is_empty()
-	var has_combat_spells: bool = active_idx >= 0 and not combat_manager.get_combat_spells_for_slot(active_idx).is_empty()
-	var can_use_skill_menu: bool = is_command_input and active_ch != null and (has_data_skills or has_combat_spells)
+	var can_use_skill_menu: bool = (
+		is_command_input
+		and active_ch != null
+		and active_idx >= 0
+		and combat_manager.has_usable_skill_for_slot(active_idx)
+	)
+	var can_use_spell_menu: bool = (
+		is_command_input
+		and active_ch != null
+		and active_idx >= 0
+		and combat_manager.has_usable_spell_for_slot(active_idx)
+	)
+	var can_use_items: bool = (
+		is_command_input
+		and active_idx >= 0
+		and combat_manager.can_slot_use_items(active_idx)
+	)
 
 	_attack_btn.disabled = not is_command_input
 	_skill_btn.disabled = not can_use_skill_menu
+	_spell_btn.disabled = not can_use_spell_menu
+	_item_btn.disabled = not can_use_items
 	_defend_btn.disabled = not is_command_input
 	_flee_btn.disabled = not is_command_input
-	_cancel_btn.disabled = (not is_command_input) or (not combat_manager.can_cancel_command())
-	if _hide_ambush_btn != null:
-		var hide_allowed: bool = active_idx >= 0 and (combat_manager.is_member_hidden(active_idx) or combat_manager.is_command_unlocked_for_slot(active_idx, "hide"))
-		_hide_ambush_btn.disabled = (not is_command_input) or (not hide_allowed)
-	if _steal_btn != null:
-		var steal_allowed: bool = active_idx >= 0 and combat_manager.is_command_unlocked_for_slot(active_idx, "steal")
-		_steal_btn.disabled = (not is_command_input) or (not steal_allowed)
-	if _repeat_btn != null:
-		_repeat_btn.disabled = (not is_command_input) or (not combat_manager.has_repeat_commands())
-	if _auto_attack_btn != null:
-		_auto_attack_btn.disabled = not is_command_input
-	if _item_btn != null:
-		var can_use_items: bool = is_command_input and active_idx >= 0 and combat_manager.can_slot_use_items(active_idx)
-		_item_btn.disabled = not can_use_items
 	_refresh_command_button_styles()
 
 
 func _refresh_command_button_styles() -> void:
-	var active_idx: int = combat_manager.get_current_input_member_index() if combat_manager != null else -1
-	var is_hidden_now: bool = combat_manager != null and active_idx >= 0 and combat_manager.is_member_hidden(active_idx)
+	var reg: AssetRegistry = _get_asset_registry()
 	for i: int in range(mini(_command_buttons.size(), CMD_TEXT_KEYS.size())):
 		var btn: Button = _command_buttons[i]
-		var key: String = "UI_CMD_AMBUSH" if (i == 5 and is_hidden_now) else CMD_TEXT_KEYS[i]
-		var label_text: String = LocalizationManager.t(key)
-		MenuStyleHelper.apply_menu_button_style(btn, label_text, i == _selected_cmd_index, btn.disabled)
+		var label_text: String = LocalizationManager.t(CMD_TEXT_KEYS[i])
+		MenuStyleHelper.apply_menu_button_style(btn, label_text, i == _selected_cmd_index, btn.disabled, null, reg)
 
 
 func _refresh_target_header() -> void:
@@ -1995,17 +2091,13 @@ func _refresh_target_header() -> void:
 		return
 
 	if _input_sub_mode == InputSubMode.ENEMY_TARGETING:
-		if _top_right_target_style != null:
-			_top_right_target_style.border_color = PANEL_BORDER_TARGET
-		_target_name_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.72))
+		_target_name_label.add_theme_color_override("font_color", UIPalette.ACCENT_ORANGE)
 		if _selected_target_index >= 0 and _selected_target_index < combat_manager.enemies.size():
 			_target_name_label.text = combat_manager.enemies[_selected_target_index].display_name
 		else:
 			_target_name_label.text = ""
 	elif _input_sub_mode == InputSubMode.ALLY_TARGETING and party_manager != null:
-		if _top_right_target_style != null:
-			_top_right_target_style.border_color = PANEL_BORDER_HEAL
-		_target_name_label.add_theme_color_override("font_color", Color(0.72, 1.0, 0.80))
+		_target_name_label.add_theme_color_override("font_color", UIPalette.STATUS_SUCCESS)
 		var target_ally_ch: CharacterData = party_manager.get_member_at(_selected_ally_target_index)
 		_target_name_label.text = target_ally_ch.display_name if target_ally_ch != null else ""
 	else:
@@ -2017,26 +2109,28 @@ func _refresh_enemy_slots() -> void:
 		return
 
 	var is_enemy_targeting: bool = (_input_sub_mode == InputSubMode.ENEMY_TARGETING)
-	var active_cursor_label: Label = null
+	var active_cursor_ctrl: Control = null
+	var active_cursor_base_y: float = 0.0
 	for i: int in range(mini(_enemy_slots.size(), combat_manager.enemies.size())):
 		var slot: Dictionary = _enemy_slots[i]
 		var enemy: CombatManager.EnemyInstance = combat_manager.enemies[i]
 		var slot_root: Control = slot["slot_root"]
-		var cursor_label: Label = slot["cursor_label"]
+		var cursor_ctrl: Control = slot["cursor_label"] as Control
 
 		var alive: bool = enemy.is_alive()
 		var is_targeted: bool = is_enemy_targeting and alive and i == _selected_target_index
-		cursor_label.visible = is_targeted
+		cursor_ctrl.visible = is_targeted
 		if is_targeted:
-			active_cursor_label = cursor_label
+			active_cursor_ctrl = cursor_ctrl
+			active_cursor_base_y = float(slot.get("cursor_base_y", 0.0))
 
 		slot_root.mouse_default_cursor_shape = (
 			Control.CURSOR_POINTING_HAND if (is_enemy_targeting and alive)
 			else Control.CURSOR_ARROW
 		)
 
-	if active_cursor_label != null:
-		_start_cursor_bounce(active_cursor_label)
+	if active_cursor_ctrl != null:
+		_start_cursor_bounce(active_cursor_ctrl, active_cursor_base_y)
 	else:
 		_stop_cursor_bounce()
 
@@ -2092,15 +2186,15 @@ func _on_enemy_damaged(enemy_index: int, _damage: int, defeated: bool) -> void:
 		fade_tween.tween_property(slot_root, "modulate:a", 0.0, 0.22)
 
 
-func _on_ally_damaged(member_index: int, _damage: int, defeated: bool) -> void:
+func _on_ally_damaged(member_index: int, _damage: int, _defeated: bool) -> void:
 	if player_controller != null:
 		player_controller.play_screen_shake(0.09, 0.22)
 
 	_play_ui_shake()
 
 	if _party_bar_ui != null:
-		var end_modulate: Color = PartyBarUI.DEAD_MODULATE if defeated else Color.WHITE
-		_party_bar_ui.play_slot_flash(member_index, Color(1.0, 0.45, 0.45, 1.0), end_modulate, 0.18)
+		# SPEC-16.1: PartyBarUI dims FacePortrait itself to DEAD_PORTRAIT_MODULATE while keeping HP '0' crisp #D14D41
+		_party_bar_ui.play_slot_flash(member_index, Color(1.0, 0.45, 0.45, 1.0), Color.WHITE, 0.18)
 
 
 func _on_ally_healed(member_index: int, _heal_amount: int) -> void:

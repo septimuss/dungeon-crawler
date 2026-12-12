@@ -53,15 +53,15 @@ const DEFAULT_ENEMY_PATHS: Array[String] = [
 	"res://resources/enemies/goblin.tres",
 ]
 
-const COLOR_COMBAT_HEADER: Color = Color(1.0, 0.72, 0.42)
-const COLOR_LOG_ACTOR: Color = Color(1.0, 0.92, 0.62)
-const COLOR_ALLY_ACTION: Color = Color(0.92, 0.96, 1.0)
-const COLOR_ENEMY_ACTION: Color = Color(1.0, 0.62, 0.56)
-const COLOR_LOG_DAMAGE: Color = Color(1.0, 0.80, 0.48)
-const COLOR_LOG_HEAL: Color = Color(0.50, 0.96, 0.66)
-const COLOR_VICTORY: Color = Color(0.55, 0.95, 0.62)
-const COLOR_FLEE: Color = Color(0.75, 0.88, 1.0)
-const COLOR_DEFEAT: Color = Color(1.0, 0.36, 0.36)
+const COLOR_COMBAT_HEADER: Color = UIPalette.ACCENT_GOLD
+const COLOR_LOG_ACTOR: Color = UIPalette.ACCENT_GOLD
+const COLOR_ALLY_ACTION: Color = UIPalette.TEXT_PRIMARY
+const COLOR_ENEMY_ACTION: Color = UIPalette.ACCENT_ORANGE
+const COLOR_LOG_DAMAGE: Color = UIPalette.ACCENT_ORANGE
+const COLOR_LOG_HEAL: Color = UIPalette.STATUS_SUCCESS
+const COLOR_VICTORY: Color = UIPalette.STATUS_SUCCESS
+const COLOR_FLEE: Color = UIPalette.STATUS_INFO
+const COLOR_DEFEAT: Color = UIPalette.STATUS_DANGER
 
 @export var game_state: GameState
 @export var party_manager: PartyManager
@@ -212,9 +212,20 @@ static func format_attack_log(
 	actor_name: String,
 	action_name: String,
 	hits_landed: int,
-	total_damage: int
+	total_damage: int,
+	died_targets: Array[String] = []
 ) -> String:
-	return CombatEngine.format_attack_log(actor_name, action_name, hits_landed, total_damage)
+	return CombatEngine.format_attack_log(actor_name, action_name, hits_landed, total_damage, died_targets)
+
+
+static func format_attack_log_lines(
+	actor_name: String,
+	action_name: String,
+	hits_landed: int,
+	total_damage: int,
+	died_targets: Array[String] = []
+) -> Array[String]:
+	return CombatEngine.format_attack_log_lines(actor_name, action_name, hits_landed, total_damage, died_targets)
 
 
 func start_random_combat() -> bool:
@@ -593,7 +604,84 @@ func is_command_unlocked_for_slot(slot_idx: int, command_name: String) -> bool:
 	return combat_engine.is_command_unlocked(u.unit_id, command_name)
 
 
-## SPEC-12: 해당 파티 슬롯이 습득한 전투용 주문 목록 조회 (school_id, tier, id 정렬)
+## SPEC-12 / SPEC-16: 스킬 서브메뉴 전용 엔트리 조회 (skills.json ACTIVE 스킬 + 보유자 전용 숨기/기습 & 훔치기 — 주문 제외)
+func get_skill_submenu_entries_for_slot(slot_idx: int) -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	if slot_idx < 0:
+		return entries
+
+	# 1. skills.json ACTIVE 스킬
+	var data_skills: Array[Dictionary] = get_active_data_skills_for_slot(slot_idx)
+	for sk_def: Dictionary in data_skills:
+		entries.append({
+			"kind": "data",
+			"skill_def": sk_def,
+			"slot_idx": slot_idx,
+			"usable": can_use_data_skill(slot_idx, sk_def),
+		})
+
+	# 2. 보유자 한정 특수 커맨드 (숨기/기습, 훔치기) — 최상위 메뉴 미노출, 스킬 서브메뉴 내부 전용
+	var u: CombatUnit = get_combat_unit_for_slot(slot_idx)
+	if u != null:
+		var is_hid: bool = is_member_hidden(slot_idx) or u.is_hidden
+		if is_hid or combat_engine.has_hide_skill(u.unit_id):
+			entries.append({
+				"kind": "special_cmd",
+				"cmd_id": "ambush" if is_hid else "hide",
+				"name_key": "UI_CMD_AMBUSH" if is_hid else "UI_CMD_HIDE",
+				"desc_key": "",
+				"slot_idx": slot_idx,
+				"usable": true,
+			})
+		if combat_engine.has_steal_skill(u.unit_id):
+			entries.append({
+				"kind": "special_cmd",
+				"cmd_id": "steal",
+				"name_key": "UI_CMD_STEAL",
+				"desc_key": "",
+				"slot_idx": slot_idx,
+				"usable": not get_alive_enemy_indices().is_empty(),
+			})
+
+	return entries
+
+
+## SPEC-12 / SPEC-16: [스킬] 최상위 커맨드 활성 여부 (사용 가능 ACTIVE 스킬/보유 특수 커맨드가 1개 이상일 때만 true)
+func has_usable_skill_for_slot(slot_idx: int) -> bool:
+	var entries: Array[Dictionary] = get_skill_submenu_entries_for_slot(slot_idx)
+	for entry: Dictionary in entries:
+		if bool(entry.get("usable", false)):
+			return true
+	return false
+
+
+## SPEC-12: 주문(스펠) 서브메뉴 전용 엔트리 조회 (spells.json 전투용 습득 주문 전용 — 스킬 제외)
+func get_spell_submenu_entries_for_slot(slot_idx: int) -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	if slot_idx < 0:
+		return entries
+
+	var combat_spells: Array[Dictionary] = get_combat_spells_for_slot(slot_idx)
+	for sp_def: Dictionary in combat_spells:
+		entries.append({
+			"kind": "spell",
+			"spell_def": sp_def,
+			"slot_idx": slot_idx,
+			"usable": can_cast_combat_spell(slot_idx, sp_def),
+		})
+	return entries
+
+
+## SPEC-12: [주문] 최상위 커맨드 활성 여부 (시전 가능한 전투 주문이 1개 이상일 때만 true)
+func has_usable_spell_for_slot(slot_idx: int) -> bool:
+	var entries: Array[Dictionary] = get_spell_submenu_entries_for_slot(slot_idx)
+	for entry: Dictionary in entries:
+		if bool(entry.get("usable", false)):
+			return true
+	return false
+
+
+## SPEC-12: 해당 파티 슬롯이 습득한 전투용 주문(1~7티어) 목록 조회 (school_id, tier, id 정렬)
 func get_combat_spells_for_slot(slot_idx: int) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	if party_manager == null:
@@ -605,6 +693,9 @@ func get_combat_spells_for_slot(slot_idx: int) -> Array[Dictionary]:
 	for sp_id: String in ch.learned_spells:
 		var sp_def: Dictionary = db_ref.get_spell(sp_id)
 		if sp_def.is_empty():
+			continue
+		var tier: int = int(sp_def.get("tier", 0))
+		if tier < 1 or tier > CharacterData.MAX_SPELL_TIER:
 			continue
 		var usable_raw: Variant = sp_def.get("usable_in", [])
 		if usable_raw is Array and (usable_raw as Array).has("combat"):
@@ -710,8 +801,9 @@ func has_repeat_commands() -> bool:
 func submit_repeat_commands() -> bool:
 	if phase != Phase.INPUT_PHASE or not has_repeat_commands():
 		return false
+	var target_round: int = round_number
 	var history: Dictionary = combat_engine.get_last_player_commands()
-	while phase == Phase.INPUT_PHASE and _input_cursor < _input_queue.size():
+	while phase == Phase.INPUT_PHASE and round_number == target_round and _input_cursor < _input_queue.size():
 		var slot_idx: int = _input_queue[_input_cursor]
 		var ch: CharacterData = party_manager.get_member_at(slot_idx)
 		var uid: String = ch.id if (ch != null and not ch.id.is_empty()) else ("ally_%d" % slot_idx)
@@ -738,7 +830,8 @@ func submit_auto_attack_commands() -> bool:
 	var alive_enemies: Array[int] = get_alive_enemy_indices()
 	if alive_enemies.is_empty():
 		return false
-	while phase == Phase.INPUT_PHASE and _input_cursor < _input_queue.size():
+	var target_round: int = round_number
+	while phase == Phase.INPUT_PHASE and round_number == target_round and _input_cursor < _input_queue.size():
 		var slot_idx: int = _input_queue[_input_cursor]
 		var act: ActionType = ActionType.AMBUSH if is_member_hidden(slot_idx) else ActionType.ATTACK
 		if not submit_command(act, alive_enemies[0]):
@@ -984,6 +1077,33 @@ func _wait_log_step(session_id: int) -> bool:
 	return _is_active_execute_session(session_id)
 
 
+## SPEC-16.1 / SPEC-06 4.4: 행동자별 배틀 로그 클리어 후 순차 1줄씩 출력
+## 라인 순서: actor -> action -> ["{hits} HIT" if has_hit_roll] -> result -> ["{targets} 사망" if died_targets]
+func _emit_sequential_action_log(
+	entry: Dictionary,
+	session_id: int,
+	summary_color: Color = COLOR_ALLY_ACTION
+) -> bool:
+	battle_log_cleared.emit()
+	var colored_lines: Array[Dictionary] = CombatLogFormatter.format_colored_lines(entry, LocalizationManager.t)
+	var plain_parts: PackedStringArray = PackedStringArray()
+	var emitted_count: int = 0
+	for item: Dictionary in colored_lines:
+		var line_text: String = String(item.get("text", ""))
+		if line_text.is_empty():
+			continue
+		if emitted_count > 0:
+			if not await _wait_log_step(session_id):
+				return false
+		var line_color: Color = item.get("color", UIPalette.TEXT_PRIMARY) as Color
+		plain_parts.append(line_text)
+		battle_log_line.emit(line_text, line_color)
+		emitted_count += 1
+	if not plain_parts.is_empty():
+		_log(" / ".join(plain_parts), summary_color)
+	return _is_active_execute_session(session_id)
+
+
 func _wait_vfx_impact(vfx_duration: float, session_id: int) -> bool:
 	if log_line_delay <= 0.0:
 		return _is_active_execute_session(session_id)
@@ -1069,25 +1189,30 @@ func _execute_ally_turn(member_idx: int, session_id: int) -> bool:
 				_play_sfx_safe(String(atk_audio.get("hit_sfx_id", "")))
 				_emit_basic_attack_vfx(false, [target_idx])
 
-			# SPEC-13.1: 통일 공격 로그 포맷 "{actor} / {action} / {hits} HIT / {damage}" (0타 시 MISS)
-			var atk_log_line: String = format_attack_log(ally.display_name, action_label, hits_landed, dmg)
-			battle_log_cleared.emit()
-			battle_log_line.emit(atk_log_line, COLOR_LOG_DAMAGE if hits_landed > 0 else COLOR_ALLY_ACTION)
-			_log(atk_log_line, COLOR_ALLY_ACTION)
-			combat_state_changed.emit()
-
-			# 사망 알림 (대상 사망 시에만 표시)
+			# SPEC-16.1 / SPEC-06 4.4: 행동자 클리어 후 순차 멀티라인 출력 (actor -> action -> {hits} HIT -> dmg|MISS -> [사망])
+			var atk_died: Array[String] = []
 			if defeated:
-				if not await _wait_log_step(session_id):
-					return true
-				_log(
-					LocalizationManager.t("COMBAT_DETAIL_ENEMY_DEFEATED", {"target": target_enemy.display_name}),
-					COLOR_VICTORY
-				)
-				battle_log_line.emit(
-					LocalizationManager.t("COMBAT_LOG_DEFEAT", {"target": target_enemy.display_name}),
-					COLOR_VICTORY
-				)
+				atk_died.append(target_enemy.display_name)
+			var atk_outcomes: Array[Dictionary] = []
+			if hits_landed > 0:
+				atk_outcomes.append({"type": "damage", "amount": dmg})
+			else:
+				atk_outcomes.append({"type": "miss"})
+			var atk_entry: Dictionary = {
+				"actor_name": ally.display_name,
+				"action_name": action_label,
+				"has_hit_roll": true,
+				"hit_count": hits_landed,
+				"outcomes": atk_outcomes,
+				"died_targets": atk_died,
+			}
+			combat_state_changed.emit()
+			if not await _emit_sequential_action_log(
+				atk_entry,
+				session_id,
+				COLOR_VICTORY if defeated else COLOR_ALLY_ACTION
+			):
+				return true
 
 			if get_alive_enemy_indices().is_empty():
 				if not await _wait_log_step(session_id):
@@ -1105,51 +1230,54 @@ func _execute_ally_turn(member_idx: int, session_id: int) -> bool:
 			return await _execute_ally_item(member_idx, ally, cmd, session_id)
 
 		ActionType.DEFEND:
-			battle_log_cleared.emit()
-			battle_log_line.emit(ally.display_name, COLOR_LOG_ACTOR)
-			if not await _wait_log_step(session_id):
+			var def_entry: Dictionary = {
+				"actor_name": ally.display_name,
+				"action_name": action_label,
+				"has_hit_roll": false,
+				"outcomes": [{"type": "defend"}],
+				"died_targets": [],
+			}
+			if not await _emit_sequential_action_log(def_entry, session_id, COLOR_ALLY_ACTION):
 				return true
-			battle_log_line.emit(action_label, COLOR_ALLY_ACTION)
-			if not await _wait_log_step(session_id):
-				return true
-			battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_DEFEND_STANCE"), COLOR_ALLY_ACTION)
-			_log(LocalizationManager.t("COMBAT_DETAIL_DEFEND", {"actor": ally.display_name}), COLOR_ALLY_ACTION)
 
 		ActionType.FLEE:
-			battle_log_cleared.emit()
-			battle_log_line.emit(ally.display_name, COLOR_LOG_ACTOR)
-			if not await _wait_log_step(session_id):
-				return true
-			battle_log_line.emit(action_label, COLOR_ALLY_ACTION)
-			if not await _wait_log_step(session_id):
+			var fled_ok: bool = randf() < flee_chance
+			var flee_entry: Dictionary = {
+				"actor_name": ally.display_name,
+				"action_name": action_label,
+				"has_hit_roll": false,
+				"outcomes": [{"type": "flee", "success": fled_ok}],
+				"died_targets": [],
+			}
+			if not await _emit_sequential_action_log(
+				flee_entry,
+				session_id,
+				COLOR_FLEE if fled_ok else COLOR_ALLY_ACTION
+			):
 				return true
 
-			if randf() < flee_chance:
-				battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_FLEE_SUCCESS"), COLOR_FLEE)
-				_log(LocalizationManager.t("COMBAT_DETAIL_FLEE_SUCCESS", {"actor": ally.display_name}), COLOR_FLEE)
+			if fled_ok:
 				if not await _wait_log_step(session_id):
 					return true
 				_finish_flee(session_id)
 				return true
-			else:
-				battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_FLEE_FAIL"), COLOR_ALLY_ACTION)
-				_log(LocalizationManager.t("COMBAT_DETAIL_FLEE_FAIL", {"actor": ally.display_name}), COLOR_ALLY_ACTION)
 
 		ActionType.HIDE:
-			battle_log_cleared.emit()
-			battle_log_line.emit(ally.display_name, COLOR_LOG_ACTOR)
-			if not await _wait_log_step(session_id):
-				return true
 			var hide_ok: bool = randf() < 0.75
 			if hide_ok:
 				_hidden_members[member_idx] = true
-				var msg_ok: String = LocalizationManager.t("COMBAT_LOG_HIDE_OK", {"actor": ally.display_name})
-				battle_log_line.emit(msg_ok, COLOR_ALLY_ACTION)
-				_log(msg_ok, COLOR_ALLY_ACTION)
-			else:
-				var msg_fail: String = LocalizationManager.t("COMBAT_LOG_HIDE_FAIL", {"actor": ally.display_name})
-				battle_log_line.emit(msg_fail, COLOR_ALLY_ACTION)
-				_log(msg_fail, COLOR_ALLY_ACTION)
+				var hide_u: CombatUnit = get_combat_unit_for_slot(member_idx)
+				if hide_u != null:
+					hide_u.is_hidden = true
+			var hide_entry: Dictionary = {
+				"actor_name": ally.display_name,
+				"action_name": action_label,
+				"has_hit_roll": false,
+				"outcomes": [{"type": "hide", "success": hide_ok}],
+				"died_targets": [],
+			}
+			if not await _emit_sequential_action_log(hide_entry, session_id, COLOR_ALLY_ACTION):
+				return true
 
 		ActionType.AMBUSH:
 			var amb_target_idx: int = int(cmd.get("target_index", -1))
@@ -1203,15 +1331,29 @@ func _execute_ally_turn(member_idx: int, session_id: int) -> bool:
 				_play_sfx_safe(String(amb_audio.get("hit_sfx_id", "")))
 				_emit_basic_attack_vfx(false, [amb_target_idx])
 
-			var amb_log_line: String = format_attack_log(ally.display_name, action_label, amb_hits, amb_dmg)
-			battle_log_cleared.emit()
-			battle_log_line.emit(amb_log_line, COLOR_LOG_DAMAGE if amb_hits > 0 else COLOR_ALLY_ACTION)
-			_log(amb_log_line, COLOR_ALLY_ACTION)
-			combat_state_changed.emit()
+			var amb_died: Array[String] = []
 			if amb_def:
-				if not await _wait_log_step(session_id):
-					return true
-				battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_DEFEAT", {"target": amb_enemy.display_name}), COLOR_VICTORY)
+				amb_died.append(amb_enemy.display_name)
+			var amb_outcomes: Array[Dictionary] = []
+			if amb_hits > 0:
+				amb_outcomes.append({"type": "damage", "amount": amb_dmg})
+			else:
+				amb_outcomes.append({"type": "miss"})
+			var amb_entry: Dictionary = {
+				"actor_name": ally.display_name,
+				"action_name": action_label,
+				"has_hit_roll": true,
+				"hit_count": amb_hits,
+				"outcomes": amb_outcomes,
+				"died_targets": amb_died,
+			}
+			combat_state_changed.emit()
+			if not await _emit_sequential_action_log(
+				amb_entry,
+				session_id,
+				COLOR_VICTORY if amb_def else COLOR_ALLY_ACTION
+			):
+				return true
 			if get_alive_enemy_indices().is_empty():
 				if not await _wait_log_step(session_id):
 					return true
@@ -1228,29 +1370,46 @@ func _execute_ally_turn(member_idx: int, session_id: int) -> bool:
 			var st_enemy_inst: EnemyInstance = enemies[st_target_idx]
 			var thief_u: CombatUnit = combat_engine.get_unit_by_id(ally.id if not ally.id.is_empty() else ("ally_%d" % member_idx))
 			var tgt_u: CombatUnit = combat_engine.enemy_units[st_target_idx] if st_target_idx < combat_engine.enemy_units.size() else null
-			battle_log_cleared.emit()
-			battle_log_line.emit(ally.display_name, COLOR_LOG_ACTOR)
-			if not await _wait_log_step(session_id):
-				return true
+			var st_db: DataDB = game_state.data_db if game_state != null else combat_engine.data_db
 			if tgt_u != null and not tgt_u.equipment_unlocked:
 				var d_res: Dictionary = combat_engine.steal_sys.attempt_disarm(thief_u, tgt_u, combat_engine.rng)
-				var d_key: String = "COMBAT_LOG_DISARM_OK" if bool(d_res.get("success", false)) else "COMBAT_LOG_DISARM_FAIL"
-				var d_msg: String = LocalizationManager.t(d_key, {"target": st_enemy_inst.display_name})
-				battle_log_line.emit(d_msg, COLOR_ALLY_ACTION)
-				_log(d_msg, COLOR_ALLY_ACTION)
+				var d_entry: Dictionary = {
+					"actor_name": ally.display_name,
+					"action_name": LocalizationManager.t("UI_CMD_DISARM"),
+					"has_hit_roll": false,
+					"outcomes": [{
+						"type": "disarm",
+						"success": bool(d_res.get("success", false)),
+						"target_name": st_enemy_inst.display_name,
+					}],
+					"died_targets": [],
+				}
+				if not await _emit_sequential_action_log(d_entry, session_id, COLOR_ALLY_ACTION):
+					return true
 			elif tgt_u != null:
-				var s_res: Dictionary = combat_engine.steal_sys.attempt_steal(thief_u, tgt_u, party_manager.party_inventory, combat_engine.rng)
-				if bool(s_res.get("success", false)):
-					var s_msg: String = LocalizationManager.t("COMBAT_LOG_STEAL_OK", {
-						"target": st_enemy_inst.display_name,
-						"item": String(s_res.get("item_id", "")),
-					})
-					battle_log_line.emit(s_msg, COLOR_VICTORY)
-					_log(s_msg, COLOR_VICTORY)
-				else:
-					var sf_msg: String = LocalizationManager.t("COMBAT_LOG_STEAL_FAIL", {"target": st_enemy_inst.display_name})
-					battle_log_line.emit(sf_msg, COLOR_ALLY_ACTION)
-					_log(sf_msg, COLOR_ALLY_ACTION)
+				var s_res: Dictionary = combat_engine.steal_sys.attempt_steal(thief_u, tgt_u, party_manager.party_inventory, combat_engine.rng, st_db)
+				var s_ok: bool = bool(s_res.get("success", false))
+				var stolen_id: String = String(s_res.get("item_id", ""))
+				var stolen_disp: String = stolen_id
+				if not stolen_id.is_empty() and st_db != null and st_db.is_loaded() and st_db.has_item(stolen_id):
+					stolen_disp = LocalizationManager.t(String(st_db.get_item(stolen_id).get("name_key", stolen_id)))
+				var s_entry: Dictionary = {
+					"actor_name": ally.display_name,
+					"action_name": LocalizationManager.t("UI_CMD_STEAL"),
+					"has_hit_roll": false,
+					"outcomes": [{
+						"type": "steal",
+						"success": s_ok,
+						"item_name": stolen_disp,
+					}],
+					"died_targets": [],
+				}
+				if not await _emit_sequential_action_log(
+					s_entry,
+					session_id,
+					COLOR_VICTORY if s_ok else COLOR_ALLY_ACTION
+				):
+					return true
 
 	return false
 
@@ -1304,17 +1463,21 @@ func _execute_ally_data_skill(
 
 	var res: Dictionary = combat_engine.execute_active_skill_for_unit(actor_u, data_skill_id, preferred_tid)
 	if not bool(res.get("success", false)):
-		battle_log_cleared.emit()
-		battle_log_line.emit(ally.display_name, COLOR_LOG_ACTOR)
-		if not await _wait_log_step(session_id):
-			return true
-		battle_log_line.emit(skill_name, COLOR_ALLY_ACTION)
-		if not await _wait_log_step(session_id):
-			return true
+		var fail_outcome: Dictionary = {"type": "no_effect"}
 		if String(res.get("reason", "")) == "cost_unmet":
-			var fail_msg: String = LocalizationManager.t("COMBAT_LOG_SKILL_COST_FAIL", {"actor": ally.display_name, "skill": skill_name})
-			battle_log_line.emit(fail_msg, COLOR_DEFEAT)
-			_log(fail_msg, COLOR_ALLY_ACTION)
+			fail_outcome = {
+				"type": "text",
+				"text": LocalizationManager.t("COMBAT_LOG_SKILL_COST_FAIL", {"actor": ally.display_name, "skill": skill_name}),
+			}
+		var fail_entry: Dictionary = {
+			"actor_name": ally.display_name,
+			"action_name": skill_name,
+			"has_hit_roll": false,
+			"outcomes": [fail_outcome],
+			"died_targets": [],
+		}
+		if not await _emit_sequential_action_log(fail_entry, session_id, COLOR_DEFEAT):
+			return true
 		return false
 
 	# 비용 차감(HP/Lv 등) 결과 파티원 반영
@@ -1344,64 +1507,87 @@ func _execute_ally_data_skill(
 			_play_sfx_safe(String(sk_sfx.get("hit_sfx_id", "")))
 		combat_state_changed.emit()
 
-		battle_log_cleared.emit()
-		if is_phys_skill:
-			# SPEC-13.1: 물리/다단 스킬 공격 로그 통일 포맷
-			var sk_atk_line: String = format_attack_log(ally.display_name, skill_name, sk_hits, applied_dmg)
-			battle_log_line.emit(sk_atk_line, COLOR_LOG_DAMAGE if sk_hits > 0 else COLOR_ALLY_ACTION)
-			_log(sk_atk_line, COLOR_ALLY_ACTION)
+		var sk_outcomes: Array[Dictionary] = []
+		if is_phys_skill and sk_hits <= 0:
+			sk_outcomes.append({"type": "miss"})
+		elif applied_dmg > 0:
+			sk_outcomes.append({"type": "damage", "amount": applied_dmg})
 		else:
-			battle_log_line.emit(ally.display_name, COLOR_LOG_ACTOR)
-			if not await _wait_log_step(session_id):
-				return true
-			battle_log_line.emit(skill_name, COLOR_ALLY_ACTION)
-			if not await _wait_log_step(session_id):
-				return true
-			battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_DAMAGE", {"damage": applied_dmg}), COLOR_LOG_DAMAGE)
-			_log(
-				LocalizationManager.t("COMBAT_DETAIL_ATTACK", {
-					"actor": ally.display_name,
-					"skill": skill_name,
-					"target": target_enemy.display_name,
-					"damage": applied_dmg,
-				}),
-				COLOR_ALLY_ACTION
-			)
+			sk_outcomes.append({"type": "no_effect"})
+		var inf_list: Variant = res.get("inflicted_effects", [])
+		if inf_list is Array:
+			for inf_r: Variant in (inf_list as Array):
+				if inf_r is Dictionary:
+					var inf_d: Dictionary = inf_r as Dictionary
+					var eff_id_s: String = String(inf_d.get("effect_id", inf_d.get("special_type", ""))).to_lower()
+					if eff_id_s in ["instant_death", "behead"] and bool(inf_d.get("triggered", false)):
+						sk_outcomes.append({"type": "instant_death"})
+					elif bool(inf_d.get("triggered", false)) and inf_d.has("status_id"):
+						sk_outcomes.append({"type": "status_applied", "status_id": eff_id_s})
+		var sk_died: Array[String] = []
 		if defeated:
-			if not await _wait_log_step(session_id):
-				return true
-			battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_DEFEAT", {"target": target_enemy.display_name}), COLOR_VICTORY)
+			sk_died.append(target_enemy.display_name)
+		var sk_entry: Dictionary = {
+			"actor_name": ally.display_name,
+			"action_name": skill_name,
+			"has_hit_roll": is_phys_skill or applied_dmg > 0,
+			"hit_count": sk_hits,
+			"outcomes": sk_outcomes,
+			"died_targets": sk_died,
+		}
+		if not await _emit_sequential_action_log(
+			sk_entry,
+			session_id,
+			COLOR_VICTORY if defeated else COLOR_ALLY_ACTION
+		):
+			return true
+
 		if get_alive_enemy_indices().is_empty():
 			if not await _wait_log_step(session_id):
 				return true
 			_finish_victory(session_id)
 			return true
 	elif int(res.get("heal", 0)) > 0:
-		battle_log_cleared.emit()
-		battle_log_line.emit(ally.display_name, COLOR_LOG_ACTOR)
-		if not await _wait_log_step(session_id):
-			return true
-		battle_log_line.emit(skill_name, COLOR_ALLY_ACTION)
-		if not await _wait_log_step(session_id):
-			return true
 		var h_amt: int = int(res["heal"])
 		_play_sfx_safe(String(sk_sfx.get("hit_sfx_id", "")))
 		ally_healed.emit(member_idx, h_amt)
 		combat_state_changed.emit()
-		battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_HEAL_TARGET", {"target": ally.display_name, "heal": h_amt}), COLOR_LOG_HEAL)
+		var heal_entry: Dictionary = {
+			"actor_name": ally.display_name,
+			"action_name": skill_name,
+			"has_hit_roll": false,
+			"outcomes": [{"type": "heal", "amount": h_amt}],
+			"died_targets": [],
+		}
+		if not await _emit_sequential_action_log(heal_entry, session_id, COLOR_LOG_HEAL):
+			return true
 	elif not (res.get("barriers_granted", {}) as Dictionary).is_empty():
-		battle_log_cleared.emit()
-		battle_log_line.emit(ally.display_name, COLOR_LOG_ACTOR)
-		if not await _wait_log_step(session_id):
-			return true
-		battle_log_line.emit(skill_name, COLOR_ALLY_ACTION)
-		if not await _wait_log_step(session_id):
-			return true
 		_play_sfx_safe(String(sk_sfx.get("hit_sfx_id", "")))
 		var b_map: Dictionary = res["barriers_granted"] as Dictionary
+		var b_outcomes: Array[Dictionary] = []
 		for b_type_raw: Variant in b_map.keys():
-			var b_msg: String = LocalizationManager.t("COMBAT_LOG_BARRIER_BLOCK", {"target": ally.display_name, "type": String(b_type_raw)})
-			battle_log_line.emit(b_msg, COLOR_ALLY_ACTION)
+			b_outcomes.append({"type": "buff", "stat": String(b_type_raw).to_upper(), "applied": true})
+		var b_entry: Dictionary = {
+			"actor_name": ally.display_name,
+			"action_name": skill_name,
+			"has_hit_roll": false,
+			"outcomes": b_outcomes,
+			"died_targets": [],
+		}
+		if not await _emit_sequential_action_log(b_entry, session_id, COLOR_ALLY_ACTION):
+			return true
+	else:
+		var fallback_entry: Dictionary = res.get("log_entry", {}) as Dictionary if res.get("log_entry", null) is Dictionary else {}
+		if fallback_entry.is_empty():
+			fallback_entry = {
+				"actor_name": ally.display_name,
+				"action_name": skill_name,
+				"has_hit_roll": false,
+				"outcomes": [{"type": "no_effect"}],
+				"died_targets": [],
+			}
+		if not await _emit_sequential_action_log(fallback_entry, session_id, COLOR_ALLY_ACTION):
+			return true
 
 	return false
 
@@ -1418,13 +1604,6 @@ func _execute_ally_spell(member_idx: int, ally: CharacterData, cmd: Dictionary, 
 		return false
 
 	var spell_name: String = LocalizationManager.t(String(sp_def.get("name_key", spell_id)))
-	battle_log_cleared.emit()
-	battle_log_line.emit(ally.display_name, COLOR_LOG_ACTOR)
-	if not await _wait_log_step(session_id):
-		return true
-	battle_log_line.emit(spell_name, COLOR_ALLY_ACTION)
-	if not await _wait_log_step(session_id):
-		return true
 
 	# CombatUnit 현재 HP 동기화
 	for s_i: int in range(PartyManager.MAX_PARTY_SIZE):
@@ -1460,29 +1639,35 @@ func _execute_ally_spell(member_idx: int, ally: CharacterData, cmd: Dictionary, 
 	var res: Dictionary = combat_engine.cast_combat_spell_for_unit(actor_u, spell_id, preferred_tid)
 	if not bool(res.get("success", false)):
 		var reason: String = String(res.get("reason", ""))
+		var fail_outcome: Dictionary = {"type": "no_effect"}
 		if reason == "silenced":
-			var sil_msg: String = LocalizationManager.t("COMBAT_LOG_SPELL_SILENCED", {"actor": ally.display_name})
-			battle_log_line.emit(sil_msg, COLOR_DEFEAT)
-			_log(sil_msg, COLOR_ALLY_ACTION)
+			fail_outcome = {"type": "text", "text": LocalizationManager.t("COMBAT_LOG_SPELL_SILENCED", {"actor": ally.display_name})}
 		elif reason == "no_slot":
-			var slot_msg: String = LocalizationManager.t("COMBAT_LOG_SPELL_NO_SLOT", {"actor": ally.display_name, "spell": spell_name})
-			battle_log_line.emit(slot_msg, COLOR_DEFEAT)
-			_log(slot_msg, COLOR_ALLY_ACTION)
+			fail_outcome = {"type": "text", "text": LocalizationManager.t("COMBAT_LOG_SPELL_NO_SLOT", {"actor": ally.display_name, "spell": spell_name})}
+		var sp_fail_entry: Dictionary = {
+			"actor_name": ally.display_name,
+			"action_name": spell_name,
+			"has_hit_roll": false,
+			"outcomes": [fail_outcome],
+			"died_targets": [],
+		}
+		if not await _emit_sequential_action_log(sp_fail_entry, session_id, COLOR_DEFEAT):
+			return true
 		return false
 
 	var sp_sfx: Dictionary = AudioConfig.resolve_spell_sfx(sp_def)
 	var sp_vfx_id: String = String(sp_def.get("vfx_id", "")).strip_edges()
 	_play_sfx_safe(String(sp_sfx.get("cast_sfx_id", "")))
 
-	if bool(res.get("forgets_on_use", false)):
-		var f_msg: String = LocalizationManager.t("COMBAT_LOG_SPELL_FORGOT", {"actor": ally.display_name, "spell": spell_name})
-		battle_log_line.emit(f_msg, COLOR_COMBAT_HEADER)
-		_log(f_msg, COLOR_COMBAT_HEADER)
+	var spell_log_color: Color = COLOR_ALLY_ACTION
 
 	match eff_type:
 		"element_damage":
 			var target_results: Array = res.get("target_results", []) as Array
 			var hit_enemy_indices: Array[int] = []
+			var total_applied_dmg: int = 0
+			var sp_outcomes: Array[Dictionary] = []
+			var sp_died: Array[String] = []
 			for tr_raw: Variant in target_results:
 				if not (tr_raw is Dictionary):
 					continue
@@ -1495,21 +1680,42 @@ func _execute_ally_spell(member_idx: int, ally: CharacterData, cmd: Dictionary, 
 				var d_val: int = int(tr.get("damage", 0))
 				if bool(tr.get("absorbed", false)) and d_val < 0:
 					e_inst.chp = mini(e_inst.mhp, e_inst.chp + (-d_val))
-					battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_ABSORB", {"heal": -d_val}), COLOR_LOG_HEAL)
+					sp_outcomes.append({"type": "absorb", "amount": -d_val})
 				elif bool(tr.get("immune", false)):
-					battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_IMMUNE"), COLOR_ALLY_ACTION)
+					sp_outcomes.append({"type": "immune"})
 				elif d_val > 0:
 					var applied: int = e_inst.take_damage(d_val)
 					var defeated: bool = not e_inst.is_alive()
+					total_applied_dmg += applied
 					hit_enemy_indices.append(e_slot)
 					enemy_damaged.emit(e_slot, applied, defeated)
-					battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_DAMAGE", {"damage": applied}), COLOR_LOG_DAMAGE)
-					if defeated:
-						battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_DEFEAT", {"target": e_inst.display_name}), COLOR_VICTORY)
+					if defeated and not sp_died.has(e_inst.display_name):
+						sp_died.append(e_inst.display_name)
 			if AudioConfig.should_play_multi_target_hit_sfx(target_results):
 				_play_sfx_safe(String(sp_sfx.get("hit_sfx_id", "")))
 				_emit_spell_vfx(sp_vfx_id, false, hit_enemy_indices)
+			if not hit_enemy_indices.is_empty():
+				sp_outcomes.insert(0, {"type": "damage", "amount": total_applied_dmg})
+			elif sp_outcomes.is_empty():
+				sp_outcomes.append({"type": "no_effect"})
+			var sp_dmg_entry: Dictionary = {
+				"actor_name": ally.display_name,
+				"action_name": spell_name,
+				"has_hit_roll": not hit_enemy_indices.is_empty(),
+				"hit_count": hit_enemy_indices.size(),
+				"outcomes": sp_outcomes,
+				"died_targets": sp_died,
+			}
+			spell_log_color = COLOR_VICTORY if not sp_died.is_empty() else (COLOR_LOG_DAMAGE if total_applied_dmg > 0 else COLOR_ALLY_ACTION)
 			combat_state_changed.emit()
+			if not await _emit_sequential_action_log(sp_dmg_entry, session_id, spell_log_color):
+				return true
+			if bool(res.get("forgets_on_use", false)):
+				if not await _wait_log_step(session_id):
+					return true
+				var f_msg_d: String = LocalizationManager.t("COMBAT_LOG_SPELL_FORGOT", {"actor": ally.display_name, "spell": spell_name})
+				battle_log_line.emit(f_msg_d, COLOR_COMBAT_HEADER)
+				_log(f_msg_d, COLOR_COMBAT_HEADER)
 			if get_alive_enemy_indices().is_empty():
 				if not await _wait_log_step(session_id):
 					return true
@@ -1527,20 +1733,54 @@ func _execute_ally_spell(member_idx: int, ally: CharacterData, cmd: Dictionary, 
 			if AudioConfig.should_play_hit_sfx(0, false, h_amt > 0 or eff_type == "revive"):
 				_play_sfx_safe(String(sp_sfx.get("hit_sfx_id", "")))
 				_emit_spell_vfx(sp_vfx_id, true, _resolve_ally_vfx_indices(scope, member_idx, target_idx))
+			var heal_outcomes: Array[Dictionary] = []
 			if eff_type == "revive":
-				var rev_ch: CharacterData = party_manager.get_member_at(target_idx)
-				var rev_name: String = rev_ch.display_name if rev_ch != null else ally.display_name
-				battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_REVIVE", {"target": rev_name, "hp": h_amt}), COLOR_LOG_HEAL)
+				if h_amt > 0:
+					heal_outcomes.append({"type": "revive", "amount": h_amt})
+				else:
+					heal_outcomes.append({"type": "no_effect"})
 			elif h_amt > 0:
 				if target_idx >= 0:
 					ally_healed.emit(target_idx, h_amt)
-				battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_HEAL_ALL" if scope == "all_allies" else "COMBAT_LOG_HEAL_TARGET", {"target": ally.display_name, "heal": h_amt}), COLOR_LOG_HEAL)
+				heal_outcomes.append({"type": "heal", "amount": h_amt})
+			else:
+				heal_outcomes.append({"type": "no_effect"})
+			var sp_heal_entry: Dictionary = {
+				"actor_name": ally.display_name,
+				"action_name": spell_name,
+				"has_hit_roll": false,
+				"outcomes": heal_outcomes,
+				"died_targets": [],
+			}
+			spell_log_color = COLOR_LOG_HEAL if h_amt > 0 else COLOR_ALLY_ACTION
 			combat_state_changed.emit()
+			if not await _emit_sequential_action_log(sp_heal_entry, session_id, spell_log_color):
+				return true
+			if bool(res.get("forgets_on_use", false)):
+				if not await _wait_log_step(session_id):
+					return true
+				var f_msg_h: String = LocalizationManager.t("COMBAT_LOG_SPELL_FORGOT", {"actor": ally.display_name, "spell": spell_name})
+				battle_log_line.emit(f_msg_h, COLOR_COMBAT_HEADER)
+				_log(f_msg_h, COLOR_COMBAT_HEADER)
 
 		"guaranteed_flee":
-			if bool(res.get("fled", false)):
+			var fled_sp: bool = bool(res.get("fled", false))
+			if fled_sp:
 				_emit_spell_vfx(sp_vfx_id, true, _resolve_ally_vfx_indices(scope, member_idx, target_idx))
-				battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_FLEE_SUCCESS"), COLOR_FLEE)
+			var sp_flee_entry: Dictionary = {
+				"actor_name": ally.display_name,
+				"action_name": spell_name,
+				"has_hit_roll": false,
+				"outcomes": [{"type": "flee", "success": fled_sp}],
+				"died_targets": [],
+			}
+			if not await _emit_sequential_action_log(
+				sp_flee_entry,
+				session_id,
+				COLOR_FLEE if fled_sp else COLOR_ALLY_ACTION
+			):
+				return true
+			if fled_sp:
 				if not await _wait_log_step(session_id):
 					return true
 				_finish_flee(session_id)
@@ -1562,8 +1802,29 @@ func _execute_ally_spell(member_idx: int, ally: CharacterData, cmd: Dictionary, 
 						_emit_spell_vfx(sp_vfx_id, false, eff_e_indices)
 				else:
 					_emit_spell_vfx(sp_vfx_id, true, _resolve_ally_vfx_indices(scope, member_idx, target_idx))
+			var sp_entry: Dictionary = res.get("log_entry", {}) as Dictionary if res.get("log_entry", null) is Dictionary else {}
+			if not sp_entry.is_empty():
+				sp_entry = sp_entry.duplicate(true)
+				sp_entry["actor_name"] = ally.display_name
+				sp_entry["action_name"] = spell_name
+			else:
+				sp_entry = {
+					"actor_name": ally.display_name,
+					"action_name": spell_name,
+					"has_hit_roll": false,
+					"outcomes": [{"type": "no_effect"}],
+					"died_targets": [],
+				}
 			party_manager.party_updated.emit()
 			combat_state_changed.emit()
+			if not await _emit_sequential_action_log(sp_entry, session_id, COLOR_ALLY_ACTION):
+				return true
+			if bool(res.get("forgets_on_use", false)):
+				if not await _wait_log_step(session_id):
+					return true
+				var f_msg_o: String = LocalizationManager.t("COMBAT_LOG_SPELL_FORGOT", {"actor": ally.display_name, "spell": spell_name})
+				battle_log_line.emit(f_msg_o, COLOR_COMBAT_HEADER)
+				_log(f_msg_o, COLOR_COMBAT_HEADER)
 
 	return false
 
@@ -1595,13 +1856,6 @@ func _execute_ally_item(member_idx: int, ally: CharacterData, cmd: Dictionary, s
 
 	var id_svc: IdentifyService = IdentifyService.new()
 	var item_name: String = LocalizationManager.t(id_svc.get_display_name_key(inst, db_ref))
-	battle_log_cleared.emit()
-	battle_log_line.emit(ally.display_name, COLOR_LOG_ACTOR)
-	if not await _wait_log_step(session_id):
-		return true
-	battle_log_line.emit(item_name, COLOR_ALLY_ACTION)
-	if not await _wait_log_step(session_id):
-		return true
 
 	for s_i: int in range(PartyManager.MAX_PARTY_SIZE):
 		var m_ch: CharacterData = party_manager.get_member_at(s_i)
@@ -1641,15 +1895,15 @@ func _execute_ally_item(member_idx: int, ally: CharacterData, cmd: Dictionary, s
 	var item_vfx_id: String = String(sp_def.get("vfx_id", "")).strip_edges()
 	_play_sfx_safe(String(item_sp_sfx.get("cast_sfx_id", "")))
 
-	if bool(res.get("item_broken", false)):
-		var brk_msg: String = LocalizationManager.t("COMBAT_LOG_ITEM_BROKEN", {"item": item_name})
-		battle_log_line.emit(brk_msg, COLOR_DEFEAT)
-		_log(brk_msg, COLOR_DEFEAT)
+	var item_log_color: Color = COLOR_ALLY_ACTION
 
 	match eff_type:
 		"element_damage":
 			var target_results: Array = res.get("target_results", []) as Array
 			var item_hit_enemies: Array[int] = []
+			var total_it_dmg: int = 0
+			var it_outcomes: Array[Dictionary] = []
+			var it_died: Array[String] = []
 			for tr_raw: Variant in target_results:
 				if not (tr_raw is Dictionary):
 					continue
@@ -1661,22 +1915,43 @@ func _execute_ally_item(member_idx: int, ally: CharacterData, cmd: Dictionary, s
 				var d_val: int = int(tr.get("damage", 0))
 				if bool(tr.get("absorbed", false)) and d_val < 0:
 					e_inst.chp = mini(e_inst.mhp, e_inst.chp + (-d_val))
-					battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_ABSORB", {"heal": -d_val}), COLOR_LOG_HEAL)
+					it_outcomes.append({"type": "absorb", "amount": -d_val})
 				elif bool(tr.get("immune", false)):
-					battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_IMMUNE"), COLOR_ALLY_ACTION)
+					it_outcomes.append({"type": "immune"})
 				elif d_val > 0:
 					var applied: int = e_inst.take_damage(d_val)
 					var defeated: bool = not e_inst.is_alive()
+					total_it_dmg += applied
 					item_hit_enemies.append(e_slot)
 					enemy_damaged.emit(e_slot, applied, defeated)
-					battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_DAMAGE", {"damage": applied}), COLOR_LOG_DAMAGE)
-					if defeated:
-						battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_DEFEAT", {"target": e_inst.display_name}), COLOR_VICTORY)
+					if defeated and not it_died.has(e_inst.display_name):
+						it_died.append(e_inst.display_name)
 			if AudioConfig.should_play_multi_target_hit_sfx(target_results):
 				_play_sfx_safe(String(item_sp_sfx.get("hit_sfx_id", "")))
 				_emit_spell_vfx(item_vfx_id, false, item_hit_enemies)
+			if not item_hit_enemies.is_empty():
+				it_outcomes.insert(0, {"type": "damage", "amount": total_it_dmg})
+			elif it_outcomes.is_empty():
+				it_outcomes.append({"type": "no_effect"})
+			var it_dmg_entry: Dictionary = {
+				"actor_name": ally.display_name,
+				"action_name": item_name,
+				"has_hit_roll": not item_hit_enemies.is_empty(),
+				"hit_count": item_hit_enemies.size(),
+				"outcomes": it_outcomes,
+				"died_targets": it_died,
+			}
+			item_log_color = COLOR_VICTORY if not it_died.is_empty() else (COLOR_LOG_DAMAGE if total_it_dmg > 0 else COLOR_ALLY_ACTION)
 			party_manager.party_updated.emit()
 			combat_state_changed.emit()
+			if not await _emit_sequential_action_log(it_dmg_entry, session_id, item_log_color):
+				return true
+			if bool(res.get("item_broken", false)):
+				if not await _wait_log_step(session_id):
+					return true
+				var brk_msg_d: String = LocalizationManager.t("COMBAT_LOG_ITEM_BROKEN", {"item": item_name})
+				battle_log_line.emit(brk_msg_d, COLOR_DEFEAT)
+				_log(brk_msg_d, COLOR_DEFEAT)
 			if get_alive_enemy_indices().is_empty():
 				if not await _wait_log_step(session_id):
 					return true
@@ -1693,13 +1968,35 @@ func _execute_ally_item(member_idx: int, ally: CharacterData, cmd: Dictionary, s
 			if AudioConfig.should_play_hit_sfx(0, false, h_amt > 0 or eff_type == "revive"):
 				_play_sfx_safe(String(item_sp_sfx.get("hit_sfx_id", "")))
 				_emit_spell_vfx(item_vfx_id, true, _resolve_ally_vfx_indices(scope, member_idx, target_idx))
-			if h_amt > 0:
+			var it_h_outcomes: Array[Dictionary] = []
+			if eff_type == "revive":
+				if h_amt > 0:
+					it_h_outcomes.append({"type": "revive", "amount": h_amt})
+				else:
+					it_h_outcomes.append({"type": "no_effect"})
+			elif h_amt > 0:
 				if target_idx >= 0:
 					ally_healed.emit(target_idx, h_amt)
-				var tgt_ch: CharacterData = party_manager.get_member_at(target_idx)
-				var tgt_name: String = tgt_ch.display_name if tgt_ch != null else ally.display_name
-				battle_log_line.emit(LocalizationManager.t("COMBAT_LOG_HEAL_TARGET", {"target": tgt_name, "heal": h_amt}), COLOR_LOG_HEAL)
+				it_h_outcomes.append({"type": "heal", "amount": h_amt})
+			else:
+				it_h_outcomes.append({"type": "no_effect"})
+			var it_heal_entry: Dictionary = {
+				"actor_name": ally.display_name,
+				"action_name": item_name,
+				"has_hit_roll": false,
+				"outcomes": it_h_outcomes,
+				"died_targets": [],
+			}
+			item_log_color = COLOR_LOG_HEAL if h_amt > 0 else COLOR_ALLY_ACTION
 			combat_state_changed.emit()
+			if not await _emit_sequential_action_log(it_heal_entry, session_id, item_log_color):
+				return true
+			if bool(res.get("item_broken", false)):
+				if not await _wait_log_step(session_id):
+					return true
+				var brk_msg_h: String = LocalizationManager.t("COMBAT_LOG_ITEM_BROKEN", {"item": item_name})
+				battle_log_line.emit(brk_msg_h, COLOR_DEFEAT)
+				_log(brk_msg_h, COLOR_DEFEAT)
 		_:
 			var extra_tr: Array = res.get("target_results", []) as Array
 			if (not extra_tr.is_empty() and AudioConfig.should_play_multi_target_hit_sfx(extra_tr)) or extra_tr.is_empty():
@@ -1717,8 +2014,29 @@ func _execute_ally_item(member_idx: int, ally: CharacterData, cmd: Dictionary, s
 						_emit_spell_vfx(item_vfx_id, false, eff_e_idx)
 					else:
 						_emit_spell_vfx(item_vfx_id, true, _resolve_ally_vfx_indices(scope, member_idx, target_idx))
+			var it_entry: Dictionary = res.get("log_entry", {}) as Dictionary if res.get("log_entry", null) is Dictionary else {}
+			if not it_entry.is_empty():
+				it_entry = it_entry.duplicate(true)
+				it_entry["actor_name"] = ally.display_name
+				it_entry["action_name"] = item_name
+			else:
+				it_entry = {
+					"actor_name": ally.display_name,
+					"action_name": item_name,
+					"has_hit_roll": false,
+					"outcomes": [{"type": "no_effect"}],
+					"died_targets": [],
+				}
 			party_manager.party_updated.emit()
 			combat_state_changed.emit()
+			if not await _emit_sequential_action_log(it_entry, session_id, COLOR_ALLY_ACTION):
+				return true
+			if bool(res.get("item_broken", false)):
+				if not await _wait_log_step(session_id):
+					return true
+				var brk_msg_o: String = LocalizationManager.t("COMBAT_LOG_ITEM_BROKEN", {"item": item_name})
+				battle_log_line.emit(brk_msg_o, COLOR_DEFEAT)
+				_log(brk_msg_o, COLOR_DEFEAT)
 
 	return false
 
@@ -1796,29 +2114,29 @@ func _execute_enemy_turn(enemy_idx: int, planned_ally_idx: int, session_id: int)
 		_play_sfx_safe(String(mon_audio.get("hit_sfx_id", "")))
 		_emit_basic_attack_vfx(true, [target_idx])
 
-	var enemy_atk_line: String = format_attack_log(
-		enemy.display_name,
-		LocalizationManager.t("UI_CMD_ATTACK"),
-		hits_landed,
-		dmg
-	)
-	battle_log_cleared.emit()
-	battle_log_line.emit(enemy_atk_line, COLOR_ENEMY_ACTION if hits_landed > 0 else COLOR_ALLY_ACTION)
-	_log(enemy_atk_line, COLOR_ENEMY_ACTION)
-	combat_state_changed.emit()
-
-	# 사망 알림 (대상 사망 시에만 표시)
+	var e_died: Array[String] = []
 	if defeated:
-		if not await _wait_log_step(session_id):
-			return true
-		_log(
-			LocalizationManager.t("COMBAT_DETAIL_ALLY_DEFEATED", {"target": target_ally.display_name}),
-			COLOR_DEFEAT
-		)
-		battle_log_line.emit(
-			LocalizationManager.t("COMBAT_LOG_DEFEAT", {"target": target_ally.display_name}),
-			COLOR_DEFEAT
-		)
+		e_died.append(target_ally.display_name)
+	var e_outcomes: Array[Dictionary] = []
+	if hits_landed > 0:
+		e_outcomes.append({"type": "damage", "amount": dmg})
+	else:
+		e_outcomes.append({"type": "miss"})
+	var enemy_atk_entry: Dictionary = {
+		"actor_name": enemy.display_name,
+		"action_name": LocalizationManager.t("UI_CMD_ATTACK"),
+		"has_hit_roll": true,
+		"hit_count": hits_landed,
+		"outcomes": e_outcomes,
+		"died_targets": e_died,
+	}
+	combat_state_changed.emit()
+	if not await _emit_sequential_action_log(
+		enemy_atk_entry,
+		session_id,
+		COLOR_DEFEAT if defeated else COLOR_ENEMY_ACTION
+	):
+		return true
 
 	if party_manager.is_wiped_out():
 		if not await _wait_log_step(session_id):

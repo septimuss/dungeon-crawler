@@ -20,8 +20,8 @@ extends Control
 		update_standing_layout()
 @export var use_pixel_filter: bool = false
 
-const PANEL_BG_SOFT: Color = Color(0.06, 0.07, 0.11, 0.72)
-const PANEL_BORDER_NORMAL: Color = Color(0.46, 0.50, 0.60, 0.92)
+const PANEL_BG_SOFT: Color = Color(UIPalette.SURFACE_MAIN.r, UIPalette.SURFACE_MAIN.g, UIPalette.SURFACE_MAIN.b, 0.72)
+const PANEL_BORDER_NORMAL: Color = UIPalette.BORDER_STRONG
 
 var asset_registry: AssetRegistry
 var _displayed_character: CharacterData = null
@@ -149,7 +149,10 @@ func _build_layout() -> void:
 	_standing_fallback_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_standing_fallback_panel.clip_contents = true
 	_standing_fallback_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_standing_fallback_panel.add_theme_stylebox_override("panel", _make_style())
+	_standing_fallback_panel.add_theme_stylebox_override(
+		"panel",
+		UIStyleKit.get_panel_style("panel_box_sub", "", asset_registry)
+	)
 	_standing_fallback_panel.visible = false
 	add_child(_standing_fallback_panel)
 
@@ -158,7 +161,7 @@ func _build_layout() -> void:
 	_standing_fallback_initial.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_standing_fallback_initial.clip_text = true
 	_standing_fallback_initial.add_theme_font_size_override("font_size", 64)
-	_standing_fallback_initial.add_theme_color_override("font_color", Color(0.88, 0.90, 0.96, 0.78))
+	_standing_fallback_initial.add_theme_color_override("font_color", UIPalette.TEXT_MUTED)
 	_standing_fallback_initial.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_standing_fallback_panel.add_child(_standing_fallback_initial)
 
@@ -168,7 +171,7 @@ func _build_layout() -> void:
 	_standing_fallback_name.clip_text = true
 	_standing_fallback_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_standing_fallback_name.add_theme_font_size_override("font_size", 20)
-	_standing_fallback_name.add_theme_color_override("font_color", Color(0.95, 0.92, 0.80, 0.92))
+	_standing_fallback_name.add_theme_color_override("font_color", UIPalette.TEXT_PRIMARY)
 	_standing_fallback_name.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_standing_fallback_panel.add_child(_standing_fallback_name)
 
@@ -188,18 +191,3 @@ func _get_2d_filter() -> CanvasItem.TextureFilter:
 		CanvasItem.TEXTURE_FILTER_NEAREST if use_pixel_filter
 		else CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	)
-
-
-func _make_style() -> StyleBoxFlat:
-	var style: StyleBoxFlat = StyleBoxFlat.new()
-	style.bg_color = PANEL_BG_SOFT
-	style.border_color = PANEL_BORDER_NORMAL
-	style.border_width_left = 2
-	style.border_width_top = 2
-	style.border_width_right = 2
-	style.border_width_bottom = 2
-	style.corner_radius_top_left = 4
-	style.corner_radius_top_right = 4
-	style.corner_radius_bottom_left = 4
-	style.corner_radius_bottom_right = 4
-	return style

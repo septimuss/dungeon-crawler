@@ -25,7 +25,7 @@ func _assert(condition: bool, label: String) -> void:
 
 
 func _run_all_tests() -> void:
-	print("=== SPEC-08 ~ SPEC-15 Headless Unit & Integration Test Runner ===")
+	print("=== SPEC-08 ~ SPEC-16 Headless Unit & Integration Test Runner ===")
 
 	# SPEC-08 suite
 	test_data_db_load_and_validate()
@@ -112,6 +112,11 @@ func _run_all_tests() -> void:
 	# SPEC-15 suite
 	test_vfx_db_and_asset_registry()
 	await test_spell_and_basic_attack_vfx_combat_integration()
+
+	# SPEC-16 suite
+	await test_spec16_ui_kit_palette_fallbacks_and_overrides()
+	await test_spec16_combat_commands_and_input_guards()
+	await test_spec16_combat_log_formatter_and_live_logs()
 
 	# Standalone Windows Release Build Pipeline suite
 	await test_windows_release_build_pipeline()
@@ -930,8 +935,12 @@ func test_party_manage_ui_create_swap_remove() -> void:
 	)
 	_assert(_count_visible_cards(town_ui._party_cards) == 2, "[PartyManageUI] TownUI shows 2 visible cards")
 	var first_occ_slot: int = pm.get_occupied_slot_indices()[0]
-	var card0_name: String = (town_ui._party_cards[first_occ_slot]["name_label"] as Label).text
-	_assert(card0_name == name_slot1, "[PartyManageUI] TownUI card synced immediately after swap")
+	var card0_dict: Dictionary = town_ui._party_cards[first_occ_slot] as Dictionary
+	var card0_char_id: String = String(card0_dict.get("character_id", ""))
+	_assert(
+		card0_char_id == pm.party_members[0].id and not card0_dict.has("name_label"),
+		"[PartyManageUI] TownUI Galleria card synced immediately after swap without name label"
+	)
 
 	# 런타임 언어 전환 (locale_changed) 반영 확인 후 복원
 	var loc: Node = root.get_node_or_null("LocalizationManager")
@@ -1145,7 +1154,7 @@ func test_town_tavern_fixed_ui_flow() -> void:
 	_assert(sizes_ko["left_menu"] == Vector2(260.0, 360.0), "[FixedUI] Left menu fixed at 260x360")
 	_assert(sizes_ko["standing"] == Vector2(1280.0, 720.0), "[FixedUI] Shared StandingPortraitUI matches 1280x720 stage")
 	_assert(sizes_ko["party_bar"] == Vector2(1240.0, 124.0), "[FixedUI] Bottom party bar fixed at 1240x124")
-	_assert(sizes_ko["party_slot_0"] == Vector2(196.0, 112.0), "[FixedUI] Party slot fixed at 196x112")
+	_assert(sizes_ko["party_slot_0"] == Vector2(188.0, 124.0), "[FixedUI] Party slot fixed at Galleria 188x124")
 	_assert(sizes_ko["add_list"] == Vector2(520.0, 420.0), "[FixedUI] Tavern add list fixed at 520x420")
 	_assert(sizes_ko["status_dummy"] == Vector2(200.0, 240.0), "[FixedUI] Status dummy menu fixed at 200x240")
 	_assert(sizes_ko["status_detail"] == Vector2(760.0, 450.0), "[FixedUI] Status detail panel fixed at 760x450")
@@ -1171,9 +1180,9 @@ func test_town_tavern_fixed_ui_flow() -> void:
 	var all_six_frames_visible: bool = true
 	for card_raw: Variant in town_ui._party_cards:
 		var frame: Control = (card_raw as Dictionary)["slot_frame"] as Control
-		if not frame.visible or frame.size != Vector2(196.0, 112.0):
+		if not frame.visible or frame.size != Vector2(188.0, 124.0):
 			all_six_frames_visible = false
-	_assert(all_six_frames_visible, "[FixedUI] All 6 slot frames stay visible (196x112) even with 1 member")
+	_assert(all_six_frames_visible, "[FixedUI] All 6 slot frames stay visible (188x124) even with 1 member")
 	pm.init_default_party(main.get_node("GameState").data_db)
 
 	# Config 좌측 메뉴 교체 및 Reset 확인 팝업(480x220) 검증
@@ -1566,15 +1575,19 @@ func test_shared_party_bar_combat_and_town() -> void:
 		var all_fixed_size: bool = true
 		var empty_slots_ok: bool = true
 		var no_forbidden_fields: bool = true
+		var no_char_names: bool = true
 		for i: int in range(6):
 			var frame: Panel = bar.get_slot_frame(i)
-			if frame == null or not frame.visible or frame.size != Vector2(196.0, 112.0):
+			if frame == null or not frame.visible or frame.size != Vector2(188.0, 124.0):
 				all_fixed_size = false
 			var vis_txt: String = bar.get_slot_visible_text(i)
 			if i in [1, 3, 5]:
 				if bar.get_slot_control(i).visible or vis_txt.is_empty():
 					empty_slots_ok = false
 			else:
+				var slot_ch: CharacterData = pm.get_member_at(i)
+				if slot_ch != null and vis_txt.contains(slot_ch.display_name):
+					no_char_names = false
 				if (
 					vis_txt.contains("Lv")
 					or vis_txt.contains("EXP")
@@ -1583,9 +1596,10 @@ func test_shared_party_bar_combat_and_town() -> void:
 					or vis_txt.contains("▼")
 				):
 					no_forbidden_fields = false
-		_assert(all_fixed_size, "[PartyBarUI] %s keeps all 6 slots fixed at 196x112 (no auto-expand)" % label_prefix)
+		_assert(all_fixed_size, "[PartyBarUI] %s keeps all 6 slots fixed at 188x124 (no auto-expand)" % label_prefix)
 		_assert(empty_slots_ok, "[PartyBarUI] %s shows EMPTY frames on null slots 1, 3, 5" % label_prefix)
 		_assert(no_forbidden_fields, "[PartyBarUI] %s omits Lv/EXP/BP/MHP(/)/▼ on occupied cards" % label_prefix)
+		_assert(no_char_names, "[PartyBarUI] %s removes character names completely (HP number only)" % label_prefix)
 
 	for _i: int in range(4):
 		if combat_mgr.phase == 2:
@@ -2201,7 +2215,7 @@ func test_combat_repeat_preserved_after_enemy_ambush_and_auto() -> void:
 		combat_mgr.start_combat(["slime", "goblin"])
 		await process_frame
 		await process_frame
-		_assert(combat_ui.get_command_buttons().size() == 10, "[C12] CombatUI exposes unified command menu including Hide/Steal/Repeat/Auto-Attack/Item")
+		_assert(combat_ui.get_command_buttons().size() == 6, "[C12/SPEC-12/16] CombatUI exposes streamlined 6 top-level character commands (Attack/Skill/Spell/Item/Defend/Flee)")
 		_assert(combat_mgr.submit_auto_attack_commands(), "[C12] CombatManager.submit_auto_attack_commands() executes full round cleanly")
 		await process_frame
 		_assert(combat_mgr.has_repeat_commands(), "[C12] CombatManager preserves repeat command history after round")
@@ -2681,9 +2695,9 @@ func test_skill_active_command_and_unlock() -> void:
 		await process_frame
 		await process_frame
 
-		# 기본 fighter_1: hide/steal 버튼은 unlock_command 미보유로 disabled
+		# 기본 fighter_1: 0 스킬/주문/해금 미보유로 최상위 [스킬]/[주문] 버튼 모두 disabled, 숨기/훔치기는 최상위에 미노출 (SPEC-12 / SPEC-16)
 		var btns: Array = combat_ui.get_command_buttons()
-		_assert((btns[5] as Button).disabled and (btns[6] as Button).disabled, "[CombatUI/S03] Hide & Steal command buttons disabled without unlock_command")
+		_assert(btns.size() == 6 and (btns[1] as Button).disabled and (btns[2] as Button).disabled, "[CombatUI/S03/SPEC-12] Top-level menu has 6 commands and Skill/Spell buttons are disabled without skills/spells")
 
 		# fighter_1 유닛에 skill_shadow_craft 및 ACTIVE 검증 스킬(skill_blood_slash, skill_aegis_ward) 부여
 		var slot0_unit: CombatUnit = combat_mgr.get_combat_unit_for_slot(0)
@@ -2691,7 +2705,7 @@ func test_skill_active_command_and_unlock() -> void:
 		slot0_unit.skill_ids.append("skill_blood_slash")
 		slot0_unit.skill_ids.append("skill_aegis_ward")
 		combat_ui._refresh_command_buttons()
-		_assert(not (btns[5] as Button).disabled and not (btns[6] as Button).disabled, "[CombatUI/S03] Hide & Steal command buttons unlock dynamically via skill_shadow_craft")
+		_assert(not (btns[1] as Button).disabled and (btns[2] as Button).disabled, "[CombatUI/S03/SPEC-12] Skill unlocks dynamically while Spell remains disabled for non-caster")
 
 		# 좌측 [스킬] 진입 (KEY_S -> Skill, KEY_ENTER -> SKILL_SELECT)
 		combat_ui._input(_make_key_event(KEY_S))
@@ -2700,17 +2714,27 @@ func test_skill_active_command_and_unlock() -> void:
 		var sk_btns: Array = combat_ui.get_skill_buttons()
 		var has_blood_entry: bool = false
 		var has_aegis_uses: bool = false
+		var has_hide_submenu: bool = false
+		var has_steal_submenu: bool = false
 		for idx_e: int in range(sk_entries.size()):
 			var ent: Dictionary = sk_entries[idx_e] as Dictionary
-			if String(ent.get("kind", "")) == "data":
+			var e_kind: String = String(ent.get("kind", ""))
+			if e_kind == "data":
 				var sk_def: Dictionary = ent.get("skill_def", {}) as Dictionary
 				var sk_id_s: String = String(sk_def.get("id", ""))
 				if sk_id_s == "skill_blood_slash":
 					has_blood_entry = true
 				elif sk_id_s == "skill_aegis_ward":
 					has_aegis_uses = (sk_btns[idx_e] as Button).text.contains("2/2")
+			elif e_kind == "special_cmd":
+				var c_id: String = String(ent.get("cmd_id", ""))
+				if c_id == "hide" or c_id == "ambush":
+					has_hide_submenu = true
+				elif c_id == "steal":
+					has_steal_submenu = true
 		_assert(has_aegis_uses, "[CombatUI/S07] ACTIVE data skill (skill_aegis_ward) displays remaining uses (2/2)")
 		_assert(has_blood_entry, "[CombatUI/S01] CombatUI skill menu lists character's ACTIVE data skills from skills.json")
+		_assert(has_hide_submenu and has_steal_submenu, "[CombatUI/S03/SPEC-16] Hide & Steal unlock dynamically inside SKILL_SELECT submenu via skill_shadow_craft")
 
 		# Space 취소 -> COMMAND 복귀
 		combat_ui._input(_make_key_event(KEY_SPACE))
@@ -3012,16 +3036,23 @@ func test_spell_combat_effects_and_forgets() -> void:
 		combat_mgr.start_combat(["slime"])
 		await process_frame
 		await process_frame
-		combat_ui._input(_make_key_event(KEY_S)) # Skill
-		combat_ui._input(_make_key_event(KEY_ENTER)) # SKILL_SELECT
+		# SPEC-12: [스킬]과 [주문] 분리 확인 — m0은 주문만 보유하므로 [스킬](btns[1]) 비활성, [주문](btns[2]) 활성
+		var top_btns: Array = combat_ui.get_command_buttons()
+		_assert((top_btns[1] as Button).disabled and not (top_btns[2] as Button).disabled, "[CombatUI/SPEC-12] Caster with 0 skills has Skill disabled and Spell enabled")
+		combat_ui._input(_make_key_event(KEY_S)) # skips disabled Skill -> Spell
+		combat_ui._input(_make_key_event(KEY_ENTER)) # SPELL_SELECT (5)
+		_assert(int(combat_ui.get_input_sub_mode()) == 5, "[CombatUI/SPEC-12] Entering Spell command opens SPELL_SELECT submenu (mode 5)")
 
 		var entries: Array = combat_ui.get_skill_entries()
 		var btns: Array = combat_ui.get_skill_buttons()
 		var found_fire: bool = false
 		var found_zero_disabled: bool = false
 		var found_forgets_tag: bool = false
+		var all_spell_kind: bool = not entries.is_empty()
 		for i_e: int in range(entries.size()):
 			var ent: Dictionary = entries[i_e] as Dictionary
+			if String(ent.get("kind", "")) != "spell":
+				all_spell_kind = false
 			if String(ent.get("kind", "")) == "spell":
 				var spd: Dictionary = ent.get("spell_def", {}) as Dictionary
 				var sp_id_e: String = String(spd.get("id", ""))
@@ -3032,9 +3063,17 @@ func test_spell_combat_effects_and_forgets() -> void:
 					found_zero_disabled = true
 				elif sp_id_e == "spell_cataclysm_wish" and btn_e.text.contains("[1회]"):
 					found_forgets_tag = true
+		_assert(all_spell_kind, "[CombatUI/SPEC-12] SPELL_SELECT submenu lists strictly spells (no skills mixed)")
 		_assert(found_fire and found_zero_disabled and found_forgets_tag, "[CombatUI/M04/M05] CombatUI displays learned spells with T/slots, disables 0-slot spells, and marks [1회] forgets_on_use")
 
-		combat_ui._input(_make_key_event(KEY_SPACE))
+		# 주문 선택 -> ENEMY_TARGETING -> Space 취소 시 SPELL_SELECT로 정확히 복귀 확인
+		await process_frame
+		combat_ui._input(_make_key_event(KEY_ENTER)) # select first enabled spell -> ENEMY_TARGETING
+		_assert(int(combat_ui.get_input_sub_mode()) == 2, "[CombatUI/SPEC-12] Single-enemy spell enters ENEMY_TARGETING")
+		combat_ui._input(_make_key_event(KEY_SPACE)) # cancel targeting -> SPELL_SELECT
+		_assert(int(combat_ui.get_input_sub_mode()) == 5, "[CombatUI/SPEC-12] Space from spell targeting returns cleanly to SPELL_SELECT")
+		combat_ui._input(_make_key_event(KEY_SPACE)) # cancel SPELL_SELECT -> COMMAND
+		_assert(int(combat_ui.get_input_sub_mode()) == 0, "[CombatUI/SPEC-12] Space from SPELL_SELECT returns cleanly to COMMAND")
 		for _i: int in range(6):
 			if combat_mgr.phase == 2:
 				combat_mgr.submit_command(3) # FLEE
@@ -4258,24 +4297,26 @@ func test_basic_strike_removed() -> void:
 	pm.free()
 
 
-## 53. SPEC-13.1 전투 물리/다단 공격 로그 "{actor} / {action} / {hits} HIT / {damage}" 및 "0 HIT / MISS" 검증
+## 53. SPEC-13.1 / SPEC-16.1 전투 물리/다단 공격 순차 멀티라인 로그 (actor -> action -> {hits} HIT -> {dmg}|MISS) 검증
 func test_combat_attack_log_hit_format() -> void:
 	print("-- test_combat_attack_log_hit_format --")
 	var prev_locale: String = TranslationServer.get_locale()
 	TranslationServer.set_locale("ko")
 	var fmt_hit_ko: String = CombatEngine.format_attack_log("전사1", "공격", 2, 18)
 	var fmt_miss_ko: String = CombatEngine.format_attack_log("전사1", "공격", 0, 0)
-	_assert(fmt_hit_ko == "전사1 / 공격 / 2 HIT / 18", "[13.1/Log] format_attack_log(ko) hit matches '{actor} / {action} / {hits} HIT / {damage}' (got: %s)" % fmt_hit_ko)
-	_assert(fmt_miss_ko == "전사1 / 공격 / 0 HIT / MISS", "[13.1/Log] format_attack_log(ko) miss matches '{actor} / {action} / 0 HIT / MISS' (got: %s)" % fmt_miss_ko)
+	var fmt_hit_lines_ko: Array[String] = CombatEngine.format_attack_log_lines("전사1", "공격", 2, 18)
+	_assert(fmt_hit_ko == "전사1\n공격\n2 HIT\n18", "[16.1/Log] format_attack_log(ko) hit matches SPEC-06 multi-line format (got: %s)" % fmt_hit_ko)
+	_assert(fmt_miss_ko == "전사1\n공격\n0 HIT\nMISS", "[16.1/Log] format_attack_log(ko) miss matches SPEC-06 multi-line format (got: %s)" % fmt_miss_ko)
+	_assert(fmt_hit_lines_ko == ["전사1", "공격", "2 HIT", "18"], "[16.1/Log] format_attack_log_lines(ko) returns ordered 4-line array")
 
 	TranslationServer.set_locale("en")
 	var fmt_hit_en: String = CombatEngine.format_attack_log("Fighter1", "Attack", 3, 27)
 	var fmt_miss_en: String = CombatEngine.format_attack_log("Fighter1", "Attack", 0, 0)
-	_assert(fmt_hit_en == "Fighter1 / Attack / 3 HIT / 27", "[13.1/Log] format_attack_log(en) hit matches format (got: %s)" % fmt_hit_en)
-	_assert(fmt_miss_en == "Fighter1 / Attack / 0 HIT / MISS", "[13.1/Log] format_attack_log(en) miss matches format (got: %s)" % fmt_miss_en)
+	_assert(fmt_hit_en == "Fighter1\nAttack\n3 HIT\n27", "[16.1/Log] format_attack_log(en) hit matches multi-line format (got: %s)" % fmt_hit_en)
+	_assert(fmt_miss_en == "Fighter1\nAttack\n0 HIT\nMISS", "[16.1/Log] format_attack_log(en) miss matches multi-line format (got: %s)" % fmt_miss_en)
 	TranslationServer.set_locale("ko")
 
-	# CombatEngine 다단 공격 명중 및 0 HIT MISS 검증
+	# CombatEngine 다단 공격 명중 및 0 HIT MISS 순차 라인 검증
 	var db: DataDB = DataDB.new()
 	db.load_all()
 	var inv: PartyInventory = PartyInventory.new()
@@ -4302,28 +4343,30 @@ func test_combat_attack_log_hit_format() -> void:
 	eng.queue_command("log_hero", {"action": "attack", "target_id": e_u.unit_id, "hit_bonus": 40})
 	var r_hit: Array[Dictionary] = eng.execute_round({e_u.unit_id: {"action": "defend"}})
 	var h_hit: Dictionary = _find_actor_result(r_hit, "log_hero")
-	var expected_hit_log: String = "로그전사 / 공격 / %d HIT / %d" % [int(h_hit["hits_landed"]), int(h_hit["damage"])]
+	var expected_hit_lines: Array[String] = ["로그전사", "공격", "%d HIT" % int(h_hit["hits_landed"]), str(int(h_hit["damage"]))]
+	var expected_hit_log: String = "\n".join(PackedStringArray(expected_hit_lines))
 	_assert(
 		int(h_hit.get("hits_landed", 0)) >= 1
-		and String(h_hit.get("log_text", "")) == expected_hit_log,
-		"[13.1/Engine] Multi-hit physical attack log_text matches '%s' (got: %s)" % [expected_hit_log, String(h_hit.get("log_text", ""))]
+		and String(h_hit.get("log_text", "")) == expected_hit_log
+		and (h_hit.get("log_lines", []) as Array) == expected_hit_lines,
+		"[16.1/Engine] Multi-hit physical attack log_lines & log_text match sequential format (got: %s)" % str(h_hit.get("log_lines", []))
 	)
 
-	# 빗나감 (0 HIT / MISS) 케이스: 1타 + 명중 하한 5%에서 0타가 나올 때까지 결정적 검증
+	# 빗나감 (0 HIT -> MISS) 케이스: 1타 + 명중 하한 5%에서 0타가 나올 때까지 결정적 검증
 	h_u.base_hits = 1
 	h_u.hit_bonus = -100
 	e_u.ac = -50
-	var got_miss_log: String = ""
+	var got_miss_lines: Array = []
 	for _try: int in range(20):
 		eng.queue_command("log_hero", {"action": "attack", "target_id": e_u.unit_id, "hit_bonus": -100})
 		var r_m: Array[Dictionary] = eng.execute_round({e_u.unit_id: {"action": "defend"}})
 		var hm: Dictionary = _find_actor_result(r_m, "log_hero")
 		if int(hm.get("hits_landed", -1)) == 0:
-			got_miss_log = String(hm.get("log_text", ""))
+			got_miss_lines = hm.get("log_lines", []) as Array
 			break
-	_assert(got_miss_log == "로그전사 / 공격 / 0 HIT / MISS", "[13.1/Engine] 0-hit physical attack produces '로그전사 / 공격 / 0 HIT / MISS' (got: %s)" % got_miss_log)
+	_assert(got_miss_lines == ["로그전사", "공격", "0 HIT", "MISS"], "[16.1/Engine] 0-hit physical attack produces ['로그전사', '공격', '0 HIT', 'MISS'] (got: %s)" % str(got_miss_lines))
 
-	# CombatManager 실전 라운드 battle_log_line 출력 포맷 검증
+	# CombatManager 실전 라운드 battle_log_cleared + 순차 battle_log_line 검증
 	var main_packed: PackedScene = load("res://scenes/main.tscn") as PackedScene
 	if main_packed != null:
 		var main: Node = main_packed.instantiate()
@@ -4342,15 +4385,19 @@ func test_combat_attack_log_hit_format() -> void:
 		combat_mgr.log_line_delay = 0.0
 		combat_mgr.flee_chance = 1.0
 
-		var captured_lines: Array[String] = []
+		var captured_blocks: Array = []
+		combat_mgr.battle_log_cleared.connect(func() -> void:
+			captured_blocks.append([])
+		)
 		combat_mgr.battle_log_line.connect(func(txt: String, _col: Color) -> void:
-			captured_lines.append(txt)
+			if captured_blocks.is_empty():
+				captured_blocks.append([])
+			(captured_blocks[captured_blocks.size() - 1] as Array).append(txt)
 		)
 
 		combat_mgr.start_combat(["slime"])
 		await process_frame
 		await process_frame
-		# 아군 공격이 1회 이상 HIT 로그 포맷을 생성하도록 슬롯 0 다단 설정 후 자동 공격 실행
 		var u0: CombatUnit = combat_mgr.get_combat_unit_for_slot(0)
 		if u0 != null:
 			u0.base_hits = 2
@@ -4359,16 +4406,19 @@ func test_combat_attack_log_hit_format() -> void:
 		await process_frame
 		await process_frame
 
-		var hit_regex: RegEx = RegEx.new()
-		hit_regex.compile("^.+ / .+ / (\\d+ HIT / \\d+|0 HIT / MISS)$")
-		var matched_attack_log: bool = false
-		for ln: String in captured_lines:
-			if hit_regex.search(ln) != null:
-				matched_attack_log = true
+		var hit_line_re: RegEx = RegEx.new()
+		hit_line_re.compile("^\\d+ HIT$")
+		var dmg_line_re: RegEx = RegEx.new()
+		dmg_line_re.compile("^(\\d+|MISS)$")
+		var matched_attack_seq: bool = false
+		for blk_raw: Variant in captured_blocks:
+			var blk: Array = blk_raw as Array
+			if blk.size() >= 4 and hit_line_re.search(String(blk[2])) != null and dmg_line_re.search(String(blk[3])) != null:
+				matched_attack_seq = true
 				break
 		_assert(
-			matched_attack_log,
-			"[13.1/CombatManager] Live battle_log_line emits '{actor} / {action} / {hits} HIT / {dmg}' format (lines=%s)" % str(captured_lines)
+			matched_attack_seq,
+			"[16.1/CombatManager] Live battle_log_cleared + battle_log_line emits sequential [actor, action, '{hits} HIT', '{dmg}|MISS'] (blocks=%s)" % str(captured_blocks)
 		)
 
 		for _i: int in range(6):
@@ -5195,6 +5245,827 @@ func test_windows_release_build_pipeline() -> void:
 	town_ui._debug_bar_allowed_override = null
 	main.queue_free()
 	await process_frame
+
+
+## =========================================================
+## SPEC-16 공용 에셋 기반 UI 키트 · 전투 커맨드/입력 가드 · 통일 전투 로그 테스트
+## =========================================================
+
+## 62. SPEC-16 UIPalette(Flexoki Dark) · AssetRegistry.load_ui_texture · UIStyleKit(9-slice TILE / 폴백 / 오버라이드) · 공용 UI 바인딩 검증
+func test_spec16_ui_kit_palette_fallbacks_and_overrides() -> void:
+	print("-- test_spec16_ui_kit_palette_fallbacks_and_overrides --")
+
+	# 1. Flexoki Dark UIPalette 15종 헥스 토큰 검증
+	_assert(UIPalette.BG_DIM.to_html(false).to_upper() == "100F0F", "[16/Palette] BG_DIM == #100F0F")
+	_assert(UIPalette.SURFACE_MAIN.to_html(false).to_upper() == "1C1B1A", "[16/Palette] SURFACE_MAIN == #1C1B1A")
+	_assert(UIPalette.SURFACE_SUB.to_html(false).to_upper() == "282726", "[16/Palette] SURFACE_SUB == #282726")
+	_assert(UIPalette.BORDER_DEFAULT.to_html(false).to_upper() == "343331", "[16/Palette] BORDER_DEFAULT == #343331")
+	_assert(UIPalette.BORDER_STRONG.to_html(false).to_upper() == "403E3C", "[16/Palette] BORDER_STRONG == #403E3C")
+	_assert(UIPalette.TEXT_DISABLED.to_html(false).to_upper() == "575653", "[16/Palette] TEXT_DISABLED == #575653")
+	_assert(UIPalette.TEXT_MUTED.to_html(false).to_upper() == "878580", "[16/Palette] TEXT_MUTED == #878580")
+	_assert(UIPalette.TEXT_PRIMARY.to_html(false).to_upper() == "CECDC3", "[16/Palette] TEXT_PRIMARY == #CECDC3")
+	_assert(UIPalette.ACCENT_GOLD.to_html(false).to_upper() == "D0A215", "[16/Palette] ACCENT_GOLD == #D0A215")
+	_assert(UIPalette.ACCENT_ORANGE.to_html(false).to_upper() == "DA702C", "[16/Palette] ACCENT_ORANGE == #DA702C")
+	_assert(UIPalette.STATUS_SUCCESS.to_html(false).to_upper() == "879A39", "[16/Palette] STATUS_SUCCESS == #879A39")
+	_assert(UIPalette.STATUS_DANGER.to_html(false).to_upper() == "D14D41", "[16/Palette] STATUS_DANGER == #D14D41")
+	_assert(UIPalette.STATUS_INFO.to_html(false).to_upper() == "4385BE", "[16/Palette] STATUS_INFO == #4385BE")
+	_assert(UIPalette.STATUS_TAG.to_html(false).to_upper() == "3AA99F", "[16/Palette] STATUS_TAG == #3AA99F")
+	_assert(UIPalette.STATUS_CURSE.to_html(false).to_upper() == "8B7EC8", "[16/Palette] STATUS_CURSE == #8B7EC8")
+
+	# 2. AssetRegistry.load_ui_texture() — 17종 고유 에셋 로드 및 누락 경로 안전 null + warn-once 검증
+	var reg: AssetRegistry = AssetRegistry.new()
+	var unique_paths: Dictionary = {}
+	for ui_key: Variant in UIStyleKit.ASSET_FILENAMES.keys():
+		var ui_path: String = UIStyleKit.get_default_asset_path(String(ui_key))
+		if not ui_path.is_empty():
+			unique_paths[ui_path] = true
+	var loaded_count: int = 0
+	for p_raw: Variant in unique_paths.keys():
+		var tex: Texture2D = reg.load_ui_texture(String(p_raw))
+		if tex != null:
+			loaded_count += 1
+	_assert(unique_paths.size() == 18 and loaded_count == 18, "[16.1/AssetRegistry] All 18 common UI PNG assets (incl. party_card_frame + focus) load cleanly (loaded=%d/%d)" % [loaded_count, unique_paths.size()])
+
+	var missing_ui_path: String = "res://assets/ui/common/nonexistent_panel_999.png"
+	var missing_tex: Texture2D = reg.load_ui_texture(missing_ui_path)
+	_assert(missing_tex == null, "[16/AssetRegistry] Missing UI texture returns null safely")
+	_assert(reg.has_logged_missing_ui_texture(missing_ui_path), "[16/AssetRegistry] Missing UI texture logged once")
+	var missing_tex2: Texture2D = reg.load_ui_texture(missing_ui_path)
+	_assert(missing_tex2 == null, "[16/AssetRegistry] Repeated missing UI texture lookup stays null without crash")
+	reg.clear_cache()
+	_assert(not reg.has_logged_missing_ui_texture(missing_ui_path), "[16/AssetRegistry] clear_cache() resets missing UI texture log")
+
+	# 3. UIStyleKit 9-slice TILE / STRETCH / Focus indent 검증
+	var main_box: StyleBox = UIStyleKit.get_panel_style("panel_box", "", reg)
+	_assert(main_box is StyleBoxTexture, "[16/UIStyleKit] panel_box resolves to StyleBoxTexture when PNG present")
+	if main_box is StyleBoxTexture:
+		var sbt: StyleBoxTexture = main_box as StyleBoxTexture
+		_assert(
+			sbt.axis_stretch_horizontal == StyleBoxTexture.AXIS_STRETCH_MODE_TILE
+			and sbt.axis_stretch_vertical == StyleBoxTexture.AXIS_STRETCH_MODE_TILE,
+			"[16/UIStyleKit] panel_box uses AXIS_STRETCH_MODE_TILE on H & V edges (prevents micro-ruler stretch)"
+		)
+		_assert(
+			is_equal_approx(sbt.texture_margin_left, 32.0)
+			and is_equal_approx(sbt.texture_margin_top, 32.0)
+			and is_equal_approx(sbt.texture_margin_right, 32.0)
+			and is_equal_approx(sbt.texture_margin_bottom, 32.0),
+			"[16/UIStyleKit] panel_box uses 32px 9-slice texture margins"
+		)
+		_assert(
+			is_equal_approx(sbt.content_margin_left, 20.0) and is_equal_approx(sbt.content_margin_top, 16.0),
+			"[16/UIStyleKit] panel_box preserves 20/16 content margins"
+		)
+
+	var normal_rib: StyleBox = UIStyleKit.get_panel_style("menu_normal", "", reg)
+	var focus_rib: StyleBox = UIStyleKit.get_panel_style("menu_focus", "", reg)
+	_assert(normal_rib is StyleBoxTexture and focus_rib is StyleBoxTexture, "[16/UIStyleKit] menu_normal and menu_focus resolve to StyleBoxTexture")
+	_assert(
+		is_equal_approx(focus_rib.content_margin_left - normal_rib.content_margin_left, 8.0),
+		"[16/UIStyleKit] menu_focus applies +8px left indent over menu_normal"
+	)
+
+	# 4. PNG 부재 시 Flexoki Dark StyleBoxFlat 자동 폴백 검증 (force_fallback & 누락 디렉토리)
+	var fb_kit: UIStyleKit = UIStyleKit.new()
+	fb_kit.force_fallback = true
+	var fb_box: StyleBox = UIStyleKit.get_panel_style("panel_box", "", reg, fb_kit)
+	_assert(fb_box is StyleBoxFlat, "[16/Fallback] force_fallback panel_box degrades to StyleBoxFlat")
+	if fb_box is StyleBoxFlat:
+		var sbf: StyleBoxFlat = fb_box as StyleBoxFlat
+		_assert(sbf.bg_color.to_html(false).to_upper() == "1C1B1A", "[16/Fallback] panel_box fallback uses SURFACE_MAIN #1C1B1A")
+		_assert(sbf.border_color.to_html(false).to_upper() == "403E3C", "[16/Fallback] panel_box fallback uses BORDER_STRONG #403E3C")
+
+	var missing_dir_kit: UIStyleKit = UIStyleKit.new()
+	missing_dir_kit.asset_dir_override = "res://assets/ui/nonexistent_theme_dir"
+	var missing_dir_focus: StyleBox = UIStyleKit.get_panel_style("menu_focus", "", reg, missing_dir_kit)
+	_assert(missing_dir_focus is StyleBoxFlat, "[16/Fallback] Missing asset dir degrades cleanly to StyleBoxFlat")
+	if missing_dir_focus is StyleBoxFlat:
+		_assert((missing_dir_focus as StyleBoxFlat).bg_color.to_html(false).to_upper() == "D0A215", "[16/Fallback] menu_focus fallback uses ACCENT_GOLD #D0A215")
+
+	# 5. Phase-2 화면별 스타일 오버라이드 훅 검증 (override_path & override_kit)
+	var override_box: StyleBox = UIStyleKit.get_panel_style("panel_box", "res://assets/ui/common/panel_box_sub_9slice.png", reg)
+	_assert(
+		override_box is StyleBoxTexture and (override_box as StyleBoxTexture).texture != (main_box as StyleBoxTexture).texture,
+		"[16/Override] Phase-2 override_path swaps panel texture cleanly without touching base kit"
+	)
+
+	var test_btn: Button = Button.new()
+	MenuStyleHelper.apply_item_style(test_btn, MenuStyleHelper.ItemState.FOCUSED, null, reg)
+	_assert(test_btn.get_theme_color("font_color").to_html(false).to_upper() == "100F0F", "[16/MenuStyle] FOCUSED state uses inverted dark #100F0F text on gold ribbon")
+	MenuStyleHelper.apply_item_style(test_btn, MenuStyleHelper.ItemState.DISABLED, fb_kit, reg)
+	_assert(test_btn.get_theme_color("font_disabled_color").to_html(false).to_upper() == "575653", "[16/MenuStyle] DISABLED state uses #575653 muted text")
+	test_btn.free()
+
+	# 6. StatPipPanel: 16x16 스프라이트 모드 및 ColorRect 폴백 모드 모두 검증
+	var db_pip: DataDB = DataDB.new()
+	db_pip.load_all()
+	var pip_ch: CharacterData = _make_test_char("pip_tester", "핍테스터", 40)
+	pip_ch.stats["str"] = 12
+	var pip_script: Script = load("res://scripts/ui/stat_pip_panel.gd") as Script
+	var pip_panel: Control = pip_script.new() as Control
+	root.add_child(pip_panel)
+	pip_panel.setup(reg, null)
+	pip_panel.set_job_change_preview(pip_ch, {"str": 15}, db_pip)
+	var str_pips: Array = pip_panel.get_row_pip_nodes("str")
+	var first_pip_slot: Dictionary = str_pips[0] as Dictionary if not str_pips.is_empty() else {}
+	var first_tex: TextureRect = first_pip_slot.get("tex_rect", null) as TextureRect
+	var first_fb: ColorRect = first_pip_slot.get("fallback_rect", null) as ColorRect
+	_assert(
+		str_pips.size() == 20 and first_tex != null and first_tex.visible and first_tex.texture != null and first_fb != null and not first_fb.visible,
+		"[16/StatPip] StatPipPanel binds 20 TextureRect sprite pips when PNGs present"
+	)
+	_assert(String(pip_panel.get_pip_string("str")).contains("▲▲▲"), "[16/StatPip] StatPipPanel preserves job_change get_pip_string() summary contract")
+	pip_panel.set_growth_preview(pip_ch, {"str": 2}, 0, db_pip)
+	_assert(String(pip_panel.get_pip_string("str")).contains("◆◆"), "[16/StatPip] StatPipPanel preserves growth_preview get_pip_string() summary contract")
+	pip_panel.setup(reg, fb_kit)
+	pip_panel.set_job_change_preview(pip_ch, {"str": 15}, db_pip)
+	var fb_pips: Array = pip_panel.get_row_pip_nodes("str")
+	var fb_slot0: Dictionary = fb_pips[0] as Dictionary if not fb_pips.is_empty() else {}
+	var fb_tex0: TextureRect = fb_slot0.get("tex_rect", null) as TextureRect
+	var fb_rect0: ColorRect = fb_slot0.get("fallback_rect", null) as ColorRect
+	_assert(
+		fb_pips.size() == 20 and fb_tex0 != null and not fb_tex0.visible and fb_rect0 != null and fb_rect0.visible,
+		"[16/StatPip] StatPipPanel degrades to 20 Flexoki Dark ColorRect pips when PNGs absent"
+	)
+	pip_panel.queue_free()
+	await process_frame
+
+	# 7. main.tscn 실전 공용 컴포넌트 바인딩 & SPEC-15/09.6.1 불변 조건 검증
+	var main_packed: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	if main_packed != null:
+		var main: Node = main_packed.instantiate()
+		root.add_child(main)
+		await process_frame
+		await process_frame
+
+		var combat_ui: Control = main.get_node("DebugHUD/CombatUI") as Control
+		var town_ui: Control = main.get_node("DebugHUD/TownUI") as Control
+		var automap_ui: Control = main.get_node("DebugHUD/AutoMapUI") as Control
+		var dialog_ui: CanvasLayer = main.get_node("DialogUI") as CanvasLayer
+
+		# SPEC-16.1 Galleria-style PartyBarUI geometry + overlay frames + zero character name + @export rects + dead dim + fallback
+		var p_bar: Control = combat_ui.get_party_bar_ui() as Control
+		var pm_spec16: PartyManager = main.get_node("PartyManager") as PartyManager
+		_assert(
+			is_equal_approx(p_bar.custom_minimum_size.x, 1240.0) and is_equal_approx(p_bar.custom_minimum_size.y, 124.0),
+			"[16.1/PartyBar] Preserves 1240x124 fixed container size"
+		)
+		var slot0_ctrl: Control = p_bar.get_slot_control(0)
+		var slot0_frame: Panel = p_bar.get_slot_frame(0)
+		_assert(
+			slot0_ctrl != null and is_equal_approx(slot0_ctrl.custom_minimum_size.x, 188.0) and is_equal_approx(slot0_ctrl.custom_minimum_size.y, 124.0)
+			and slot0_frame != null and is_equal_approx(slot0_frame.size.x, 188.0) and is_equal_approx(slot0_frame.size.y, 124.0),
+			"[16.1/PartyBar] Galleria 188x124 fixed slot geometry & SPEC-15 get_slot_control()/get_slot_frame()"
+		)
+		p_bar.refresh_slots(pm_spec16.get_slots(), -1)
+		var cards: Array = p_bar.get_slot_cards()
+		var c0: Dictionary = cards[0] as Dictionary
+		var mask_c0: TextureRect = c0.get("portrait_mask", null) as TextureRect
+		var frame_ov0: TextureRect = c0.get("frame_overlay", null) as TextureRect
+		var hp_val0: Label = c0.get("hp_value_label", null) as Label
+		var hp_prog0: TextureProgressBar = c0.get("hp_tex_bar", null) as TextureProgressBar
+		var face_tex0: TextureRect = c0.get("face_tex", null) as TextureRect
+		var ch0: CharacterData = pm_spec16.get_member_at(0)
+		_assert(
+			mask_c0 != null and mask_c0.clip_children == CanvasItem.CLIP_CHILDREN_ONLY
+			and mask_c0.size == Vector2(188.0, 124.0),
+			"[16.1/PartyBar] Full-bleed 188x124 chamfered PortraitMask uses CLIP_CHILDREN_ONLY"
+		)
+		var normal_frame_tex: Texture2D = frame_ov0.texture if frame_ov0 != null else null
+		_assert(
+			frame_ov0 != null and frame_ov0.visible and normal_frame_tex != null
+			and normal_frame_tex.resource_path.ends_with("party_card_frame.png"),
+			"[16.1/PartyBar] Unfocused card binds party_card_frame.png overlay on top of portrait"
+		)
+		p_bar.set_focused_slot(0)
+		var focus_frame_tex: Texture2D = frame_ov0.texture if frame_ov0 != null else null
+		_assert(
+			focus_frame_tex != null and focus_frame_tex.resource_path.ends_with("party_card_frame_focus.png"),
+			"[16.1/PartyBar] Focused card switches overlay to party_card_frame_focus.png"
+		)
+		p_bar.set_focused_slot(-1)
+		_assert(
+			hp_prog0 != null and hp_prog0.visible and hp_prog0.size == Vector2(172.0, 8.0)
+			and hp_prog0.texture_under != null and hp_prog0.texture_progress != null and hp_prog0.get_child_count() == 0,
+			"[16.1/PartyBar] 172x8 text-free TextureProgressBar binds track & fill PNGs"
+		)
+		_assert(
+			not c0.has("name_label") and hp_val0 != null and ch0 != null
+			and hp_val0.text == str(ch0.chp) and p_bar.get_slot_visible_text(0) == str(ch0.chp)
+			and not p_bar.get_slot_visible_text(0).contains(ch0.display_name),
+			"[16.1/PartyBar] Character name completely removed; displays current HP number only"
+		)
+
+		# @export tuning rect verification (portrait_rect & hp_bar_rect)
+		var orig_portrait_rect: Rect2 = p_bar.portrait_rect
+		var orig_hp_rect: Rect2 = p_bar.hp_bar_rect
+		p_bar.portrait_rect = Rect2(2.0, 2.0, 184.0, 120.0)
+		p_bar.hp_bar_rect = Rect2(10.0, 110.0, 168.0, 8.0)
+		_assert(
+			mask_c0.position == Vector2(2.0, 2.0) and mask_c0.size == Vector2(184.0, 120.0)
+			and hp_prog0.position == Vector2(10.0, 110.0) and hp_prog0.size == Vector2(168.0, 8.0),
+			"[16.1/PartyBar] @export portrait_rect & hp_bar_rect dynamically update slot placement"
+		)
+		p_bar.portrait_rect = orig_portrait_rect
+		p_bar.hp_bar_rect = orig_hp_rect
+
+		# Dead state modulation Color(0.34, 0.34, 0.33, 1.0) + HP 0 in #D14D41
+		if ch0 != null:
+			var saved_chp: int = ch0.chp
+			ch0.chp = 0
+			p_bar.refresh_slots(pm_spec16.get_slots(), -1)
+			_assert(
+				face_tex0 != null and face_tex0.modulate.is_equal_approx(Color(0.34, 0.34, 0.33, 1.0))
+				and hp_val0.text == "0" and is_zero_approx(hp_prog0.value)
+				and hp_val0.get_theme_color("font_color").to_html(false).to_upper() == "D14D41",
+				"[16.1/PartyBar] Dead slot dims portrait to (0.34,0.34,0.33,1), sets HP bar to 0 & label to #D14D41"
+			)
+			ch0.chp = saved_chp
+			p_bar.refresh_slots(pm_spec16.get_slots(), -1)
+
+		# Fallback rendering when PNGs are absent
+		p_bar.set_style_kit(fb_kit)
+		var fb_scrim0: ColorRect = c0.get("fallback_scrim", null) as ColorRect
+		var fb_border0: Panel = c0.get("fallback_border", null) as Panel
+		var fb_hp0: ProgressBar = c0.get("hp_fallback_bar", null) as ProgressBar
+		_assert(
+			not frame_ov0.visible and fb_scrim0 != null and fb_scrim0.visible
+			and fb_border0 != null and fb_border0.visible and fb_hp0 != null and fb_hp0.visible,
+			"[16.1/PartyBar] Degrades cleanly to Flexoki Dark fallback scrim, border & ProgressBar when PNGs absent"
+		)
+		p_bar.set_style_kit(null)
+
+		# CombatUI BattleLog 460px panel + TILE 9-slice
+		var log_panel: PanelContainer = combat_ui.get_battle_log_panel()
+		_assert(log_panel != null and is_equal_approx(log_panel.size.x, 460.0), "[16/CombatUI] BattleLog panel preserves 460px width")
+		var log_style: StyleBox = log_panel.get_theme_stylebox("panel")
+		_assert(
+			log_style is StyleBoxTexture and (log_style as StyleBoxTexture).axis_stretch_horizontal == StyleBoxTexture.AXIS_STRETCH_MODE_TILE,
+			"[16/CombatUI] BattleLog panel uses tiled panel_box StyleBoxTexture"
+		)
+
+		# AutoMapUI bezel & DialogUI layer=50 invariant
+		var map_bezel: Panel = automap_ui.get_bezel_panel() as Panel
+		_assert(map_bezel != null and map_bezel.get_theme_stylebox("panel") is StyleBoxTexture, "[16/AutoMap] AutoMapUI outer bezel binds UIStyleKit panel_box")
+		_assert(dialog_ui.layer == 50, "[16/DialogUI] DialogUI preserves CanvasLayer layer == 50")
+		_assert(town_ui.get_party_bar_ui() != null, "[16/TownUI] TownUI binds shared PartyBarUI cleanly")
+
+		main.queue_free()
+		await process_frame
+
+
+## 63. SPEC-16 전투 커맨드 5종 정리 · 스킬 서브메뉴 조건 노출 · InputMap 리바인드 · 페이즈 입력 가드 · 단축키 힌트 검증
+func test_spec16_combat_commands_and_input_guards() -> void:
+	print("-- test_spec16_combat_commands_and_input_guards --")
+
+	var prev_locale: String = TranslationServer.get_locale()
+	TranslationServer.set_locale("ko")
+
+	# 1. CombatInputActions 기본 등록, ui_accept 비결합, 리바인드 & 복원 검증
+	CombatInputActions.reset_default_actions()
+	_assert(InputMap.has_action(CombatInputActions.ACTION_CANCEL), "[16/Input] InputMap registers combat_cancel")
+	_assert(InputMap.has_action(CombatInputActions.ACTION_REPEAT), "[16/Input] InputMap registers combat_repeat")
+	_assert(InputMap.has_action(CombatInputActions.ACTION_AUTO_ATTACK), "[16/Input] InputMap registers combat_auto_attack")
+	_assert(CombatInputActions.get_action_key_label(CombatInputActions.ACTION_CANCEL) == "Space", "[16/Input] combat_cancel defaults to Space")
+	_assert(CombatInputActions.get_action_key_label(CombatInputActions.ACTION_REPEAT) == "R", "[16/Input] combat_repeat defaults to R")
+	_assert(CombatInputActions.get_action_key_label(CombatInputActions.ACTION_AUTO_ATTACK) == "T", "[16/Input] combat_auto_attack defaults to T")
+
+	var ui_accept_has_space: bool = false
+	for ev: InputEvent in InputMap.action_get_events("ui_accept"):
+		if ev is InputEventKey:
+			var kev: InputEventKey = ev as InputEventKey
+			if kev.physical_keycode == KEY_SPACE or kev.keycode == KEY_SPACE:
+				ui_accept_has_space = true
+	_assert(not ui_accept_has_space, "[16/Input] ui_accept does not bind KEY_SPACE (decoupled from combat_cancel)")
+
+	CombatInputActions.rebind_action_key(CombatInputActions.ACTION_REPEAT, KEY_F)
+	_assert(CombatInputActions.get_action_key_label(CombatInputActions.ACTION_REPEAT) == "F", "[16/Input] rebind_action_key dynamically updates key label to F")
+	_assert(CombatInputActions.format_shortcut_hint_plain().contains("[F]"), "[16/Input] Shortcut hint reflects rebound key [F] dynamically")
+	CombatInputActions.reset_default_actions()
+
+	# 2. CombatUI 실전 커맨드 목록 · 스킬 서브메뉴 · 힌트 스트립 · 입력 가드 매트릭스 검증
+	var main_packed: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	if main_packed != null:
+		var main: Node = main_packed.instantiate()
+		root.add_child(main)
+		await process_frame
+		await process_frame
+
+		var game_state: Node = main.get_node("GameState")
+		var combat_mgr: Node = main.get_node("CombatManager")
+		var combat_ui: Control = main.get_node("DebugHUD/CombatUI") as Control
+		var dialog_ui: CanvasLayer = main.get_node("DialogUI") as CanvasLayer
+		var transition: Node = main.get_node("ScreenTransition")
+		var dtc: Resource = transition.get_preset(&"dungeon_to_combat")
+		var ctd: Resource = transition.get_preset(&"combat_to_dungeon")
+		dtc.enabled = false
+		ctd.enabled = false
+		combat_mgr.encounter_banner_duration = 0.0
+		combat_mgr.action_delay = 0.0
+		combat_mgr.log_line_delay = 0.0
+		combat_mgr.flee_chance = 1.0
+
+		combat_mgr.start_combat(["slime", "goblin"])
+		await process_frame
+		await process_frame
+
+		# 적 HP를 충분히 올려 다라운드 입력 가드 검증 중 전투가 조기 종료되지 않게 보장
+		for e_inst: Variant in combat_mgr.enemies:
+			e_inst.mhp = 999
+			e_inst.chp = 999
+		for eu: CombatUnit in combat_mgr.combat_engine.enemy_units:
+			eu.mhp = 999
+			eu.hp = 999
+
+		# 최상위 커맨드 6종(공격 / 스킬 / 스펠 / 아이템 / 방어 / 도주) 정확성 및 금지 항목 배제 검증
+		var btns: Array = combat_ui.get_command_buttons()
+		_assert(btns.size() == 6, "[16/Cmd] Top-level combat menu has strictly 6 commands (got=%d)" % btns.size())
+		var expected_labels: Array[String] = ["공격", "스킬", "스펠", "아이템", "방어", "도주"]
+		var all_order_ok: bool = btns.size() == 6
+		var has_forbidden: bool = false
+		var forbidden_words: Array[String] = ["취소", "숨기", "기습", "훔치기", "리피트", "자동 공격"]
+		for i: int in range(btns.size()):
+			var raw_txt: String = (btns[i] as Button).text.replace("▶ ", "").strip_edges()
+			if i < expected_labels.size() and raw_txt != expected_labels[i]:
+				all_order_ok = false
+			for fw: String in forbidden_words:
+				if raw_txt.contains(fw):
+					has_forbidden = true
+		_assert(all_order_ok, "[16/Cmd] Exact top-level order is 공격 / 스킬 / 스펠 / 아이템 / 방어 / 도주")
+		_assert(not has_forbidden, "[16/Cmd] Cancel/Hide/Steal/Repeat/Auto-Attack never appear in top-level command list")
+
+		# 독립 비활성 검증 (1) 0 스킬 & 0 스펠 -> [스킬]/[스펠] 모두 비활성
+		_assert((btns[1] as Button).disabled and (btns[2] as Button).disabled, "[16/SkillSpellGate] 0 skills & 0 spells -> both Skill and Spell disabled")
+		_assert(combat_mgr.get_skill_submenu_entries_for_slot(0).is_empty(), "[16/SkillGate] Non-thief actor sees neither Hide nor Steal in skill submenu")
+		_assert(combat_mgr.get_spell_submenu_entries_for_slot(0).is_empty(), "[16/SpellGate] Non-caster actor sees empty spell submenu")
+		# 독립 비활성 검증 (2) 0 스킬 & 1+ 스펠(기본 파티 마법사/승려 슬롯) -> 스킬 비활성, 스펠 활성
+		var caster_slot_found: bool = false
+		for s_chk: int in range(PartyManager.MAX_PARTY_SIZE):
+			if not combat_mgr.has_usable_skill_for_slot(s_chk) and combat_mgr.has_usable_spell_for_slot(s_chk):
+				caster_slot_found = true
+				break
+		_assert(caster_slot_found, "[16/SkillSpellGate] Default caster slot independently has Skill disabled (0) and Spell enabled (>=1)")
+
+		# 동적 힌트 바 표시 검증 (COMMAND에서만 표시, 리바인드 자동 반영)
+		_assert(combat_ui.is_shortcut_hint_visible(), "[16/Hint] Shortcut hint strip is visible during INPUT_PHASE COMMAND")
+		var hint_ko: String = combat_ui.get_shortcut_hint_text()
+		_assert(hint_ko.contains("[R]") and hint_ko.contains("[T]") and hint_ko.contains("[Space]"), "[16/Hint] Hint strip shows [R], [T], [Space] (got: %s)" % hint_ko)
+		CombatInputActions.rebind_action_key(CombatInputActions.ACTION_AUTO_ATTACK, KEY_G)
+		combat_ui._refresh_shortcut_hint()
+		_assert(combat_ui.get_shortcut_hint_text().contains("[G]"), "[16/Hint] Hint strip updates dynamically when combat_auto_attack rebound to G")
+		CombatInputActions.reset_default_actions()
+		combat_ui._refresh_shortcut_hint()
+
+		# 1라운드 자동 공격 실행하여 repeat 히스토리 생성
+		combat_mgr.submit_auto_attack_commands()
+		await process_frame
+		await process_frame
+		_assert(combat_mgr.has_repeat_commands(), "[16/Guard] Repeat history populated for input guard tests")
+		_assert(combat_mgr.phase == 2, "[16/Guard] Returned to INPUT_PHASE for round 2")
+
+		# 독립 비활성 검증 (3) 1+ 스킬 & 0 스펠 -> [스킬] 활성, [스펠] 비활성
+		var u0: CombatUnit = combat_mgr.get_combat_unit_for_slot(0)
+		u0.skill_ids.append("skill_shadow_craft")
+		combat_ui._refresh_command_buttons()
+		_assert(not (btns[1] as Button).disabled and (btns[2] as Button).disabled, "[16/SkillSpellGate] >=1 skill & 0 spells -> Skill enabled, Spell remains disabled")
+
+		combat_ui._input(_make_key_event(KEY_S)) # cursor -> Skill
+		combat_ui._input(_make_key_event(KEY_ENTER)) # enter SKILL_SELECT
+		_assert(combat_ui._input_sub_mode == 1, "[16/Guard] Entered SKILL_SELECT submenu")
+		_assert(not combat_ui.is_shortcut_hint_visible(), "[16/Hint] Shortcut hint strip hidden in SKILL_SELECT")
+		var round_before_sub: int = combat_mgr.round_number
+		combat_ui._input(_make_key_event(KEY_R))
+		combat_ui._input(_make_key_event(KEY_T))
+		await process_frame
+		_assert(
+			combat_mgr.phase == 2
+			and combat_mgr.round_number == round_before_sub
+			and combat_ui._input_sub_mode == 1,
+			"[16/Guard] R (repeat) and T (auto_attack) strictly ignored inside SKILL_SELECT"
+		)
+		combat_ui._input(_make_key_event(KEY_SPACE)) # back to COMMAND
+		_assert(combat_ui._input_sub_mode == 0, "[16/Cancel] Space steps back from SKILL_SELECT to COMMAND")
+
+		# 슬롯 0에 전투 주문 부여 -> SKILL_SELECT에는 주문 미혼입, SPELL_SELECT(5)에는 주문만 표시 및 R/T 차단 검증
+		var pm_g: Node = main.get_node("PartyManager")
+		var ch0_g: CharacterData = pm_g.get_member_at(0)
+		ch0_g.learn_spell("spell_fire_bolt")
+		ch0_g.set_spell_slot("school_a", 1, 2, 2)
+		combat_ui._refresh_command_buttons()
+		_assert(not (btns[1] as Button).disabled and not (btns[2] as Button).disabled, "[16/SPEC-12] Actor with both skills and spells has both Skill and Spell enabled independently")
+		var sk_only_has_spell: bool = false
+		for sk_e: Dictionary in combat_mgr.get_skill_submenu_entries_for_slot(0):
+			if String(sk_e.get("kind", "")) == "spell":
+				sk_only_has_spell = true
+		_assert(not sk_only_has_spell, "[16/SPEC-12] Skill submenu strictly excludes spells")
+
+		combat_ui._input(_make_key_event(KEY_S)) # cursor -> Skill (1)
+		combat_ui._input(_make_key_event(KEY_S)) # cursor -> Spell (2)
+		combat_ui._input(_make_key_event(KEY_ENTER)) # enter SPELL_SELECT (5)
+		_assert(combat_ui._input_sub_mode == 5, "[16/SPEC-12] Entered SPELL_SELECT submenu (mode 5)")
+		_assert(not combat_ui.is_shortcut_hint_visible(), "[16/Hint] Shortcut hint strip hidden in SPELL_SELECT")
+		var sp_only_non_spell: bool = false
+		for sp_e: Dictionary in combat_ui.get_skill_entries():
+			if String(sp_e.get("kind", "")) != "spell":
+				sp_only_non_spell = true
+		_assert(not sp_only_non_spell and not combat_ui.get_skill_entries().is_empty(), "[16/SPEC-12] SPELL_SELECT strictly shows only spells")
+		combat_ui._input(_make_key_event(KEY_R))
+		combat_ui._input(_make_key_event(KEY_T))
+		await process_frame
+		_assert(
+			combat_mgr.phase == 2
+			and combat_mgr.round_number == round_before_sub
+			and combat_ui._input_sub_mode == 5,
+			"[16/Guard] R (repeat) and T (auto_attack) strictly ignored inside SPELL_SELECT"
+		)
+		combat_ui._input(_make_key_event(KEY_SPACE)) # back to COMMAND
+		_assert(combat_ui._input_sub_mode == 0, "[16/Cancel] Space steps back from SPELL_SELECT to COMMAND")
+
+		# ENEMY_TARGETING 진입 후 R/T 차단 & 힌트 숨김 검증
+		combat_ui._input(_make_key_event(KEY_ENTER)) # Attack -> ENEMY_TARGETING
+		_assert(combat_ui._input_sub_mode == 2, "[16/Guard] Entered ENEMY_TARGETING")
+		_assert(not combat_ui.is_shortcut_hint_visible(), "[16/Hint] Shortcut hint strip hidden in ENEMY_TARGETING")
+		combat_ui._input(_make_key_event(KEY_R))
+		combat_ui._input(_make_key_event(KEY_T))
+		await process_frame
+		_assert(
+			combat_mgr.phase == 2
+			and combat_mgr.round_number == round_before_sub
+			and combat_ui._input_sub_mode == 2,
+			"[16/Guard] R and T strictly ignored inside ENEMY_TARGETING"
+		)
+		combat_ui._input(_make_key_event(KEY_SPACE)) # back to COMMAND
+		_assert(combat_ui._input_sub_mode == 0, "[16/Cancel] Space steps back from ENEMY_TARGETING to COMMAND")
+
+		# is_transitioning == true 가드 검증
+		game_state.set_transitioning(true)
+		combat_ui._input(_make_key_event(KEY_R))
+		combat_ui._input(_make_key_event(KEY_T))
+		await process_frame
+		_assert(
+			combat_mgr.phase == 2 and combat_mgr.round_number == round_before_sub,
+			"[16/Guard] R and T strictly ignored while GameState.is_transitioning == true"
+		)
+		game_state.set_transitioning(false)
+
+		# DialogUI 오픈 중 가드 검증
+		dialog_ui._set_open(true)
+		combat_ui._input(_make_key_event(KEY_R))
+		combat_ui._input(_make_key_event(KEY_T))
+		await process_frame
+		_assert(
+			combat_mgr.phase == 2 and combat_mgr.round_number == round_before_sub,
+			"[16/Guard] R and T strictly ignored while DialogUI overlay is open"
+		)
+		dialog_ui._set_open(false)
+
+		# ModalPopup 오픈 중 가드 검증
+		var town_ui_g: Node = main.get_node("DebugHUD/TownUI")
+		var modal_g: Node = town_ui_g.get_modal_popup() if town_ui_g.has_method("get_modal_popup") else null
+		if modal_g != null:
+			modal_g.show_notice("Guard Test")
+			combat_ui._input(_make_key_event(KEY_R))
+			combat_ui._input(_make_key_event(KEY_T))
+			await process_frame
+			_assert(
+				combat_mgr.phase == 2 and combat_mgr.round_number == round_before_sub,
+				"[16/Guard] R and T strictly ignored while ModalPopup overlay is open"
+			)
+			modal_g.close_popup()
+
+		# COMMAND에서 actor 0 -> actor 1 진행 후 Space(combat_cancel)로 actor 0 복귀 검증
+		var first_actor: int = combat_mgr.get_current_input_member_index()
+		combat_mgr.submit_command(2) # ActionType.DEFEND
+		var second_actor: int = combat_mgr.get_current_input_member_index()
+		_assert(second_actor != first_actor and second_actor >= 0, "[16/Cancel] Advanced to next alive actor")
+		combat_ui._input(_make_key_event(KEY_SPACE))
+		_assert(combat_mgr.get_current_input_member_index() == first_actor, "[16/Cancel] Space in COMMAND re-inputs previous alive ally")
+
+		# 정상 COMMAND 상태에서 R (combat_repeat) 및 T (combat_auto_attack) 실행 검증
+		var r_before_repeat: int = combat_mgr.round_number
+		combat_ui._input(_make_key_event(KEY_R))
+		await process_frame
+		await process_frame
+		_assert(combat_mgr.round_number == r_before_repeat + 1, "[16/Input] R (combat_repeat) fires cleanly in INPUT_PHASE COMMAND")
+
+		var r_before_auto: int = combat_mgr.round_number
+		combat_ui._input(_make_key_event(KEY_T))
+		await process_frame
+		await process_frame
+		_assert(combat_mgr.round_number == r_before_auto + 1, "[16/Input] T (combat_auto_attack) fires cleanly in INPUT_PHASE COMMAND")
+
+		# 전투 정리 (도주)
+		for _i: int in range(6):
+			if combat_mgr.phase == 2:
+				combat_mgr.submit_command(3) # ActionType.FLEE
+		await process_frame
+		dtc.enabled = true
+		ctd.enabled = true
+		main.queue_free()
+		await process_frame
+
+	TranslationServer.set_locale(prev_locale)
+
+
+## 64. SPEC-16.1 / SPEC-06 4.4 CombatLogFormatter 순차 멀티라인(format_lines/format_colored_lines) 및 실전 클리어·순차 출력 검증
+func test_spec16_combat_log_formatter_and_live_logs() -> void:
+	print("-- test_spec16_combat_log_formatter_and_live_logs --")
+
+	var prev_locale: String = TranslationServer.get_locale()
+
+	var loc_mgr: Node = root.get_node_or_null("LocalizationManager")
+	var loc_tr: Callable = Callable(loc_mgr, "t") if loc_mgr != null else Callable()
+
+	# 1. SPEC-16.1 Section 4.2 Concrete Multi-Line Examples + 15 Outcome Types (ko)
+	TranslationServer.set_locale("ko")
+	var ko_tr: Callable = loc_tr
+
+	var e1_ko: Dictionary = {
+		"actor_name": "고블린 B", "action_name": "공격", "has_hit_roll": true, "hit_count": 1,
+		"outcomes": [{"type": "damage", "amount": 8}], "died_targets": [],
+	}
+	_assert(CombatLogFormatter.format_lines(e1_ko, ko_tr) == ["고블린 B", "공격", "1 HIT", "8"], "[16.1/Log/ko] Physical Hit alive lines")
+	_assert(CombatLogFormatter.format_entry(e1_ko, ko_tr) == "고블린 B\n공격\n1 HIT\n8", "[16.1/Log/ko] format_entry joins lines with \\n")
+
+	var e2_ko: Dictionary = {
+		"actor_name": "전사1", "action_name": "연속 베기", "has_hit_roll": true, "hit_count": 3,
+		"outcomes": [{"type": "damage", "amount": 142}], "died_targets": ["고블린 B"],
+	}
+	_assert(CombatLogFormatter.format_lines(e2_ko, ko_tr) == ["전사1", "연속 베기", "3 HIT", "142", "고블린 B 사망"], "[16.1/Log/ko] Multi-Hit + Kill 5 lines")
+	var e2_colors: Array[Dictionary] = CombatLogFormatter.format_colored_lines(e2_ko, ko_tr)
+	_assert(
+		e2_colors.size() == 5
+		and (e2_colors[0]["color"] as Color).to_html(false).to_upper() == "CECDC3"
+		and (e2_colors[2]["color"] as Color).to_html(false).to_upper() == "DA702C"
+		and (e2_colors[4]["color"] as Color).to_html(false).to_upper() == "D14D41",
+		"[16.1/Log/Color] Flexoki Dark colors: default #CECDC3, HIT #DA702C, death #D14D41"
+	)
+
+	_assert(
+		CombatLogFormatter.format_lines({"actor_name": "도적", "action_name": "공격", "has_hit_roll": true, "hit_count": 0, "outcomes": [{"type": "miss"}], "died_targets": []}, ko_tr)
+		== ["도적", "공격", "0 HIT", "MISS"],
+		"[16.1/Log/ko] Physical Miss 4 lines"
+	)
+
+	var e4_ko: Dictionary = {
+		"actor_name": "승려", "action_name": "치유의 빛", "has_hit_roll": false,
+		"outcomes": [{"type": "heal", "amount": 85}], "died_targets": [],
+	}
+	var s4_ko: Array[String] = CombatLogFormatter.format_lines(e4_ko, ko_tr)
+	var e4_colors: Array[Dictionary] = CombatLogFormatter.format_colored_lines(e4_ko, ko_tr)
+	_assert(
+		s4_ko == ["승려", "치유의 빛", "HP +85"] and not "\n".join(PackedStringArray(s4_ko)).contains("HIT")
+		and (e4_colors[2]["color"] as Color).to_html(false).to_upper() == "879A39",
+		"[16.1/Log/ko] Heal omits HIT (3 lines) and colors heal #879A39"
+	)
+
+	_assert(
+		CombatLogFormatter.format_lines({"actor_name": "성기사", "action_name": "철벽", "has_hit_roll": false, "outcomes": [{"type": "buff", "stat": "DEF", "applied": true}], "died_targets": []}, ko_tr)
+		== ["성기사", "철벽", "DEF 상승"],
+		"[16.1/Log/ko] Buff omits HIT (3 lines)"
+	)
+	_assert(
+		CombatLogFormatter.format_lines({"actor_name": "마법사", "action_name": "독안개", "has_hit_roll": true, "hit_count": 1, "outcomes": [{"type": "damage", "amount": 48}, {"type": "status_applied", "status_name": "독"}], "died_targets": ["슬라임 A"]}, ko_tr)
+		== ["마법사", "독안개", "1 HIT", "48, 독 부여", "슬라임 A 사망"],
+		"[16.1/Log/ko] Damage + Status + Kill 5 lines"
+	)
+	_assert(
+		CombatLogFormatter.format_lines({"actor_name": "고블린 A", "action_name": "마비의 시선", "has_hit_roll": false, "outcomes": [{"type": "status_resisted", "status_name": "마비"}], "died_targets": []}, ko_tr)
+		== ["고블린 A", "마비의 시선", "마비 저항"],
+		"[16.1/Log/ko] Status Resisted omits HIT (3 lines)"
+	)
+	_assert(
+		CombatLogFormatter.format_lines({"actor_name": "불의 정령", "action_name": "화염구", "has_hit_roll": true, "hit_count": 1, "outcomes": [{"type": "damage", "amount": 64}], "died_targets": []}, ko_tr)
+		== ["불의 정령", "화염구", "1 HIT", "64"],
+		"[16.1/Log/ko] Summon Attack 4 lines"
+	)
+	_assert(
+		CombatLogFormatter.format_lines({"actor_name": "전사2", "action_name": "회복 포션", "has_hit_roll": false, "outcomes": [{"type": "heal", "amount": 50}], "died_targets": []}, ko_tr)
+		== ["전사2", "회복 포션", "HP +50"],
+		"[16.1/Log/ko] Item Heal omits HIT (3 lines)"
+	)
+	_assert(
+		CombatLogFormatter.format_lines({"actor_name": "전사1", "action_name": "방어", "has_hit_roll": false, "outcomes": [{"type": "defend"}], "died_targets": []}, ko_tr)
+		== ["전사1", "방어", "방어 태세"],
+		"[16.1/Log/ko] Defend omits HIT (3 lines)"
+	)
+
+	# 추가 outcome 타입 (ko): revive, debuff, no_effect, status_cured, instant_death, hide, steal, flee, multi-death
+	_assert(
+		CombatLogFormatter.format_lines({"actor_name": "승려", "action_name": "소생", "has_hit_roll": false, "outcomes": [{"type": "revive", "amount": 40}], "died_targets": []}, ko_tr)
+		== ["승려", "소생", "부활 (HP +40)"],
+		"[16.1/Log/ko] Revive 3 lines"
+	)
+	_assert(
+		CombatLogFormatter.format_lines({"actor_name": "마법사", "action_name": "약화", "has_hit_roll": false, "outcomes": [{"type": "debuff", "stat": "ATK", "applied": true}], "died_targets": []}, ko_tr)
+		== ["마법사", "약화", "ATK 감소"],
+		"[16.1/Log/ko] Debuff 3 lines"
+	)
+	_assert(
+		CombatLogFormatter.format_lines({"actor_name": "마법사", "action_name": "약화", "has_hit_roll": false, "outcomes": [{"type": "buff", "stat": "AC", "applied": false}], "died_targets": []}, ko_tr)
+		== ["마법사", "약화", "효과 없음"],
+		"[16.1/Log/ko] Unapplied buff -> No Effect"
+	)
+	_assert(
+		CombatLogFormatter.format_lines({"actor_name": "승려", "action_name": "정화", "has_hit_roll": false, "outcomes": [{"type": "status_cured", "status_name": "독"}], "died_targets": []}, ko_tr)
+		== ["승려", "정화", "독 해제"],
+		"[16.1/Log/ko] Status Cured 3 lines"
+	)
+	_assert(
+		CombatLogFormatter.format_lines({"actor_name": "닌자", "action_name": "암살", "has_hit_roll": true, "hit_count": 1, "outcomes": [{"type": "instant_death"}], "died_targets": ["고블린 A", "고블린 B"]}, ko_tr)
+		== ["닌자", "암살", "1 HIT", "즉사", "고블린 A, 고블린 B 사망"],
+		"[16.1/Log/ko] Instant Death + Multi-Kill 5 lines"
+	)
+	_assert(
+		CombatLogFormatter.format_lines({"actor_name": "도적", "action_name": "숨기", "has_hit_roll": false, "outcomes": [{"type": "hide", "success": true}], "died_targets": []}, ko_tr) == ["도적", "숨기", "은신 성공"]
+		and CombatLogFormatter.format_lines({"actor_name": "도적", "action_name": "숨기", "has_hit_roll": false, "outcomes": [{"type": "hide", "success": false}], "died_targets": []}, ko_tr) == ["도적", "숨기", "은신 실패"],
+		"[16.1/Log/ko] Hide ok/fail 3 lines"
+	)
+	_assert(
+		CombatLogFormatter.format_lines({"actor_name": "도적", "action_name": "훔치기", "has_hit_roll": false, "outcomes": [{"type": "steal", "success": true, "item_name": "포션"}], "died_targets": []}, ko_tr) == ["도적", "훔치기", "훔치기 성공 (포션)"]
+		and CombatLogFormatter.format_lines({"actor_name": "도적", "action_name": "훔치기", "has_hit_roll": false, "outcomes": [{"type": "steal", "success": false}], "died_targets": []}, ko_tr) == ["도적", "훔치기", "훔치기 실패"],
+		"[16.1/Log/ko] Steal ok/fail 3 lines"
+	)
+	_assert(
+		CombatLogFormatter.format_lines({"actor_name": "전사1", "action_name": "도주", "has_hit_roll": false, "outcomes": [{"type": "flee", "success": true}], "died_targets": []}, ko_tr) == ["전사1", "도주", "도주 성공"]
+		and CombatLogFormatter.format_lines({"actor_name": "전사1", "action_name": "도주", "has_hit_roll": false, "outcomes": [{"type": "flee", "success": false}], "died_targets": []}, ko_tr) == ["전사1", "도주", "도주 실패"],
+		"[16.1/Log/ko] Flee ok/fail 3 lines"
+	)
+
+	# 2. SPEC-16.1 Section 4.2 Concrete Multi-Line Examples (en)
+	TranslationServer.set_locale("en")
+	var en_tr: Callable = loc_tr
+
+	_assert(CombatLogFormatter.format_lines({"actor_name": "Goblin B", "action_name": "Attack", "has_hit_roll": true, "hit_count": 1, "outcomes": [{"type": "damage", "amount": 8}], "died_targets": []}, en_tr) == ["Goblin B", "Attack", "1 HIT", "8"], "[16.1/Log/en] Physical Hit alive")
+	_assert(CombatLogFormatter.format_lines({"actor_name": "Warrior1", "action_name": "Multi Slash", "has_hit_roll": true, "hit_count": 3, "outcomes": [{"type": "damage", "amount": 142}], "died_targets": ["Goblin B"]}, en_tr) == ["Warrior1", "Multi Slash", "3 HIT", "142", "Goblin B Defeated"], "[16.1/Log/en] Multi-Hit + Kill")
+	_assert(CombatLogFormatter.format_lines({"actor_name": "Thief", "action_name": "Attack", "has_hit_roll": true, "hit_count": 0, "outcomes": [{"type": "miss"}], "died_targets": []}, en_tr) == ["Thief", "Attack", "0 HIT", "MISS"], "[16.1/Log/en] Physical Miss")
+	_assert(CombatLogFormatter.format_lines({"actor_name": "Priest", "action_name": "Healing Light", "has_hit_roll": false, "outcomes": [{"type": "heal", "amount": 85}], "died_targets": []}, en_tr) == ["Priest", "Healing Light", "HP +85"], "[16.1/Log/en] Heal omits HIT")
+	_assert(CombatLogFormatter.format_lines({"actor_name": "Paladin", "action_name": "Iron Wall", "has_hit_roll": false, "outcomes": [{"type": "buff", "stat": "DEF", "applied": true}], "died_targets": []}, en_tr) == ["Paladin", "Iron Wall", "DEF Up"], "[16.1/Log/en] Buff omits HIT")
+	_assert(CombatLogFormatter.format_lines({"actor_name": "Mage", "action_name": "Poison Mist", "has_hit_roll": true, "hit_count": 1, "outcomes": [{"type": "damage", "amount": 48}, {"type": "status_applied", "status_name": "Poison"}], "died_targets": ["Slime A"]}, en_tr) == ["Mage", "Poison Mist", "1 HIT", "48, Poison Applied", "Slime A Defeated"], "[16.1/Log/en] Damage + Status + Kill")
+	_assert(CombatLogFormatter.format_lines({"actor_name": "Goblin A", "action_name": "Paralyze Gaze", "has_hit_roll": false, "outcomes": [{"type": "status_resisted", "status_name": "Paralysis"}], "died_targets": []}, en_tr) == ["Goblin A", "Paralyze Gaze", "Paralysis Resisted"], "[16.1/Log/en] Status Resisted omits HIT")
+	_assert(CombatLogFormatter.format_lines({"actor_name": "Fire Spirit", "action_name": "Fireball", "has_hit_roll": true, "hit_count": 1, "outcomes": [{"type": "damage", "amount": 64}], "died_targets": []}, en_tr) == ["Fire Spirit", "Fireball", "1 HIT", "64"], "[16.1/Log/en] Summon Attack")
+	_assert(CombatLogFormatter.format_lines({"actor_name": "Warrior2", "action_name": "Healing Potion", "has_hit_roll": false, "outcomes": [{"type": "heal", "amount": 50}], "died_targets": []}, en_tr) == ["Warrior2", "Healing Potion", "HP +50"], "[16.1/Log/en] Item Heal omits HIT")
+	_assert(CombatLogFormatter.format_lines({"actor_name": "Warrior1", "action_name": "Defend", "has_hit_roll": false, "outcomes": [{"type": "defend"}], "died_targets": []}, en_tr) == ["Warrior1", "Defend", "Guarding"], "[16.1/Log/en] Defend omits HIT")
+	_assert(CombatLogFormatter.format_lines({"actor_name": "Thief", "action_name": "Steal", "has_hit_roll": false, "outcomes": [{"type": "steal", "success": true, "item_name": "Potion"}], "died_targets": []}, en_tr) == ["Thief", "Steal", "Stole Potion"], "[16.1/Log/en] Steal ok")
+	_assert(CombatLogFormatter.format_lines({"actor_name": "Priest", "action_name": "Revive", "has_hit_roll": false, "outcomes": [{"type": "revive", "amount": 40}], "died_targets": []}, en_tr) == ["Priest", "Revive", "Revived (HP +40)"], "[16.1/Log/en] Revive")
+
+	# 3. CombatEngine 순수 엔진 log_lines & log_text 검증 (회복, 버프, 방어, 소환수)
+	TranslationServer.set_locale("ko")
+	var db: DataDB = DataDB.new()
+	db.load_all()
+	var inv: PartyInventory = PartyInventory.new()
+	var priest_ch: CharacterData = _make_test_char("log_priest", "성직자", 50)
+	priest_ch.chp = 20
+	priest_ch.learn_spell("spell_minor_heal")
+	priest_ch.learn_spell("spell_iron_ward")
+	priest_ch.set_spell_slot("school_b", 1, 5, 5)
+	var eng: CombatEngine = CombatEngine.new()
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 42
+	eng.start_combat([priest_ch], [["slime"]], db, inv, false, rng, 0.5)
+	var pu: CombatUnit = eng.get_unit_by_id("log_priest")
+	var heal_res: Dictionary = eng.cast_combat_spell_for_unit(pu, "spell_minor_heal", pu.unit_id)
+	var heal_lines: Array = heal_res.get("log_lines", []) as Array
+	_assert(
+		heal_lines.size() == 3 and String(heal_lines[0]) == "성직자" and String(heal_lines[2]).begins_with("HP +")
+		and not String(heal_res.get("log_text", "")).contains("HIT"),
+		"[16.1/Engine] Heal spell log_lines outputs 3 lines without HIT (got: %s)" % str(heal_lines)
+	)
+
+	var buff_res: Dictionary = eng.cast_combat_spell_for_unit(pu, "spell_iron_ward", pu.unit_id)
+	var buff_lines: Array = buff_res.get("log_lines", []) as Array
+	_assert(
+		buff_lines.size() == 3 and String(buff_lines[0]) == "성직자" and String(buff_lines[2]) == "AC 상승"
+		and not String(buff_res.get("log_text", "")).contains("HIT"),
+		"[16.1/Engine] Buff spell log_lines outputs 3 lines ending with AC 상승 without HIT (got: %s)" % str(buff_lines)
+	)
+
+	eng.queue_command("log_priest", {"action": "defend"})
+	var def_round: Array[Dictionary] = eng.execute_round({eng.enemy_units[0].unit_id: {"action": "defend"}})
+	var def_res: Dictionary = _find_actor_result(def_round, "log_priest")
+	_assert(
+		(def_res.get("log_lines", []) as Array) == ["성직자", "방어", "방어 태세"]
+		and String(def_res.get("log_text", "")) == "성직자\n방어\n방어 태세",
+		"[16.1/Engine] Defend produces 3-line log_lines & \\n-joined log_text (got: %s)" % str(def_res.get("log_lines", []))
+	)
+
+	var sum_u: CombatUnit = eng.summon_ally("slime", db)
+	_assert(sum_u != null, "[16.1/Engine] Summoned ally for sequential log verification")
+	if sum_u != null:
+		eng.queue_command("log_priest", {"action": "defend"})
+		eng.queue_command(sum_u.unit_id, {"action": "attack", "target_id": eng.enemy_units[0].unit_id, "hit_bonus": 80})
+		var sum_round: Array[Dictionary] = eng.execute_round({eng.enemy_units[0].unit_id: {"action": "defend"}})
+		var sum_res: Dictionary = _find_actor_result(sum_round, sum_u.unit_id)
+		var sum_lines: Array = sum_res.get("log_lines", []) as Array
+		_assert(
+			sum_lines.size() >= 4 and String(sum_lines[0]) == sum_u.display_name and String(sum_lines[2]).ends_with(" HIT"),
+			"[16.1/Engine] Summon action uses CombatLogFormatter.format_lines (got: %s)" % str(sum_lines)
+		)
+
+	# 4. CombatManager + CombatUI 실전 라운드: 행동자별 battle_log_cleared + 순차 battle_log_line 검증
+	var main_packed: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	if main_packed != null:
+		var main: Node = main_packed.instantiate()
+		root.add_child(main)
+		await process_frame
+		await process_frame
+
+		var combat_mgr: Node = main.get_node("CombatManager")
+		var combat_ui: Control = main.get_node("DebugHUD/CombatUI") as Control
+		var transition: Node = main.get_node("ScreenTransition")
+		var dtc: Resource = transition.get_preset(&"dungeon_to_combat")
+		var ctd: Resource = transition.get_preset(&"combat_to_dungeon")
+		dtc.enabled = false
+		ctd.enabled = false
+		combat_mgr.encounter_banner_duration = 0.0
+		combat_mgr.action_delay = 0.0
+		combat_mgr.log_line_delay = 0.0
+		combat_mgr.flee_chance = 1.0
+
+		var live_blocks: Array = []
+		var live_color_blocks: Array = []
+		combat_mgr.battle_log_cleared.connect(func() -> void:
+			live_blocks.append([])
+			live_color_blocks.append([])
+		)
+		combat_mgr.battle_log_line.connect(func(txt: String, col: Color) -> void:
+			if live_blocks.is_empty():
+				live_blocks.append([])
+				live_color_blocks.append([])
+			(live_blocks[live_blocks.size() - 1] as Array).append(txt)
+			(live_color_blocks[live_color_blocks.size() - 1] as Array).append(col)
+		)
+
+		combat_mgr.start_combat(["slime"])
+		await process_frame
+		await process_frame
+
+		# 전원 방어 제출 -> 행동자마다 클리어 후 방어(3줄, HIT 없음) + 적 공격(4줄, HIT #DA702C)
+		for _s: int in range(6):
+			if combat_mgr.phase == 2:
+				combat_mgr.submit_command(2) # ActionType.DEFEND
+		await process_frame
+		await process_frame
+
+		var found_defend_block: bool = false
+		var found_enemy_atk_block: bool = false
+		var non_empty_blocks: int = 0
+		for b_i: int in range(live_blocks.size()):
+			var blk: Array = live_blocks[b_i] as Array
+			var cblk: Array = live_color_blocks[b_i] as Array
+			if blk.is_empty():
+				continue
+			non_empty_blocks += 1
+			if blk.size() == 3 and String(blk[1]) == "방어" and String(blk[2]) == "방어 태세":
+				found_defend_block = true
+			if blk.size() >= 4 and String(blk[0]) == "슬라임" and String(blk[1]) == "공격" and String(blk[2]).ends_with(" HIT"):
+				if (cblk[2] as Color).to_html(false).to_upper() == "DA702C":
+					found_enemy_atk_block = true
+
+		_assert(non_empty_blocks >= 2, "[16.1/LiveLog] Per-actor battle_log_cleared separates each actor into its own block (blocks=%d)" % non_empty_blocks)
+		_assert(found_defend_block, "[16.1/LiveLog] Live Defend emits sequential [actor, '방어', '방어 태세'] without HIT (blocks=%s)" % str(live_blocks))
+		_assert(found_enemy_atk_block, "[16.1/LiveLog] Live Enemy attack emits sequential 4 lines with #DA702C HIT color (blocks=%s)" % str(live_blocks))
+		var ui_labels: Array = combat_ui.get_battle_log_line_labels()
+		var last_non_empty: Array = []
+		for b_raw: Variant in live_blocks:
+			var b_arr: Array = b_raw as Array
+			if not b_arr.is_empty():
+				last_non_empty = b_arr
+		_assert(
+			ui_labels.size() == last_non_empty.size() and ui_labels.size() >= 3 and ui_labels.size() <= 5,
+			"[16.1/CombatUI] BATTLE LOG clears previous actors and retains only current actor's sequential labels (%d vs %d)" % [ui_labels.size(), last_non_empty.size()]
+		)
+
+		# 적 HP를 1로 설정 후 확정 명중 공격 -> 5번째 사망 라인("슬라임 사망", #D14D41) 검증
+		live_blocks.clear()
+		live_color_blocks.clear()
+		if not combat_mgr.enemies.is_empty():
+			combat_mgr.enemies[0].chp = 1
+		var u_kill: CombatUnit = combat_mgr.get_combat_unit_for_slot(0)
+		if u_kill != null:
+			u_kill.hit_bonus = 100
+			u_kill.base_dmg_min = 20
+			u_kill.base_dmg_max = 20
+		combat_mgr.submit_auto_attack_commands()
+		await process_frame
+		await process_frame
+
+		var found_kill_block: bool = false
+		for b_i: int in range(live_blocks.size()):
+			var blk: Array = live_blocks[b_i] as Array
+			var cblk: Array = live_color_blocks[b_i] as Array
+			if blk.size() == 5 and String(blk[2]).ends_with(" HIT") and String(blk[4]) == "슬라임 사망":
+				if (cblk[2] as Color).to_html(false).to_upper() == "DA702C" and (cblk[4] as Color).to_html(false).to_upper() == "D14D41":
+					found_kill_block = true
+					break
+		_assert(found_kill_block, "[16.1/LiveLog] Lethal attack emits 5th sequential line '슬라임 사망' in #D14D41 after #DA702C HIT (blocks=%s)" % str(live_blocks))
+
+		dtc.enabled = true
+		ctd.enabled = true
+		main.queue_free()
+		await process_frame
+
+	TranslationServer.set_locale(prev_locale)
 
 
 func _find_actor_result(results: Array[Dictionary], actor_id: String) -> Dictionary:

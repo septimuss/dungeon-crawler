@@ -1,8 +1,8 @@
 class_name ModalPopup
 extends Control
 
-## 공용 고정 사이즈 모달 팝업 (SPEC-09.6.1 중앙 정렬 개선).
-## - 루트 PRESET_FULL_RECT + Dim ColorRect(PRESET_FULL_RECT) + CenterContainer(PRESET_FULL_RECT)
+## 공용 고정 사이즈 모달 팝업 (SPEC-09.6.1 중앙 정렬 + SPEC-16 UIStyleKit 9-slice 바인딩).
+## - 루트 PRESET_FULL_RECT + Dim ColorRect(#100F0F @ 0.65) + CenterContainer(PRESET_FULL_RECT)
 ## - 어떤 해상도/창 크기에서도 정확히 화면 정중앙에 고정 크기 모달 박스 배치
 ## - 알림형(Notice, 480x200): 고정 3줄 메시지 + [확인] 버튼 1개 (Enter/Space 닫기)
 ## - 확인형(Confirm, 480x220): 고정 4줄 메시지 + [예]/[아니오] 버튼 2개 (A/D 이동, Enter 확정, Space 아니오)
@@ -15,16 +15,13 @@ enum Mode {
 	CONFIRM,
 }
 
-const DIM_COLOR: Color = Color(0.0, 0.0, 0.0, 0.6)
+const DIM_COLOR: Color = Color(UIPalette.BG_DIM.r, UIPalette.BG_DIM.g, UIPalette.BG_DIM.b, UIPalette.MODAL_DIM_ALPHA)
 const NOTICE_SIZE: Vector2 = Vector2(480.0, 200.0)
 const CONFIRM_SIZE: Vector2 = Vector2(480.0, 220.0)
-const BTN_SIZE: Vector2 = Vector2(144.0, 40.0)
+const BTN_SIZE: Vector2 = Vector2(148.0, 40.0)
 
-const BOX_BG: Color = Color(0.06, 0.08, 0.13, 0.98)
-const BORDER_NORMAL: Color = Color(0.50, 0.56, 0.68, 0.96)
-const BORDER_ACTIVE: Color = Color(1.0, 0.85, 0.30, 1.0)
-const BTN_BG_NORMAL: Color = Color(0.11, 0.14, 0.21, 0.95)
-const BTN_BG_ACTIVE: Color = Color(0.24, 0.28, 0.40, 0.98)
+var asset_registry: AssetRegistry = null
+var style_kit: UIStyleKit = null
 
 var _mode: Mode = Mode.NONE
 var _selected_choice: int = 0 # 0: OK/YES, 1: NO
@@ -50,11 +47,20 @@ func _ready() -> void:
 		LocalizationManager.locale_changed.connect(_on_locale_changed)
 
 
+func setup(asset_registry_ref: AssetRegistry = null, style_kit_ref: UIStyleKit = null) -> void:
+	asset_registry = asset_registry_ref
+	if style_kit_ref != null:
+		style_kit = style_kit_ref
+	_apply_box_style()
+	_refresh_button_texts_and_styles()
+
+
 func show_notice(message: String, on_close: Callable = Callable()) -> void:
 	_mode = Mode.NOTICE
 	_selected_choice = 0
 	_on_yes_cb = on_close
 	_on_no_cb = Callable()
+	_apply_box_style()
 	_apply_box_geometry(NOTICE_SIZE, 3)
 	_message_label.text = message
 	_ok_btn.visible = true
@@ -74,6 +80,7 @@ func show_confirm(
 	_selected_choice = 0 if default_yes else 1
 	_on_yes_cb = on_yes
 	_on_no_cb = on_no
+	_apply_box_style()
 	_apply_box_geometry(CONFIRM_SIZE, 4)
 	_message_label.text = message
 	_ok_btn.visible = false
@@ -153,6 +160,14 @@ func _finish(confirmed: bool) -> void:
 		cb.call()
 
 
+func _apply_box_style() -> void:
+	if _box != null:
+		_box.add_theme_stylebox_override(
+			"panel",
+			UIStyleKit.get_panel_style("panel_box", "", asset_registry, style_kit)
+		)
+
+
 func _build_layout() -> void:
 	_dim_rect = ColorRect.new()
 	_dim_rect.name = "DimBackdrop"
@@ -172,7 +187,7 @@ func _build_layout() -> void:
 	_box.clip_contents = true
 	_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_box.add_theme_stylebox_override("panel", _make_style(BORDER_NORMAL, BOX_BG))
+	_apply_box_style()
 	_center_container.add_child(_box)
 
 	_message_label = Label.new()
@@ -183,7 +198,7 @@ func _build_layout() -> void:
 	_message_label.clip_text = true
 	_message_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_message_label.add_theme_font_size_override("font_size", 16)
-	_message_label.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
+	_message_label.add_theme_color_override("font_color", UIPalette.TEXT_PRIMARY)
 	_box.add_child(_message_label)
 
 	_ok_btn = _create_fixed_button()
@@ -218,12 +233,12 @@ func _apply_box_geometry(box_size: Vector2, max_lines: int) -> void:
 	_box.size = box_size
 
 	var msg_h: float = box_size.y - 84.0
-	_message_label.position = Vector2(20.0, 18.0)
-	_message_label.custom_minimum_size = Vector2(box_size.x - 40.0, msg_h)
-	_message_label.size = Vector2(box_size.x - 40.0, msg_h)
+	_message_label.position = Vector2(24.0, 20.0)
+	_message_label.custom_minimum_size = Vector2(box_size.x - 48.0, msg_h)
+	_message_label.size = Vector2(box_size.x - 48.0, msg_h)
 	_message_label.max_lines_visible = max_lines
 
-	var btn_y: float = box_size.y - BTN_SIZE.y - 18.0
+	var btn_y: float = box_size.y - BTN_SIZE.y - 20.0
 	_ok_btn.position = Vector2((box_size.x - BTN_SIZE.x) * 0.5, btn_y)
 	_ok_btn.custom_minimum_size = BTN_SIZE
 	_ok_btn.size = BTN_SIZE
@@ -260,43 +275,14 @@ func _refresh_button_texts_and_styles() -> void:
 	var yes_txt: String = LocalizationManager.t("UI_POPUP_YES")
 	var no_txt: String = LocalizationManager.t("UI_POPUP_NO")
 
-	_ok_btn.text = "▶ " + ok_txt
-	_apply_btn_style(_ok_btn, true)
+	MenuStyleHelper.apply_menu_button_style(_ok_btn, ok_txt, true, false, style_kit, asset_registry)
 
 	var yes_sel: bool = (_selected_choice == 0)
-	_yes_btn.text = ("▶ " if yes_sel else "") + yes_txt
-	_apply_btn_style(_yes_btn, yes_sel)
+	MenuStyleHelper.apply_menu_button_style(_yes_btn, yes_txt, yes_sel, false, style_kit, asset_registry)
 
 	var no_sel: bool = (_selected_choice == 1)
-	_no_btn.text = ("▶ " if no_sel else "") + no_txt
-	_apply_btn_style(_no_btn, no_sel)
-
-
-func _apply_btn_style(btn: Button, selected: bool) -> void:
-	var style: StyleBoxFlat = _make_style(
-		BORDER_ACTIVE if selected else BORDER_NORMAL,
-		BTN_BG_ACTIVE if selected else BTN_BG_NORMAL
-	)
-	btn.add_theme_stylebox_override("normal", style)
-	btn.add_theme_stylebox_override("hover", style)
-	btn.add_theme_stylebox_override("pressed", style)
-	btn.add_theme_color_override("font_color", Color(1.0, 0.94, 0.72) if selected else Color(0.88, 0.90, 0.94))
+	MenuStyleHelper.apply_menu_button_style(_no_btn, no_txt, no_sel, false, style_kit, asset_registry)
 
 
 func _on_locale_changed(_new_locale: String) -> void:
 	_refresh_button_texts_and_styles()
-
-
-func _make_style(border_color: Color, bg_color: Color) -> StyleBoxFlat:
-	var style: StyleBoxFlat = StyleBoxFlat.new()
-	style.bg_color = bg_color
-	style.border_color = border_color
-	style.border_width_left = 2
-	style.border_width_top = 2
-	style.border_width_right = 2
-	style.border_width_bottom = 2
-	style.corner_radius_top_left = 4
-	style.corner_radius_top_right = 4
-	style.corner_radius_bottom_left = 4
-	style.corner_radius_bottom_right = 4
-	return style

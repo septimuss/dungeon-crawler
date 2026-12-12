@@ -12,6 +12,7 @@ const FALLBACK_COLOR: Color = Color(0.28, 0.20, 0.34, 1.0)
 var use_pixel_filter: bool = false
 
 var _texture_cache: Dictionary = {}
+var _ui_texture_cache: Dictionary = {}
 var _audio_cache: Dictionary = {}
 var _vfx_scene_cache: Dictionary = {}
 var _vfx_preset_cache: Dictionary = {}
@@ -117,6 +118,39 @@ func load_vfx_preset(path: String) -> VFXPreset:
 	return null
 
 
+## SPEC-16: 명시적 경로 기반 공용 UI 텍스처 안전 폴백 로더 (PNG 미존재 시 경로당 최초 1회 경고 후 null 반환).
+func load_ui_texture(path: String) -> Texture2D:
+	var clean_path: String = path.strip_edges()
+	if clean_path.is_empty():
+		return null
+
+	if _ui_texture_cache.has(clean_path):
+		var cached: Variant = _ui_texture_cache[clean_path]
+		return cached as Texture2D if cached is Texture2D else null
+
+	if ResourceLoader.exists(clean_path):
+		var res: Resource = load(clean_path)
+		if res is Texture2D:
+			_ui_texture_cache[clean_path] = res
+			return res as Texture2D
+	elif FileAccess.file_exists(clean_path):
+		var img: Image = Image.load_from_file(ProjectSettings.globalize_path(clean_path))
+		if img != null and not img.is_empty():
+			if not use_pixel_filter and not img.has_mipmaps():
+				img.generate_mipmaps()
+			var img_tex: ImageTexture = ImageTexture.create_from_image(img)
+			_ui_texture_cache[clean_path] = img_tex
+			return img_tex
+
+	_ui_texture_cache[clean_path] = null
+	_log_missing_once("ui_tex:" + clean_path, "AssetRegistry: UI 텍스처를 찾을 수 없습니다 (path='%s')." % clean_path)
+	return null
+
+
+func has_logged_missing_ui_texture(path: String) -> bool:
+	return _missing_logged.has("ui_tex:" + path.strip_edges())
+
+
 func get_recommended_texture_filter() -> CanvasItem.TextureFilter:
 	return (
 		CanvasItem.TEXTURE_FILTER_NEAREST if use_pixel_filter
@@ -126,6 +160,7 @@ func get_recommended_texture_filter() -> CanvasItem.TextureFilter:
 
 func clear_cache() -> void:
 	_texture_cache.clear()
+	_ui_texture_cache.clear()
 	_audio_cache.clear()
 	_vfx_scene_cache.clear()
 	_vfx_preset_cache.clear()

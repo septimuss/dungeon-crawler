@@ -11,13 +11,6 @@ extends CanvasLayer
 const DIALOG_LAYER_INDEX: int = 50
 const CHARACTER_ASSETS_DIR: String = "res://assets/characters"
 
-const PANEL_BG: Color = Color(0.05, 0.06, 0.10, 0.92)
-const NAME_BG: Color = Color(0.08, 0.10, 0.16, 0.96)
-const CHOICE_BG_NORMAL: Color = Color(0.06, 0.08, 0.13, 0.92)
-const CHOICE_BG_SELECTED: Color = Color(0.20, 0.24, 0.34, 0.96)
-const BORDER_NORMAL: Color = Color(0.46, 0.50, 0.60, 0.92)
-const BORDER_ACTIVE: Color = Color(1.0, 0.85, 0.30, 1.0)
-
 @export var game_state: GameState
 @export var dialog_manager: DialogManager
 @export_range(10.0, 200.0, 1.0) var chars_per_second: float = 45.0
@@ -186,6 +179,7 @@ func _build_layout() -> void:
 	_root.add_child(_portrait_rect)
 
 	# 2. 선택지 패널 (대사 패널 우측 상단, 타이핑 완료 + 선택지 존재 시 표시)
+	var reg: AssetRegistry = _get_asset_registry()
 	_choices_panel = PanelContainer.new()
 	_choices_panel.name = "ChoicesPanel"
 	_choices_panel.anchor_left = 1.0
@@ -199,15 +193,15 @@ func _build_layout() -> void:
 	_choices_panel.offset_top = -340.0
 	_choices_panel.offset_bottom = -212.0
 	_choices_panel.custom_minimum_size = Vector2(360.0, 0.0)
-	_choices_panel.add_theme_stylebox_override("panel", _make_style(BORDER_ACTIVE, PANEL_BG))
+	_choices_panel.add_theme_stylebox_override("panel", UIStyleKit.get_panel_style("panel_box", "", reg))
 	_choices_panel.visible = false
 	_root.add_child(_choices_panel)
 
 	var choices_margin: MarginContainer = MarginContainer.new()
-	choices_margin.add_theme_constant_override("margin_left", 12)
-	choices_margin.add_theme_constant_override("margin_right", 12)
-	choices_margin.add_theme_constant_override("margin_top", 10)
-	choices_margin.add_theme_constant_override("margin_bottom", 10)
+	choices_margin.add_theme_constant_override("margin_left", 0)
+	choices_margin.add_theme_constant_override("margin_right", 0)
+	choices_margin.add_theme_constant_override("margin_top", 0)
+	choices_margin.add_theme_constant_override("margin_bottom", 0)
 	_choices_panel.add_child(choices_margin)
 
 	_choices_vbox = VBoxContainer.new()
@@ -226,22 +220,22 @@ func _build_layout() -> void:
 	_speaker_panel.offset_right = 290.0
 	_speaker_panel.offset_top = -246.0
 	_speaker_panel.offset_bottom = -204.0
-	_speaker_panel.add_theme_stylebox_override("panel", _make_style(BORDER_ACTIVE, NAME_BG))
+	_speaker_panel.add_theme_stylebox_override("panel", UIStyleKit.get_panel_style("panel_box_compact", "", reg))
 	_speaker_panel.visible = false
 	_root.add_child(_speaker_panel)
 
 	var speaker_margin: MarginContainer = MarginContainer.new()
-	speaker_margin.add_theme_constant_override("margin_left", 16)
-	speaker_margin.add_theme_constant_override("margin_right", 16)
-	speaker_margin.add_theme_constant_override("margin_top", 6)
-	speaker_margin.add_theme_constant_override("margin_bottom", 6)
+	speaker_margin.add_theme_constant_override("margin_left", 4)
+	speaker_margin.add_theme_constant_override("margin_right", 4)
+	speaker_margin.add_theme_constant_override("margin_top", 0)
+	speaker_margin.add_theme_constant_override("margin_bottom", 0)
 	_speaker_panel.add_child(speaker_margin)
 
 	_speaker_label = Label.new()
 	_speaker_label.name = "SpeakerNameLabel"
 	_speaker_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_speaker_label.add_theme_font_size_override("font_size", 19)
-	_speaker_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.64))
+	_speaker_label.add_theme_color_override("font_color", UIPalette.ACCENT_GOLD)
 	speaker_margin.add_child(_speaker_label)
 
 	# 4. 하단 대사 패널
@@ -255,7 +249,7 @@ func _build_layout() -> void:
 	_dialog_panel.offset_right = -40.0
 	_dialog_panel.offset_top = -200.0
 	_dialog_panel.offset_bottom = -24.0
-	_dialog_panel.add_theme_stylebox_override("panel", _make_style(BORDER_NORMAL, PANEL_BG))
+	_dialog_panel.add_theme_stylebox_override("panel", UIStyleKit.get_panel_style("panel_box", "", reg))
 	_root.add_child(_dialog_panel)
 
 	var body_holder: Control = Control.new()
@@ -265,10 +259,10 @@ func _build_layout() -> void:
 
 	var body_margin: MarginContainer = MarginContainer.new()
 	body_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	body_margin.add_theme_constant_override("margin_left", 24)
-	body_margin.add_theme_constant_override("margin_right", 44)
-	body_margin.add_theme_constant_override("margin_top", 18)
-	body_margin.add_theme_constant_override("margin_bottom", 24)
+	body_margin.add_theme_constant_override("margin_left", 4)
+	body_margin.add_theme_constant_override("margin_right", 28)
+	body_margin.add_theme_constant_override("margin_top", 2)
+	body_margin.add_theme_constant_override("margin_bottom", 8)
 	body_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	body_holder.add_child(body_margin)
 
@@ -279,7 +273,7 @@ func _build_layout() -> void:
 	_body_label.fit_content = false
 	_body_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_body_label.add_theme_font_size_override("normal_font_size", 20)
-	_body_label.add_theme_color_override("default_color", Color(0.95, 0.96, 0.98))
+	_body_label.add_theme_color_override("default_color", UIPalette.TEXT_PRIMARY)
 	body_margin.add_child(_body_label)
 
 	_next_indicator = Label.new()
@@ -296,7 +290,7 @@ func _build_layout() -> void:
 	_next_indicator.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_next_indicator.text = "▼"
 	_next_indicator.add_theme_font_size_override("font_size", 18)
-	_next_indicator.add_theme_color_override("font_color", BORDER_ACTIVE)
+	_next_indicator.add_theme_color_override("font_color", UIPalette.ACCENT_GOLD)
 	_next_indicator.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_next_indicator.visible = false
 	body_holder.add_child(_next_indicator)
@@ -519,22 +513,18 @@ func _move_choice_cursor(step: int) -> void:
 
 
 func _refresh_choice_highlight() -> void:
+	var reg: AssetRegistry = _get_asset_registry()
 	for i: int in range(mini(_choice_buttons.size(), _choices.size())):
 		var btn: Button = _choice_buttons[i]
 		var choice: Dictionary = _choices[i]
 		var text_key: String = String(choice.get("text_key", ""))
 		var label_text: String = LocalizationManager.t(text_key)
 		var selected: bool = (i == _selected_choice_index)
-		btn.text = ("▶ " if selected else "   ") + label_text
+		MenuStyleHelper.apply_menu_button_style(btn, label_text, selected, false, null, reg)
 
-		var style: StyleBoxFlat = _make_style(
-			BORDER_ACTIVE if selected else BORDER_NORMAL,
-			CHOICE_BG_SELECTED if selected else CHOICE_BG_NORMAL
-		)
-		btn.add_theme_stylebox_override("normal", style)
-		btn.add_theme_stylebox_override("hover", style)
-		btn.add_theme_stylebox_override("pressed", style)
-		btn.add_theme_color_override("font_color", Color(1.0, 0.94, 0.72) if selected else Color(0.88, 0.90, 0.95))
+
+func _get_asset_registry() -> AssetRegistry:
+	return game_state.asset_registry if game_state != null else null
 
 
 func _start_indicator_bounce() -> void:
@@ -569,16 +559,9 @@ func _set_open(open_state: bool) -> void:
 		_is_typing = false
 
 
-func _make_style(border_color: Color, bg_color: Color) -> StyleBoxFlat:
-	var style: StyleBoxFlat = StyleBoxFlat.new()
-	style.bg_color = bg_color
-	style.border_color = border_color
-	style.border_width_left = 2
-	style.border_width_top = 2
-	style.border_width_right = 2
-	style.border_width_bottom = 2
-	style.corner_radius_top_left = 4
-	style.corner_radius_top_right = 4
-	style.corner_radius_bottom_left = 4
-	style.corner_radius_bottom_right = 4
-	return style
+func get_dialog_panel() -> PanelContainer:
+	return _dialog_panel
+
+
+func get_choices_panel() -> PanelContainer:
+	return _choices_panel

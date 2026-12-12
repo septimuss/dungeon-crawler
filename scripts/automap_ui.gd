@@ -11,24 +11,28 @@ extends Control
 @export var padding: float = 10.0
 @export var header_height: float = 22.0
 
-const BG_COLOR: Color = Color(0.05, 0.06, 0.09, 0.80)
-const BORDER_COLOR: Color = Color(0.42, 0.45, 0.52, 0.90)
-const WALL_COLOR: Color = Color(0.24, 0.26, 0.31, 0.95)
-const FLOOR_COLOR: Color = Color(0.56, 0.58, 0.62, 0.95)
-const DOOR_COLOR: Color = Color(0.64, 0.40, 0.18, 1.0)
-const STAIRS_DOWN_COLOR: Color = Color(0.35, 0.82, 1.0, 1.0)
-const STAIRS_UP_COLOR: Color = Color(1.0, 0.86, 0.30, 1.0)
-const EVENT_DOT_COLOR: Color = Color(0.28, 0.92, 0.44, 1.0)
-const PLAYER_COLOR: Color = Color(1.0, 0.35, 0.28, 1.0)
-const PLAYER_OUTLINE_COLOR: Color = Color(1.0, 0.96, 0.80, 1.0)
+const BG_COLOR: Color = Color(UIPalette.SURFACE_MAIN.r, UIPalette.SURFACE_MAIN.g, UIPalette.SURFACE_MAIN.b, 0.88)
+const BORDER_COLOR: Color = UIPalette.BORDER_STRONG
+const WALL_COLOR: Color = UIPalette.BORDER_STRONG
+const FLOOR_COLOR: Color = UIPalette.SURFACE_SUB
+const DOOR_COLOR: Color = UIPalette.STATUS_INFO
+const STAIRS_DOWN_COLOR: Color = UIPalette.STATUS_INFO
+const STAIRS_UP_COLOR: Color = UIPalette.ACCENT_GOLD
+const EVENT_DOT_COLOR: Color = UIPalette.STATUS_TAG
+const PLAYER_COLOR: Color = UIPalette.ACCENT_GOLD
+const PLAYER_OUTLINE_COLOR: Color = UIPalette.BG_DIM
 
 @onready var title_label: Label = get_node_or_null("TitleLabel") as Label
+var _bezel_panel: Panel = null
 var _user_visible: bool = true
 
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_build_bezel_frame()
 	_update_panel_size()
+	if title_label != null:
+		title_label.add_theme_color_override("font_color", UIPalette.TEXT_PRIMARY)
 
 	if game_state != null:
 		if not game_state.map_updated.is_connected(_on_map_changed):
@@ -113,10 +117,29 @@ func _on_player_state_changed(_pos: Vector2i, _facing: int) -> void:
 	queue_redraw()
 
 
+func get_bezel_panel() -> Panel:
+	return _bezel_panel
+
+
+func _build_bezel_frame() -> void:
+	if _bezel_panel != null:
+		return
+	var reg: AssetRegistry = game_state.asset_registry if game_state != null else null
+	_bezel_panel = Panel.new()
+	_bezel_panel.name = "AutomapBezel"
+	_bezel_panel.show_behind_parent = true
+	_bezel_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_bezel_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bezel_panel.add_theme_stylebox_override("panel", UIStyleKit.get_panel_style("panel_box", "", reg))
+	add_child(_bezel_panel)
+	move_child(_bezel_panel, 0)
+
+
 func _draw() -> void:
-	var panel_rect: Rect2 = Rect2(Vector2.ZERO, size)
-	draw_rect(panel_rect, BG_COLOR, true)
-	draw_rect(panel_rect, BORDER_COLOR, false, 1.5)
+	if _bezel_panel == null:
+		var panel_rect: Rect2 = Rect2(Vector2.ZERO, size)
+		draw_rect(panel_rect, BG_COLOR, true)
+		draw_rect(panel_rect, BORDER_COLOR, false, 1.5)
 
 	if game_state == null:
 		return

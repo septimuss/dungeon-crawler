@@ -314,6 +314,26 @@ func is_command_unlocked(unit_id: String, command_name: String) -> bool:
 	return get_available_commands(unit_id).has(command_name.to_lower())
 
 
+## SPEC-16: 숨기/기습 보유 여부 조회 (스킬 서브메뉴 전용 노출 조건)
+func has_hide_skill(unit_id: String) -> bool:
+	var unit: CombatUnit = get_unit_by_id(unit_id)
+	if unit == null:
+		return false
+	if unit.is_hidden:
+		return true
+	var unlocked: Array[String] = skill_engine.get_unlocked_commands(unit, data_db, {"data_db": data_db})
+	return unlocked.has("hide")
+
+
+## SPEC-16: 훔치기 보유 여부 조회 (스킬 서브메뉴 전용 노출 조건)
+func has_steal_skill(unit_id: String) -> bool:
+	var unit: CombatUnit = get_unit_by_id(unit_id)
+	if unit == null:
+		return false
+	var unlocked: Array[String] = skill_engine.get_unlocked_commands(unit, data_db, {"data_db": data_db})
+	return unlocked.has("steal")
+
+
 func get_unit_active_skills(unit_id: String) -> Array[Dictionary]:
 	var unit: CombatUnit = get_unit_by_id(unit_id)
 	if unit == null:
@@ -666,8 +686,23 @@ func _execute_unit_command(actor: CombatUnit, cmd: Dictionary) -> Dictionary:
 			return _exec_hide(actor, cmd)
 		"defend":
 			actor.is_guarding = true
-			_emit_log("defend", {"actor_id": actor.unit_id})
-			return {"actor_id": actor.unit_id, "action": "defend", "success": true}
+			var def_entry: Dictionary = {
+				"actor_name": actor.display_name,
+				"action_name": _tr_engine_key("UI_CMD_DEFEND"),
+				"has_hit_roll": false,
+				"outcomes": [{"type": "defend"}],
+				"died_targets": [],
+			}
+			var def_res: Dictionary = {
+				"actor_id": actor.unit_id,
+				"action": "defend",
+				"success": true,
+				"log_entry": def_entry,
+				"log_lines": CombatLogFormatter.format_lines(def_entry),
+				"log_text": CombatLogFormatter.format_entry(def_entry),
+			}
+			_emit_log("defend", def_res)
+			return def_res
 		"disarm":
 			return _exec_disarm(actor, cmd)
 		"steal":
@@ -677,8 +712,26 @@ func _execute_unit_command(actor: CombatUnit, cmd: Dictionary) -> Dictionary:
 			var stacks: int = maxi(1, int(cmd.get("stacks", 1)))
 			var target: CombatUnit = _resolve_ally_target(actor, String(cmd.get("target_id", actor.unit_id)))
 			var total_stacks: int = status_sys.add_barrier(target, b_type, stacks)
-			_emit_log("barrier_added", {"actor_id": actor.unit_id, "target_id": target.unit_id, "barrier_type": b_type, "stacks": total_stacks})
-			return {"actor_id": actor.unit_id, "action": "barrier", "target_id": target.unit_id, "barrier_type": b_type, "stacks": total_stacks, "success": true}
+			var bar_entry: Dictionary = {
+				"actor_name": actor.display_name,
+				"action_name": _tr_engine_key("UI_CMD_SKILL"),
+				"has_hit_roll": false,
+				"outcomes": [{"type": "buff", "stat": b_type.to_upper(), "applied": true}],
+				"died_targets": [],
+			}
+			var bar_res: Dictionary = {
+				"actor_id": actor.unit_id,
+				"action": "barrier",
+				"target_id": target.unit_id,
+				"barrier_type": b_type,
+				"stacks": total_stacks,
+				"success": true,
+				"log_entry": bar_entry,
+				"log_lines": CombatLogFormatter.format_lines(bar_entry),
+				"log_text": CombatLogFormatter.format_entry(bar_entry),
+			}
+			_emit_log("barrier_added", bar_res)
+			return bar_res
 		"skill":
 			return _exec_skill(actor, cmd)
 		"spell":
@@ -687,10 +740,42 @@ func _execute_unit_command(actor: CombatUnit, cmd: Dictionary) -> Dictionary:
 			return _exec_item(actor, cmd)
 		"flee":
 			var fled: bool = attempt_flee(false)
-			return {"actor_id": actor.unit_id, "action": "flee", "success": fled}
+			var flee_entry: Dictionary = {
+				"actor_name": actor.display_name,
+				"action_name": _tr_engine_key("UI_CMD_FLEE"),
+				"has_hit_roll": false,
+				"outcomes": [{"type": "flee", "success": fled}],
+				"died_targets": [],
+			}
+			var flee_res: Dictionary = {
+				"actor_id": actor.unit_id,
+				"action": "flee",
+				"success": fled,
+				"log_entry": flee_entry,
+				"log_lines": CombatLogFormatter.format_lines(flee_entry),
+				"log_text": CombatLogFormatter.format_entry(flee_entry),
+			}
+			_emit_log("flee", flee_res)
+			return flee_res
 		"flee_guaranteed":
 			var fled_g: bool = attempt_flee(true)
-			return {"actor_id": actor.unit_id, "action": "flee_guaranteed", "success": fled_g}
+			var fleeg_entry: Dictionary = {
+				"actor_name": actor.display_name,
+				"action_name": _tr_engine_key("UI_CMD_FLEE"),
+				"has_hit_roll": false,
+				"outcomes": [{"type": "flee", "success": fled_g}],
+				"died_targets": [],
+			}
+			var fleeg_res: Dictionary = {
+				"actor_id": actor.unit_id,
+				"action": "flee_guaranteed",
+				"success": fled_g,
+				"log_entry": fleeg_entry,
+				"log_lines": CombatLogFormatter.format_lines(fleeg_entry),
+				"log_text": CombatLogFormatter.format_entry(fleeg_entry),
+			}
+			_emit_log("flee", fleeg_res)
+			return fleeg_res
 		_:
 			return {"actor_id": actor.unit_id, "action": action, "success": false}
 
@@ -738,6 +823,7 @@ func _exec_physical_attack(
 
 	var was_hidden: bool = actor.is_hidden
 	var used_ambush: bool = is_ambush_cmd or was_hidden
+	var target_was_alive: bool = target.is_alive()
 
 	var eff_hits: int = maxi(1, actor.get_effective_hits() + int(round(float(before_scalars.get("hits_add", 0.0)))))
 	var eff_hit_bonus: int = int(cmd.get("hit_bonus", 0)) + int(round(float(before_scalars.get("hit_rate_add", 0.0))))
@@ -855,13 +941,42 @@ func _exec_physical_attack(
 					0
 				)
 
-	var action_display_name: String = TranslationServer.translate("UI_CMD_ATTACK")
+	var action_display_name: String = _tr_engine_key("UI_CMD_ATTACK")
 	if not active_skill_def.is_empty():
 		var sk_nk: String = String(active_skill_def.get("name_key", active_skill_def.get("id", "")))
-		var sk_tr: String = TranslationServer.translate(sk_nk)
-		action_display_name = sk_tr if not sk_tr.is_empty() else sk_nk
+		action_display_name = _tr_engine_key(sk_nk)
 	elif used_ambush:
-		action_display_name = TranslationServer.translate("UI_CMD_AMBUSH")
+		action_display_name = _tr_engine_key("UI_CMD_AMBUSH")
+
+	var atk_outcomes: Array[Dictionary] = []
+	if hits_landed <= 0:
+		atk_outcomes.append({"type": "miss"})
+	elif absorbed and final_dmg < 0:
+		atk_outcomes.append({"type": "absorb", "amount": -final_dmg})
+	elif immune:
+		atk_outcomes.append({"type": "immune"})
+	else:
+		atk_outcomes.append({"type": "damage", "amount": final_dmg})
+
+	for inf_ev: Dictionary in inflicted_effects:
+		var eff_id_ev: String = String(inf_ev.get("effect_id", inf_ev.get("special_type", ""))).to_lower()
+		if eff_id_ev in ["instant_death", "behead"] and bool(inf_ev.get("triggered", false)):
+			atk_outcomes.append({"type": "instant_death"})
+		elif bool(inf_ev.get("triggered", false)) and inf_ev.has("status_id"):
+			atk_outcomes.append({"type": "status_applied", "status_id": eff_id_ev})
+
+	var atk_died: Array[String] = []
+	if target_was_alive and not target.is_alive():
+		atk_died.append(target.display_name)
+
+	var atk_log_entry: Dictionary = {
+		"actor_name": actor.display_name,
+		"action_name": action_display_name,
+		"has_hit_roll": true,
+		"hit_count": hits_landed,
+		"outcomes": atk_outcomes,
+		"died_targets": atk_died,
+	}
 
 	var res: Dictionary = {
 		"actor_id": actor.unit_id,
@@ -881,37 +996,54 @@ func _exec_physical_attack(
 		"extra_attacks": extra_attacks,
 		"counter_attack": counter_result,
 		"target_alive": target.is_alive(),
-		"log_text": format_attack_log(actor.display_name, action_display_name, hits_landed, final_dmg),
+		"log_entry": atk_log_entry,
+		"log_lines": CombatLogFormatter.format_lines(atk_log_entry),
+		"log_text": CombatLogFormatter.format_entry(atk_log_entry),
 		"success": hits_landed > 0,
 	}
 	_emit_log("physical_attack", res)
 	return res
 
 
-## SPEC-13.1: 물리/다단 공격 로그 통일 포맷 ("{actor} / {action} / {hits} HIT / {damage}" 또는 "0 HIT / MISS")
+## SPEC-13.1 / SPEC-16.1: 물리/다단 공격 로그 통일 포맷 (CombatLogFormatter 위임 — "\n" 결합)
 static func format_attack_log(
 	actor_name: String,
 	action_name: String,
 	hits_landed: int,
-	total_damage: int
+	total_damage: int,
+	died_targets: Array[String] = []
 ) -> String:
+	return "\n".join(PackedStringArray(format_attack_log_lines(
+		actor_name,
+		action_name,
+		hits_landed,
+		total_damage,
+		died_targets
+	)))
+
+
+## SPEC-16.1 / SPEC-06 4.4: 물리/다단 공격 순차 라인 배열 반환
+static func format_attack_log_lines(
+	actor_name: String,
+	action_name: String,
+	hits_landed: int,
+	total_damage: int,
+	died_targets: Array[String] = []
+) -> Array[String]:
+	var outcomes: Array[Dictionary] = []
 	if hits_landed <= 0:
-		var miss_tmpl: String = TranslationServer.translate("COMBAT_LOG_ATTACK_MISS")
-		if miss_tmpl == "COMBAT_LOG_ATTACK_MISS" or miss_tmpl.is_empty():
-			miss_tmpl = "{actor} / {action} / 0 HIT / MISS"
-		return miss_tmpl.format({
-			"actor": actor_name,
-			"action": action_name,
-		})
-	var hit_tmpl: String = TranslationServer.translate("COMBAT_LOG_ATTACK_HIT")
-	if hit_tmpl == "COMBAT_LOG_ATTACK_HIT" or hit_tmpl.is_empty():
-		hit_tmpl = "{actor} / {action} / {hits} HIT / {damage}"
-	return hit_tmpl.format({
-		"actor": actor_name,
-		"action": action_name,
-		"hits": hits_landed,
-		"damage": total_damage,
-	})
+		outcomes.append({"type": "miss"})
+	else:
+		outcomes.append({"type": "damage", "amount": total_damage})
+	var entry: Dictionary = {
+		"actor_name": actor_name,
+		"action_name": action_name,
+		"has_hit_roll": true,
+		"hit_count": maxi(0, hits_landed),
+		"outcomes": outcomes,
+		"died_targets": died_targets,
+	}
+	return CombatLogFormatter.format_lines(entry)
 
 
 func _exec_hide(actor: CombatUnit, cmd: Dictionary) -> Dictionary:
@@ -920,11 +1052,21 @@ func _exec_hide(actor: CombatUnit, cmd: Dictionary) -> Dictionary:
 	var ok: bool = guaranteed or ((rng.randf() * 100.0) < chance)
 	if ok:
 		actor.is_hidden = true
+	var hide_entry: Dictionary = {
+		"actor_name": actor.display_name,
+		"action_name": _tr_engine_key("UI_CMD_HIDE"),
+		"has_hit_roll": false,
+		"outcomes": [{"type": "hide", "success": ok}],
+		"died_targets": [],
+	}
 	var res: Dictionary = {
 		"actor_id": actor.unit_id,
 		"action": "hide",
 		"success": ok,
 		"is_hidden": actor.is_hidden,
+		"log_entry": hide_entry,
+		"log_lines": CombatLogFormatter.format_lines(hide_entry),
+		"log_text": CombatLogFormatter.format_entry(hide_entry),
 	}
 	_emit_log("hide", res)
 	return res
@@ -936,6 +1078,20 @@ func _exec_disarm(actor: CombatUnit, cmd: Dictionary) -> Dictionary:
 	res["actor_id"] = actor.unit_id
 	res["target_id"] = target.unit_id if target != null else ""
 	res["action"] = "disarm"
+	var dis_entry: Dictionary = {
+		"actor_name": actor.display_name,
+		"action_name": _tr_engine_key("UI_CMD_DISARM"),
+		"has_hit_roll": false,
+		"outcomes": [{
+			"type": "disarm",
+			"success": bool(res.get("success", false)),
+			"target_name": target.display_name if target != null else "",
+		}],
+		"died_targets": [],
+	}
+	res["log_entry"] = dis_entry
+	res["log_lines"] = CombatLogFormatter.format_lines(dis_entry)
+	res["log_text"] = CombatLogFormatter.format_entry(dis_entry)
 	_emit_log("disarm", res)
 	return res
 
@@ -946,6 +1102,25 @@ func _exec_steal(actor: CombatUnit, cmd: Dictionary) -> Dictionary:
 	res["actor_id"] = actor.unit_id
 	res["target_id"] = target.unit_id if target != null else ""
 	res["action"] = "steal"
+	var stolen_id: String = String(res.get("item_id", ""))
+	var stolen_name: String = stolen_id
+	if not stolen_id.is_empty() and data_db != null and data_db.is_loaded() and data_db.has_item(stolen_id):
+		var item_def: Dictionary = data_db.get_item(stolen_id)
+		stolen_name = _tr_engine_key(String(item_def.get("name_key", stolen_id)))
+	var steal_entry: Dictionary = {
+		"actor_name": actor.display_name,
+		"action_name": _tr_engine_key("UI_CMD_STEAL"),
+		"has_hit_roll": false,
+		"outcomes": [{
+			"type": "steal",
+			"success": bool(res.get("success", false)),
+			"item_name": stolen_name,
+		}],
+		"died_targets": [],
+	}
+	res["log_entry"] = steal_entry
+	res["log_lines"] = CombatLogFormatter.format_lines(steal_entry)
+	res["log_text"] = CombatLogFormatter.format_entry(steal_entry)
 	_emit_log("steal", res)
 	return res
 
@@ -982,11 +1157,32 @@ func _exec_skill(actor: CombatUnit, cmd: Dictionary) -> Dictionary:
 	var scaled_power: float = power * maxf(0.0, 1.0 + spell_mult_pct / 100.0) * maxf(0.0, 1.0 + dmg_taken_pct / 100.0)
 	var mult_res: Dictionary = damage_calc.apply_element_and_race_multipliers(scaled_power, elem_id, atk_elem_pct, tgt_elem_res, race_tier)
 
+	var sk_target_was_alive: bool = target.is_alive()
 	var dmg: int = int(mult_res["damage"])
 	if bool(mult_res["absorbed"]) and dmg < 0:
 		target.heal(-dmg)
 	elif dmg > 0:
 		target.take_damage(dmg)
+
+	var sk_outcomes: Array[Dictionary] = []
+	if bool(mult_res["absorbed"]) and dmg < 0:
+		sk_outcomes.append({"type": "absorb", "amount": -dmg})
+	elif bool(mult_res["immune"]):
+		sk_outcomes.append({"type": "immune"})
+	else:
+		sk_outcomes.append({"type": "damage", "amount": dmg})
+	var sk_died: Array[String] = []
+	if sk_target_was_alive and not target.is_alive():
+		sk_died.append(target.display_name)
+	var sk_action_name: String = String(cmd.get("action_name", _tr_engine_key("UI_CMD_SKILL")))
+	var sk_entry: Dictionary = {
+		"actor_name": actor.display_name,
+		"action_name": sk_action_name,
+		"has_hit_roll": true,
+		"hit_count": 1,
+		"outcomes": sk_outcomes,
+		"died_targets": sk_died,
+	}
 
 	var res: Dictionary = {
 		"actor_id": actor.unit_id,
@@ -996,6 +1192,9 @@ func _exec_skill(actor: CombatUnit, cmd: Dictionary) -> Dictionary:
 		"damage": dmg,
 		"absorbed": bool(mult_res["absorbed"]),
 		"immune": bool(mult_res["immune"]),
+		"log_entry": sk_entry,
+		"log_lines": CombatLogFormatter.format_lines(sk_entry),
+		"log_text": CombatLogFormatter.format_entry(sk_entry),
 		"success": true,
 	}
 	_emit_log("skill", res)
@@ -1072,6 +1271,7 @@ func _exec_item(actor: CombatUnit, cmd: Dictionary) -> Dictionary:
 	var preferred_tid: String = String(cmd.get("target_id", ""))
 	var targets: Array[CombatUnit] = _resolve_spell_targets(actor, scope, eff_type, preferred_tid)
 
+	var alive_before: Dictionary = _snapshot_alive_map(targets)
 	var res: Dictionary = equip_sys.use_item_effect(
 		actor,
 		targets,
@@ -1084,6 +1284,13 @@ func _exec_item(actor: CombatUnit, cmd: Dictionary) -> Dictionary:
 		slot_key,
 		"combat"
 	)
+	if bool(res.get("success", false)):
+		var id_svc: IdentifyService = IdentifyService.new()
+		var item_disp: String = _tr_engine_key(id_svc.get_display_name_key(inst, data_db))
+		var item_log_entry: Dictionary = _build_spell_log_entry(actor, item_disp, sp_def, res, alive_before)
+		res["log_entry"] = item_log_entry
+		res["log_lines"] = CombatLogFormatter.format_lines(item_log_entry)
+		res["log_text"] = CombatLogFormatter.format_entry(item_log_entry)
 	_emit_log("item_used", res)
 	return res
 
@@ -1101,8 +1308,15 @@ func _exec_spell(actor: CombatUnit, cmd: Dictionary) -> Dictionary:
 	var eff_type: String = String(sp_def.get("effect_type", ""))
 	var preferred_tid: String = String(cmd.get("target_id", ""))
 	var targets: Array[CombatUnit] = _resolve_spell_targets(actor, scope, eff_type, preferred_tid)
+	var alive_before: Dictionary = _snapshot_alive_map(targets)
 
 	var res: Dictionary = spell_sys.cast_combat_spell(actor, targets, spell_id, self, data_db, rng)
+	if bool(res.get("success", false)):
+		var sp_disp: String = _tr_engine_key(String(sp_def.get("name_key", spell_id)))
+		var sp_log_entry: Dictionary = _build_spell_log_entry(actor, sp_disp, sp_def, res, alive_before)
+		res["log_entry"] = sp_log_entry
+		res["log_lines"] = CombatLogFormatter.format_lines(sp_log_entry)
+		res["log_text"] = CombatLogFormatter.format_entry(sp_log_entry)
 	_emit_log("spell_cast", res)
 	return res
 
@@ -1228,6 +1442,12 @@ func _exec_data_skill(actor: CombatUnit, skill_id: String, cmd: Dictionary) -> D
 	# 4. 물리 공격형 액티브 스킬 (phys_dmg_mult_pct / hits_add / hit_rate_add)
 	var is_hostile_scope: bool = target_scope in ["enemy_single", "enemy_all", "enemy_group"]
 	var has_phys_op: bool = scalars.has("phys_dmg_mult_pct") or scalars.has("hits_add") or scalars.has("hit_rate_add")
+	var sk_disp_name: String = _tr_engine_key(String(sk_def.get("name_key", skill_id)))
+	var sk_died_names: Array[String] = []
+	var sk_has_hit_roll: bool = false
+	var sk_hit_count: int = 0
+	var sk_outcomes: Array[Dictionary] = []
+
 	if is_hostile_scope and has_phys_op:
 		var targets: Array[CombatUnit] = _resolve_scope_targets(actor, target_scope, preferred_tid)
 		var total_dmg: int = 0
@@ -1235,24 +1455,41 @@ func _exec_data_skill(actor: CombatUnit, skill_id: String, cmd: Dictionary) -> D
 		for tgt: CombatUnit in targets:
 			if not tgt.is_alive():
 				continue
+			var tgt_alive_pre: bool = tgt.is_alive()
 			var atk_cmd: Dictionary = cmd.duplicate(true)
 			atk_cmd["target_id"] = tgt.unit_id
 			var atk_res: Dictionary = _exec_physical_attack(actor, atk_cmd, false, false, 0, sk_def)
 			attack_results.append(atk_res)
 			total_dmg += int(atk_res.get("damage", 0))
 			res["target_id"] = tgt.unit_id
+			if tgt_alive_pre and not tgt.is_alive() and not sk_died_names.has(tgt.display_name):
+				sk_died_names.append(tgt.display_name)
 		res["damage"] = total_dmg
 		res["attack_results"] = attack_results
 		if not attack_results.is_empty():
 			var total_hits: int = 0
+			var merged_inf: Array[Dictionary] = []
 			for ar: Dictionary in attack_results:
 				total_hits += int(ar.get("hits_landed", 0))
+				var ar_inf: Variant = ar.get("inflicted_effects", [])
+				if ar_inf is Array:
+					for inf_r: Variant in (ar_inf as Array):
+						if inf_r is Dictionary:
+							merged_inf.append(inf_r as Dictionary)
 			res["hits_landed"] = total_hits
-			res["inflicted_effects"] = attack_results[0].get("inflicted_effects", [])
-			var sk_nk_s: String = String(sk_def.get("name_key", skill_id))
-			var sk_tr_s: String = TranslationServer.translate(sk_nk_s)
-			var sk_disp_s: String = sk_tr_s if not sk_tr_s.is_empty() else sk_nk_s
-			res["log_text"] = format_attack_log(actor.display_name, sk_disp_s, total_hits, total_dmg)
+			res["inflicted_effects"] = merged_inf
+			sk_has_hit_roll = true
+			sk_hit_count = total_hits
+			if total_hits <= 0:
+				sk_outcomes.append({"type": "miss"})
+			else:
+				sk_outcomes.append({"type": "damage", "amount": total_dmg})
+			for inf_ev: Dictionary in merged_inf:
+				var eff_id_ev: String = String(inf_ev.get("effect_id", inf_ev.get("special_type", ""))).to_lower()
+				if eff_id_ev in ["instant_death", "behead"] and bool(inf_ev.get("triggered", false)):
+					sk_outcomes.append({"type": "instant_death"})
+				elif bool(inf_ev.get("triggered", false)) and inf_ev.has("status_id"):
+					sk_outcomes.append({"type": "status_applied", "status_id": eff_id_ev})
 	elif is_hostile_scope and (scalars.has("spell_dmg_mult_pct") or not (sk_mods.get("element_atk_add", {}) as Dictionary).is_empty()):
 		# 주문 피해형 액티브 스킬
 		var targets: Array[CombatUnit] = _resolve_scope_targets(actor, target_scope, preferred_tid)
@@ -1262,9 +1499,11 @@ func _exec_data_skill(actor: CombatUnit, skill_id: String, cmd: Dictionary) -> D
 		if not elem_adds.is_empty():
 			elem_id = String(elem_adds.keys()[0])
 		var total_sp_dmg: int = 0
+		var hit_cnt_sp: int = 0
 		for tgt: CombatUnit in targets:
 			if not tgt.is_alive():
 				continue
+			var sp_alive_pre: bool = tgt.is_alive()
 			var sp_atk_mods: Dictionary = skill_engine.evaluate_phase(actor, "on_damage_calc", data_db, {"target": tgt, "data_db": data_db}, [sk_def])
 			var sp_def_mods: Dictionary = skill_engine.evaluate_phase(tgt, "on_damage_calc", data_db, {"target": actor, "data_db": data_db})
 			var sp_mult: float = float((sp_atk_mods.get("scalars", {}) as Dictionary).get("spell_dmg_mult_pct", 0.0))
@@ -1282,18 +1521,70 @@ func _exec_data_skill(actor: CombatUnit, skill_id: String, cmd: Dictionary) -> D
 			var d_amt: int = int(m_res["damage"])
 			if bool(m_res["absorbed"]) and d_amt < 0:
 				tgt.heal(-d_amt)
+				sk_outcomes.append({"type": "absorb", "amount": -d_amt})
+			elif bool(m_res["immune"]):
+				sk_outcomes.append({"type": "immune"})
 			elif d_amt > 0:
 				tgt.take_damage(d_amt)
-			total_sp_dmg += d_amt
+				hit_cnt_sp += 1
+			total_sp_dmg += maxi(0, d_amt)
 			res["target_id"] = tgt.unit_id
+			if sp_alive_pre and not tgt.is_alive() and not sk_died_names.has(tgt.display_name):
+				sk_died_names.append(tgt.display_name)
 		res["damage"] = total_sp_dmg
+		if hit_cnt_sp > 0:
+			sk_has_hit_roll = true
+			sk_hit_count = hit_cnt_sp
+			sk_outcomes.insert(0, {"type": "damage", "amount": total_sp_dmg})
 	elif is_hostile_scope and not status_inflicts.is_empty():
 		var targets: Array[CombatUnit] = _resolve_scope_targets(actor, target_scope, preferred_tid)
 		var all_inf: Array[Dictionary] = []
 		for tgt: CombatUnit in targets:
 			if tgt.is_alive():
-				all_inf.append_array(_apply_inflict_modifiers(actor, tgt, status_inflicts))
+				var st_alive_pre: bool = tgt.is_alive()
+				var inf_chunk: Array[Dictionary] = _apply_inflict_modifiers(actor, tgt, status_inflicts)
+				all_inf.append_array(inf_chunk)
+				if st_alive_pre and not tgt.is_alive() and not sk_died_names.has(tgt.display_name):
+					sk_died_names.append(tgt.display_name)
 		res["inflicted_effects"] = all_inf
+		if not all_inf.is_empty():
+			for inf_ev: Dictionary in all_inf:
+				var eff_id_ev: String = String(inf_ev.get("effect_id", inf_ev.get("special_type", ""))).to_lower()
+				if eff_id_ev in ["instant_death", "behead"] and bool(inf_ev.get("triggered", false)):
+					sk_outcomes.append({"type": "instant_death"})
+				elif bool(inf_ev.get("triggered", false)):
+					sk_outcomes.append({"type": "status_applied", "status_id": eff_id_ev})
+		else:
+			for eff_k: Variant in status_inflicts.keys():
+				sk_outcomes.append({"type": "status_resisted", "status_id": String(eff_k).to_lower()})
+
+	# 비공격/복합 효과(회복, AC 버프/디버프, 장벽) outcome 보강
+	if int(res.get("heal", 0)) > 0:
+		sk_outcomes.append({"type": "heal", "amount": int(res["heal"])})
+	if not is_zero_approx(ac_delta):
+		sk_outcomes.append({
+			"type": "buff" if ac_delta < 0.0 else "debuff",
+			"stat": "AC",
+			"applied": true,
+		})
+	var granted_b: Dictionary = res.get("barriers_granted", {}) as Dictionary
+	if not granted_b.is_empty():
+		for b_raw: Variant in granted_b.keys():
+			sk_outcomes.append({"type": "buff", "stat": String(b_raw).to_upper(), "applied": true})
+	if sk_outcomes.is_empty():
+		sk_outcomes.append({"type": "no_effect"})
+
+	var sk_log_entry: Dictionary = {
+		"actor_name": actor.display_name,
+		"action_name": sk_disp_name,
+		"has_hit_roll": sk_has_hit_roll,
+		"hit_count": sk_hit_count,
+		"outcomes": sk_outcomes,
+		"died_targets": sk_died_names,
+	}
+	res["log_entry"] = sk_log_entry
+	res["log_lines"] = CombatLogFormatter.format_lines(sk_log_entry)
+	res["log_text"] = CombatLogFormatter.format_entry(sk_log_entry)
 
 	_emit_log("active_skill", res)
 	return res
@@ -1477,6 +1768,147 @@ func _default_priority_for_action(action: String) -> int:
 			return PriorityTier.SLOW
 		_:
 			return PriorityTier.NORMAL
+
+
+func _tr_engine_key(key: String) -> String:
+	if key.is_empty():
+		return ""
+	var tr_s: String = TranslationServer.translate(key)
+	return tr_s if not tr_s.is_empty() else key
+
+
+func _snapshot_alive_map(targets: Array[CombatUnit]) -> Dictionary:
+	var out: Dictionary = {}
+	for t: CombatUnit in targets:
+		if t != null:
+			out[t.unit_id] = t.is_alive()
+	return out
+
+
+func _build_spell_log_entry(
+	actor: CombatUnit,
+	action_name: String,
+	sp_def: Dictionary,
+	res: Dictionary,
+	alive_before: Dictionary
+) -> Dictionary:
+	var eff_type: String = String(sp_def.get("effect_type", ""))
+	var params: Dictionary = sp_def.get("params", {}) as Dictionary if sp_def.get("params", null) is Dictionary else {}
+	var target_results: Array = res.get("target_results", []) as Array if res.get("target_results", null) is Array else []
+
+	var has_hit_roll: bool = false
+	var hit_count: int = 0
+	var outcomes: Array[Dictionary] = []
+	var died_targets: Array[String] = []
+
+	match eff_type:
+		"element_damage":
+			var total_dmg: int = 0
+			var hit_targets: int = 0
+			for tr_raw: Variant in target_results:
+				if not (tr_raw is Dictionary):
+					continue
+				var tr: Dictionary = tr_raw as Dictionary
+				var tid: String = String(tr.get("target_id", ""))
+				var d_val: int = int(tr.get("damage", 0))
+				if bool(tr.get("absorbed", false)) and d_val < 0:
+					outcomes.append({"type": "absorb", "amount": -d_val})
+				elif bool(tr.get("immune", false)):
+					outcomes.append({"type": "immune"})
+				elif d_val > 0:
+					total_dmg += d_val
+					hit_targets += 1
+				if bool(alive_before.get(tid, false)) and not bool(tr.get("target_alive", true)):
+					var u_dead: CombatUnit = get_unit_by_id(tid)
+					var dead_name: String = u_dead.display_name if u_dead != null else tid
+					if not dead_name.is_empty() and not died_targets.has(dead_name):
+						died_targets.append(dead_name)
+			if hit_targets > 0:
+				has_hit_roll = true
+				hit_count = hit_targets
+				outcomes.insert(0, {"type": "damage", "amount": total_dmg})
+			elif outcomes.is_empty():
+				outcomes.append({"type": "no_effect"})
+		"hp_heal":
+			var h_amt: int = int(res.get("heal", 0))
+			if h_amt > 0:
+				outcomes.append({"type": "heal", "amount": h_amt})
+			else:
+				outcomes.append({"type": "no_effect"})
+		"revive":
+			var rev_amt: int = int(res.get("heal", 0))
+			var revived_any: bool = false
+			for tr_raw: Variant in target_results:
+				if tr_raw is Dictionary and bool((tr_raw as Dictionary).get("revived", false)):
+					revived_any = true
+					break
+			if revived_any:
+				outcomes.append({"type": "revive", "amount": rev_amt})
+			else:
+				outcomes.append({"type": "no_effect"})
+		"status_inflict":
+			for tr_raw: Variant in target_results:
+				if not (tr_raw is Dictionary):
+					continue
+				var tr: Dictionary = tr_raw as Dictionary
+				var st_k: String = String(tr.get("status_id", ""))
+				if bool(tr.get("applied", false)):
+					outcomes.append({"type": "status_applied", "status_id": st_k})
+				else:
+					outcomes.append({"type": "status_resisted", "status_id": st_k})
+			if outcomes.is_empty():
+				outcomes.append({"type": "no_effect"})
+		"status_cure":
+			var cured_any: bool = false
+			for tr_raw: Variant in target_results:
+				if not (tr_raw is Dictionary):
+					continue
+				var cured_raw: Variant = (tr_raw as Dictionary).get("cured", [])
+				if cured_raw is Array:
+					for ck: Variant in (cured_raw as Array):
+						outcomes.append({"type": "status_cured", "status_id": String(ck)})
+						cured_any = true
+			if not cured_any:
+				outcomes.append({"type": "no_effect"})
+		"buff_debuff":
+			var mode: String = String(params.get("mode", "apply"))
+			if mode == "clear_all":
+				for tr_raw: Variant in target_results:
+					if tr_raw is Dictionary:
+						var tid_c: String = String((tr_raw as Dictionary).get("target_id", ""))
+						var u_c: CombatUnit = get_unit_by_id(tid_c)
+						outcomes.append({"type": "buff_cleared", "target_name": u_c.display_name if u_c != null else tid_c})
+			else:
+				var buff_id: String = String(params.get("buff_id", "ac")).to_lower()
+				var delta_v: float = float(params.get("delta", -2.0))
+				var is_buff: bool = (delta_v < 0.0) if buff_id == "ac" else (delta_v >= 0.0)
+				outcomes.append({
+					"type": "buff" if is_buff else "debuff",
+					"stat": buff_id.to_upper(),
+					"applied": not target_results.is_empty(),
+				})
+			if outcomes.is_empty():
+				outcomes.append({"type": "no_effect"})
+		"barrier_grant":
+			var b_type: String = String(params.get("barrier_type", "breath")).to_upper()
+			outcomes.append({"type": "buff", "stat": b_type, "applied": not target_results.is_empty()})
+		"summon":
+			var ok_sum: bool = bool(res.get("summoned", false))
+			var sum_name: String = summon_unit.display_name if summon_unit != null else String(params.get("monster_id", ""))
+			outcomes.append({"type": "summon", "success": ok_sum, "name": sum_name})
+		"guaranteed_flee":
+			outcomes.append({"type": "flee", "success": bool(res.get("fled", false))})
+		_:
+			outcomes.append({"type": "no_effect"})
+
+	return {
+		"actor_name": actor.display_name if actor != null else "",
+		"action_name": action_name,
+		"has_hit_roll": has_hit_roll,
+		"hit_count": hit_count,
+		"outcomes": outcomes,
+		"died_targets": died_targets,
+	}
 
 
 func _emit_log(event_type: String, payload: Dictionary) -> void:

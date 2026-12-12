@@ -1,9 +1,10 @@
 class_name StatPipPanel
 extends Panel
 
-## 공용 고정 사이즈 20칸 스탯 Pip 패널 (460 x 450, SPEC-09.6).
-## - 전직(TAVERN_JOB_CHANGE): ■ 현재 보유, ▲ 선택 직업 req_stats 대비 부족 칸, □ 빈 칸
-## - 성장(TAVERN_GROWTH_ALLOC): ■ 기존 스탯, ◆ 이번 배분으로 증가한 칸, □ 빈 칸
+## 공용 고정 사이즈 20칸 스탯 Pip 패널 (460 x 450, SPEC-09.6 / SPEC-16).
+## - 에셋 주도 다이아몬드 Pip 스프라이트(pip_base/gain/short/empty.png, icon_spell_diamond.png) + ColorRect 폴백
+## - 전직(TAVERN_JOB_CHANGE): pip_base(■) 현재 보유, pip_short(▲) 부족 칸, pip_empty(□) 빈 칸
+## - 성장(TAVERN_GROWTH_ALLOC): pip_base(■) 기존 스탯, pip_gain(◆) 이번 배분 증가 칸, pip_empty(□) 빈 칸
 
 enum DisplayMode {
 	JOB_CHANGE,
@@ -12,29 +13,26 @@ enum DisplayMode {
 
 const FIXED_SIZE: Vector2 = Vector2(460.0, 450.0)
 const MAX_PIPS: int = 20
+const PIP_TEX_SIZE: Vector2 = Vector2(16.0, 16.0)
+const PIP_FALLBACK_SIZE: Vector2 = Vector2(12.0, 12.0)
 
 const PIP_FILLED: String = "■"
 const PIP_MISSING: String = "▲"
 const PIP_ADDED: String = "◆"
 const PIP_EMPTY: String = "□"
 
-const PANEL_BG: Color = Color(0.05, 0.07, 0.11, 0.84)
-const ROW_BG_NORMAL: Color = Color(0.09, 0.11, 0.17, 0.90)
-const ROW_BG_ACTIVE: Color = Color(0.18, 0.22, 0.34, 0.96)
-const ROW_BG_WARN: Color = Color(0.18, 0.10, 0.12, 0.92)
-const BORDER_NORMAL: Color = Color(0.46, 0.50, 0.60, 0.92)
-const BORDER_ACTIVE: Color = Color(1.0, 0.85, 0.30, 1.0)
-const BORDER_WARN: Color = Color(0.95, 0.42, 0.36, 0.95)
+const COLOR_FILLED: Color = UIPalette.ACCENT_GOLD
+const COLOR_MISSING: Color = UIPalette.STATUS_DANGER
+const COLOR_ADDED: Color = UIPalette.STATUS_TAG
+const COLOR_EMPTY: Color = UIPalette.BORDER_DEFAULT
 
-const COLOR_FILLED: Color = Color(0.45, 0.86, 1.0, 1.0)
-const COLOR_MISSING: Color = Color(1.0, 0.42, 0.34, 1.0)
-const COLOR_ADDED: Color = Color(1.0, 0.88, 0.32, 1.0)
-const COLOR_EMPTY: Color = Color(0.36, 0.40, 0.50, 0.90)
+var asset_registry: AssetRegistry = null
+var style_kit: UIStyleKit = null
 
 var _mode: DisplayMode = DisplayMode.JOB_CHANGE
 var _header_label: Label
 var _legend_label: Label
-var _rows: Dictionary = {} # stat_id -> {panel, name_lbl, value_lbl, pips: Array[Label]}
+var _rows: Dictionary = {} # stat_id -> {panel, name_lbl, value_lbl, pips: Array[Dictionary]}
 var _pip_summary: Dictionary = {} # stat_id -> {filled, missing, added, empty, total, text}
 
 
@@ -42,8 +40,20 @@ func _ready() -> void:
 	custom_minimum_size = FIXED_SIZE
 	size = FIXED_SIZE
 	clip_contents = true
-	add_theme_stylebox_override("panel", _make_style(BORDER_NORMAL, PANEL_BG))
+	_apply_outer_panel_style()
 	_build_layout()
+
+
+func setup(asset_registry_ref: AssetRegistry = null, style_kit_ref: UIStyleKit = null) -> void:
+	asset_registry = asset_registry_ref
+	if style_kit_ref != null:
+		style_kit = style_kit_ref
+	_apply_outer_panel_style()
+
+
+func set_style_kit(style_kit_ref: UIStyleKit) -> void:
+	style_kit = style_kit_ref
+	_apply_outer_panel_style()
 
 
 func set_job_change_preview(ch: CharacterData, req_stats: Dictionary, data_db: DataDB) -> void:
@@ -127,37 +137,74 @@ func get_pip_string(stat_id: String) -> String:
 	return ""
 
 
+func get_row_pip_nodes(stat_id: String) -> Array:
+	if _rows.has(stat_id):
+		return (_rows[stat_id] as Dictionary).get("pips", []) as Array
+	return []
+
+
 func get_panel_fixed_size() -> Vector2:
 	return size
+
+
+## Shared helper for spell tier diamond indicators (icon_spell_diamond.png + Blue 400 fallback).
+static func create_spell_tier_icon(
+	registry: AssetRegistry = null,
+	override_kit: UIStyleKit = null
+) -> Control:
+	var tex: Texture2D = UIStyleKit.get_texture("icon_spell", "", registry, override_kit)
+	if tex != null:
+		var tr: TextureRect = TextureRect.new()
+		tr.custom_minimum_size = Vector2(20.0, 20.0)
+		tr.size = Vector2(20.0, 20.0)
+		tr.texture = tex
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tr.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		return tr
+	var fb: ColorRect = ColorRect.new()
+	fb.custom_minimum_size = Vector2(12.0, 12.0)
+	fb.size = Vector2(12.0, 12.0)
+	fb.color = UIPalette.STATUS_INFO
+	fb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return fb
+
+
+func _apply_outer_panel_style() -> void:
+	add_theme_stylebox_override(
+		"panel",
+		UIStyleKit.get_panel_style("panel_box", "", asset_registry, style_kit)
+	)
 
 
 func _build_layout() -> void:
 	_header_label = Label.new()
 	_header_label.name = "HeaderLabel"
-	_header_label.position = Vector2(16.0, 12.0)
-	_header_label.custom_minimum_size = Vector2(428.0, 28.0)
-	_header_label.size = Vector2(428.0, 28.0)
+	_header_label.position = Vector2(18.0, 14.0)
+	_header_label.custom_minimum_size = Vector2(424.0, 28.0)
+	_header_label.size = Vector2(424.0, 28.0)
 	_header_label.clip_text = true
 	_header_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_header_label.add_theme_font_size_override("font_size", 18)
-	_header_label.add_theme_color_override("font_color", Color(1.0, 0.94, 0.74))
+	_header_label.add_theme_color_override("font_color", UIPalette.ACCENT_GOLD)
 	add_child(_header_label)
 
 	_legend_label = Label.new()
 	_legend_label.name = "LegendLabel"
-	_legend_label.position = Vector2(16.0, 42.0)
-	_legend_label.custom_minimum_size = Vector2(428.0, 22.0)
-	_legend_label.size = Vector2(428.0, 22.0)
+	_legend_label.position = Vector2(18.0, 44.0)
+	_legend_label.custom_minimum_size = Vector2(424.0, 22.0)
+	_legend_label.size = Vector2(424.0, 22.0)
 	_legend_label.clip_text = true
 	_legend_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_legend_label.add_theme_font_size_override("font_size", 13)
-	_legend_label.add_theme_color_override("font_color", Color(0.76, 0.82, 0.90))
+	_legend_label.add_theme_color_override("font_color", UIPalette.TEXT_MUTED)
 	add_child(_legend_label)
 
 	var divider: ColorRect = ColorRect.new()
-	divider.position = Vector2(16.0, 70.0)
-	divider.size = Vector2(428.0, 2.0)
-	divider.color = Color(0.36, 0.42, 0.54, 0.85)
+	divider.position = Vector2(18.0, 70.0)
+	divider.size = Vector2(424.0, 2.0)
+	divider.color = UIPalette.BORDER_STRONG
 	add_child(divider)
 
 	_rows.clear()
@@ -171,7 +218,10 @@ func _build_layout() -> void:
 		row_panel.custom_minimum_size = Vector2(428.0, 50.0)
 		row_panel.size = Vector2(428.0, 50.0)
 		row_panel.clip_contents = true
-		row_panel.add_theme_stylebox_override("panel", _make_style(BORDER_NORMAL, ROW_BG_NORMAL, 1))
+		row_panel.add_theme_stylebox_override(
+			"panel",
+			UIStyleKit.get_panel_style("panel_box_compact", "", asset_registry, style_kit)
+		)
 		add_child(row_panel)
 
 		var name_lbl: Label = Label.new()
@@ -181,7 +231,7 @@ func _build_layout() -> void:
 		name_lbl.size = Vector2(56.0, 20.0)
 		name_lbl.clip_text = true
 		name_lbl.add_theme_font_size_override("font_size", 14)
-		name_lbl.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
+		name_lbl.add_theme_color_override("font_color", UIPalette.TEXT_PRIMARY)
 		row_panel.add_child(name_lbl)
 
 		var val_lbl: Label = Label.new()
@@ -192,28 +242,51 @@ func _build_layout() -> void:
 		val_lbl.clip_text = true
 		val_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		val_lbl.add_theme_font_size_override("font_size", 13)
-		val_lbl.add_theme_color_override("font_color", Color(0.84, 0.90, 0.96))
+		val_lbl.add_theme_color_override("font_color", UIPalette.TEXT_MUTED)
 		row_panel.add_child(val_lbl)
 
-		var pip_labels: Array[Label] = []
+		var pip_slots: Array[Dictionary] = []
 		for p: int in range(MAX_PIPS):
-			var pip: Label = Label.new()
-			pip.position = Vector2(10.0 + float(p) * 20.4, 24.0)
-			pip.custom_minimum_size = Vector2(19.0, 22.0)
-			pip.size = Vector2(19.0, 22.0)
-			pip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			pip.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-			pip.text = PIP_EMPTY
-			pip.add_theme_font_size_override("font_size", 14)
-			pip.add_theme_color_override("font_color", COLOR_EMPTY)
-			row_panel.add_child(pip)
-			pip_labels.append(pip)
+			var slot_root: Control = Control.new()
+			slot_root.name = "Pip_%d" % p
+			slot_root.position = Vector2(12.0 + float(p) * 20.2, 26.0)
+			slot_root.custom_minimum_size = Vector2(18.0, 18.0)
+			slot_root.size = Vector2(18.0, 18.0)
+			slot_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			row_panel.add_child(slot_root)
+
+			var tex_rect: TextureRect = TextureRect.new()
+			tex_rect.name = "PipSprite"
+			tex_rect.position = Vector2(1.0, 1.0)
+			tex_rect.custom_minimum_size = PIP_TEX_SIZE
+			tex_rect.size = PIP_TEX_SIZE
+			tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			tex_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+			tex_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			tex_rect.visible = false
+			slot_root.add_child(tex_rect)
+
+			var fb_rect: ColorRect = ColorRect.new()
+			fb_rect.name = "PipFallback"
+			fb_rect.position = Vector2(3.0, 3.0)
+			fb_rect.custom_minimum_size = PIP_FALLBACK_SIZE
+			fb_rect.size = PIP_FALLBACK_SIZE
+			fb_rect.color = COLOR_EMPTY
+			fb_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			slot_root.add_child(fb_rect)
+
+			pip_slots.append({
+				"root": slot_root,
+				"tex_rect": tex_rect,
+				"fallback_rect": fb_rect,
+			})
 
 		_rows[stat_id] = {
 			"panel": row_panel,
 			"name_lbl": name_lbl,
 			"value_lbl": val_lbl,
-			"pips": pip_labels,
+			"pips": pip_slots,
 		}
 
 
@@ -231,37 +304,83 @@ func _apply_row(
 		return
 	var row: Dictionary = _rows[stat_id] as Dictionary
 	var row_panel: Panel = row["panel"] as Panel
+	var name_lbl: Label = row["name_lbl"] as Label
 	var val_lbl: Label = row["value_lbl"] as Label
 	var pips: Array = row["pips"] as Array
 
-	var border_col: Color = BORDER_ACTIVE if selected else (BORDER_WARN if is_shortage else BORDER_NORMAL)
-	var bg_col: Color = ROW_BG_ACTIVE if selected else (ROW_BG_WARN if is_shortage else ROW_BG_NORMAL)
-	row_panel.add_theme_stylebox_override("panel", _make_style(border_col, bg_col, 2 if selected else 1))
+	if selected:
+		row_panel.add_theme_stylebox_override(
+			"panel",
+			UIStyleKit.make_flat_accent_style(
+				UIPalette.SURFACE_SUB,
+				UIPalette.ACCENT_GOLD,
+				2
+			)
+		)
+	elif is_shortage:
+		row_panel.add_theme_stylebox_override(
+			"panel",
+			UIStyleKit.make_flat_accent_style(
+				UIPalette.with_alpha(UIPalette.SURFACE_MAIN, 0.92),
+				UIPalette.STATUS_DANGER,
+				1
+			)
+		)
+	else:
+		row_panel.add_theme_stylebox_override(
+			"panel",
+			UIStyleKit.get_panel_style("panel_box_compact", "", asset_registry, style_kit)
+		)
+
+	name_lbl.add_theme_color_override(
+		"font_color",
+		UIPalette.ACCENT_GOLD if selected else UIPalette.TEXT_PRIMARY
+	)
 	val_lbl.text = val_text
 	val_lbl.add_theme_color_override(
 		"font_color",
-		Color(1.0, 0.56, 0.48) if is_shortage else (Color(1.0, 0.94, 0.72) if (selected or added > 0) else Color(0.84, 0.90, 0.96))
+		UIPalette.STATUS_DANGER if is_shortage else (UIPalette.STATUS_TAG if added > 0 else (UIPalette.ACCENT_GOLD if selected else UIPalette.TEXT_MUTED))
 	)
+
+	var tex_base: Texture2D = UIStyleKit.get_texture("pip_base", "", asset_registry, style_kit)
+	var tex_short: Texture2D = UIStyleKit.get_texture("pip_short", "", asset_registry, style_kit)
+	var tex_gain: Texture2D = UIStyleKit.get_texture("pip_gain", "", asset_registry, style_kit)
+	var tex_empty: Texture2D = UIStyleKit.get_texture("pip_empty", "", asset_registry, style_kit)
 
 	var text_acc: String = ""
 	for p: int in range(MAX_PIPS):
-		var lbl: Label = pips[p] as Label
+		var slot: Dictionary = pips[p] as Dictionary
+		var tex_rect: TextureRect = slot["tex_rect"] as TextureRect
+		var fb_rect: ColorRect = slot["fallback_rect"] as ColorRect
+
+		var pip_tex: Texture2D = null
+		var fb_col: Color = COLOR_EMPTY
 		if p < filled:
-			lbl.text = PIP_FILLED
-			lbl.add_theme_color_override("font_color", COLOR_FILLED)
+			pip_tex = tex_base
+			fb_col = COLOR_FILLED
 			text_acc += PIP_FILLED
 		elif p < filled + missing:
-			lbl.text = PIP_MISSING
-			lbl.add_theme_color_override("font_color", COLOR_MISSING)
+			pip_tex = tex_short
+			fb_col = COLOR_MISSING
 			text_acc += PIP_MISSING
 		elif p < filled + missing + added:
-			lbl.text = PIP_ADDED
-			lbl.add_theme_color_override("font_color", COLOR_ADDED)
+			pip_tex = tex_gain
+			fb_col = COLOR_ADDED
 			text_acc += PIP_ADDED
 		else:
-			lbl.text = PIP_EMPTY
-			lbl.add_theme_color_override("font_color", COLOR_EMPTY)
+			pip_tex = tex_empty
+			fb_col = COLOR_EMPTY
 			text_acc += PIP_EMPTY
+
+		if pip_tex != null:
+			tex_rect.texture = pip_tex
+			tex_rect.visible = true
+			fb_rect.visible = false
+		else:
+			tex_rect.texture = null
+			tex_rect.visible = false
+			fb_rect.color = fb_col
+			fb_rect.visible = true
 
 	_pip_summary[stat_id] = {
 		"filled": filled,
@@ -280,18 +399,3 @@ func _resolve_class_name(cls_id: String, data_db: DataDB) -> String:
 		if not key.is_empty():
 			return LocalizationManager.t(key)
 	return cls_id
-
-
-func _make_style(border_color: Color, bg_color: Color, border_w: int = 2) -> StyleBoxFlat:
-	var style: StyleBoxFlat = StyleBoxFlat.new()
-	style.bg_color = bg_color
-	style.border_color = border_color
-	style.border_width_left = border_w
-	style.border_width_top = border_w
-	style.border_width_right = border_w
-	style.border_width_bottom = border_w
-	style.corner_radius_top_left = 4
-	style.corner_radius_top_right = 4
-	style.corner_radius_bottom_left = 4
-	style.corner_radius_bottom_right = 4
-	return style

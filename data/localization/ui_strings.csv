@@ -216,7 +216,7 @@ UI_SKILL_COST_HP_PCT,HP {value}%,HP {value}%
 UI_SKILL_COST_LV,Lv -{value},Lv -{value}
 UI_SKILL_COST_SLOT,슬롯 {tier}단,Tier {tier} Slot
 UI_SKILL_COST_FREE,무소모,Free
-UI_CMD_SPELL,주문,Spell
+UI_CMD_SPELL,스펠,Spell
 UI_SPELL_FORGETS_TAG,[1회],[1-Use]
 UI_SPELL_NONE_LEARNED,습득한 주문이 없습니다.,No spells learned.
 UI_SPELL_PANEL_TITLE,{name} — 보유 주문 및 슬롯,{name} — Spells & Slots
@@ -316,3 +316,23 @@ EVENT_STAIRS_MOVE,계단을 이용해 {floor}(으)로 이동했습니다.,Used t
 EVENT_DUNGEON_RETURN,{dungeon}을(를) 벗어나 {town}(으)로 귀환했습니다.,Left {dungeon} and returned to {town}.
 EVENT_GOLD_GAINED,{gold} GOLD를 획득했습니다!,Gained {gold} GOLD!
 EVENT_UNIMPLEMENTED,"[미구현 이벤트] id={id}, type={type}","[Unimplemented Event] id={id}, type={type}"
+UI_HINT_COMBAT_SHORTCUTS,[{repeat}] 리피트   [{auto}] 자동 공격   [{cancel}] 취소,[{repeat}] Repeat   [{auto}] Auto   [{cancel}] Cancel
+COMBAT_LOG_HIT_SEG,{hits} HIT,{hits} HIT
+COMBAT_LOG_RES_MISS,MISS,MISS
+COMBAT_LOG_RES_HEAL,HP +{amount},HP +{amount}
+COMBAT_LOG_RES_REVIVE,부활 (HP +{amount}),Revived (HP +{amount})
+COMBAT_LOG_RES_BUFF,{stat} 상승,{stat} Up
+COMBAT_LOG_RES_DEBUFF,{stat} 감소,{stat} Down
+COMBAT_LOG_RES_NO_EFFECT,효과 없음,No Effect
+COMBAT_LOG_RES_STATUS_APPLIED,{status} 부여,{status} Applied
+COMBAT_LOG_RES_STATUS_RESISTED,{status} 저항,{status} Resisted
+COMBAT_LOG_RES_STATUS_CURED,{status} 해제,{status} Cured
+COMBAT_LOG_RES_INSTANT_DEATH,즉사,Instant Death
+COMBAT_LOG_RES_DEFEND,방어 태세,Guarding
+COMBAT_LOG_RES_HIDE_OK,은신 성공,Hidden
+COMBAT_LOG_RES_HIDE_FAIL,은신 실패,Hide Failed
+COMBAT_LOG_RES_STEAL_OK,훔치기 성공 ({item}),Stole {item}
+COMBAT_LOG_RES_STEAL_FAIL,훔치기 실패,Steal Failed
+COMBAT_LOG_RES_FLEE_OK,도주 성공,Escaped
+COMBAT_LOG_RES_FLEE_FAIL,도주 실패,Escape Failed
+COMBAT_LOG_DEATH_SUFFIX,{targets} 사망,{targets} Defeated

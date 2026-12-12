@@ -59,27 +59,27 @@ const JOB_LIST_SIZE: Vector2 = Vector2(480.0, 288.0)
 const GROWTH_BP_PANEL_SIZE: Vector2 = Vector2(480.0, 450.0)
 const DEBUG_BAR_SIZE: Vector2 = Vector2(1240.0, 42.0)
 
-const FALLBACK_BG_COLOR: Color = Color(0.08, 0.09, 0.12, 1.0)
-const DIM_OVERLAY_COLOR: Color = Color(0.04, 0.05, 0.08, 0.62)
-const PANEL_BG: Color = Color(0.05, 0.07, 0.11, 0.84)
-const PANEL_BG_DARK: Color = Color(0.04, 0.05, 0.09, 0.86)
-const ROW_BG_NORMAL: Color = Color(0.10, 0.12, 0.19, 0.90)
-const ROW_BG_SELECTED: Color = Color(0.22, 0.26, 0.38, 0.98)
-const ROW_BG_DISABLED: Color = Color(0.08, 0.09, 0.13, 0.72)
-const DEBUG_BG: Color = Color(0.17, 0.08, 0.10, 0.95)
+const FALLBACK_BG_COLOR: Color = UIPalette.BG_DIM
+const DIM_OVERLAY_COLOR: Color = Color(UIPalette.BG_DIM.r, UIPalette.BG_DIM.g, UIPalette.BG_DIM.b, 0.62)
+const PANEL_BG: Color = Color(UIPalette.SURFACE_MAIN.r, UIPalette.SURFACE_MAIN.g, UIPalette.SURFACE_MAIN.b, UIPalette.PANEL_MAIN_ALPHA)
+const PANEL_BG_DARK: Color = Color(UIPalette.SURFACE_SUB.r, UIPalette.SURFACE_SUB.g, UIPalette.SURFACE_SUB.b, UIPalette.PANEL_SUB_ALPHA)
+const ROW_BG_NORMAL: Color = UIPalette.SURFACE_SUB
+const ROW_BG_SELECTED: Color = UIPalette.ACCENT_GOLD
+const ROW_BG_DISABLED: Color = Color(UIPalette.SURFACE_MAIN.r, UIPalette.SURFACE_MAIN.g, UIPalette.SURFACE_MAIN.b, UIPalette.MENU_DISABLED_ALPHA)
+const DEBUG_BG: Color = Color(UIPalette.SURFACE_MAIN.r, UIPalette.SURFACE_MAIN.g, UIPalette.SURFACE_MAIN.b, 0.94)
 
-const BORDER_NORMAL: Color = Color(0.46, 0.50, 0.60, 0.92)
-const BORDER_ACTIVE: Color = Color(1.0, 0.85, 0.30, 1.0)
-const BORDER_EMPTY: Color = Color(0.26, 0.30, 0.38, 0.78)
-const BORDER_SLOT_TARGET: Color = Color(0.34, 0.96, 0.58, 1.0)
-const BORDER_DEAD: Color = Color(0.86, 0.30, 0.30, 0.95)
-const BORDER_LEVELUP: Color = Color(1.0, 0.84, 0.28, 1.0)
-const BORDER_DEBUG: Color = Color(0.92, 0.42, 0.42, 0.94)
+const BORDER_NORMAL: Color = UIPalette.BORDER_STRONG
+const BORDER_ACTIVE: Color = UIPalette.ACCENT_GOLD
+const BORDER_EMPTY: Color = UIPalette.BORDER_DEFAULT
+const BORDER_SLOT_TARGET: Color = UIPalette.STATUS_SUCCESS
+const BORDER_DEAD: Color = UIPalette.STATUS_DANGER
+const BORDER_LEVELUP: Color = UIPalette.ACCENT_GOLD
+const BORDER_DEBUG: Color = UIPalette.STATUS_DANGER
 
-const HP_FILL_HIGH: Color = Color(0.28, 0.78, 0.42, 1.0)
-const HP_FILL_MID: Color = Color(0.92, 0.76, 0.24, 1.0)
-const HP_FILL_LOW: Color = Color(0.88, 0.28, 0.26, 1.0)
-const HP_BG_COLOR: Color = Color(0.10, 0.11, 0.15, 0.95)
+const HP_FILL_HIGH: Color = UIPalette.STATUS_SUCCESS
+const HP_FILL_MID: Color = UIPalette.ACCENT_GOLD
+const HP_FILL_LOW: Color = UIPalette.STATUS_DANGER
+const HP_BG_COLOR: Color = UIPalette.SURFACE_SUB
 
 const MAX_LEFT_MENU_ROWS: int = 5
 const MAX_CONFIG_MENU_ROWS: int = 6
@@ -633,30 +633,30 @@ func _build_layout() -> void:
 	_build_standing_panel()
 
 	# 3. 상단 좌측 위치명 박스 (280 x 44 고정)
-	_location_panel = _make_fixed_panel("LocationBox", Vector2(20.0, 16.0), LOCATION_BOX_SIZE, BORDER_NORMAL, PANEL_BG)
+	_location_panel = _make_fixed_panel("LocationBox", Vector2(20.0, 16.0), LOCATION_BOX_SIZE, BORDER_NORMAL, PANEL_BG, "panel_box_compact")
 	_stage_frame.add_child(_location_panel)
 
-	_title_label = _make_clipped_label(Vector2(14.0, 6.0), Vector2(252.0, 32.0), 20, Color(1.0, 0.94, 0.78))
+	_title_label = _make_clipped_label(Vector2(14.0, 6.0), Vector2(252.0, 32.0), 20, UIPalette.ACCENT_GOLD)
 	_title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_location_panel.add_child(_title_label)
 
 	# 3-B. 상단 중앙 조작 힌트 / 상태 바 (668 x 44 고정)
-	_hint_panel = _make_fixed_panel("HintBar", Vector2(316.0, 16.0), Vector2(668.0, 44.0), BORDER_NORMAL, PANEL_BG_DARK)
+	_hint_panel = _make_fixed_panel("HintBar", Vector2(316.0, 16.0), Vector2(668.0, 44.0), BORDER_NORMAL, PANEL_BG_DARK, "panel_box_compact")
 	_stage_frame.add_child(_hint_panel)
 
-	_hint_label = _make_clipped_label(Vector2(14.0, 8.0), Vector2(640.0, 28.0), 13, Color(0.80, 0.85, 0.92))
+	_hint_label = _make_clipped_label(Vector2(14.0, 8.0), Vector2(640.0, 28.0), 13, UIPalette.TEXT_MUTED)
 	_hint_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_hint_panel.add_child(_hint_label)
 
 	# 3-C. 상단 우측 골드/세이브 상태 박스 (260 x 44 고정)
-	_gold_panel = _make_fixed_panel("GoldBox", Vector2(1000.0, 16.0), Vector2(260.0, 44.0), BORDER_NORMAL, PANEL_BG)
+	_gold_panel = _make_fixed_panel("GoldBox", Vector2(1000.0, 16.0), Vector2(260.0, 44.0), BORDER_NORMAL, PANEL_BG, "panel_box_compact")
 	_stage_frame.add_child(_gold_panel)
 
-	_gold_label = _make_clipped_label(Vector2(12.0, 4.0), Vector2(148.0, 36.0), 15, Color(1.0, 0.86, 0.32))
+	_gold_label = _make_clipped_label(Vector2(12.0, 4.0), Vector2(148.0, 36.0), 15, UIPalette.ACCENT_GOLD)
 	_gold_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_gold_panel.add_child(_gold_label)
 
-	_save_status_label = _make_clipped_label(Vector2(162.0, 4.0), Vector2(86.0, 36.0), 12, Color(0.74, 0.80, 0.88))
+	_save_status_label = _make_clipped_label(Vector2(162.0, 4.0), Vector2(86.0, 36.0), 12, UIPalette.TEXT_MUTED)
 	_save_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_save_status_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_gold_panel.add_child(_save_status_label)
@@ -683,6 +683,7 @@ func _build_layout() -> void:
 	_modal_popup = ModalPopup.new()
 	_modal_popup.name = "ModalPopup"
 	add_child(_modal_popup)
+	_modal_popup.setup(_get_asset_registry())
 
 	# 9. 하위 호환 위젯 (SPEC-07.8.1 / SPEC-09.5 테스트 호환, 평소 숨김)
 	_build_compat_nodes()
@@ -777,30 +778,30 @@ func _build_config_panel() -> void:
 
 
 func _build_select_prompt_panel() -> void:
-	_select_prompt_panel = _make_fixed_panel("SelectPromptPanel", Vector2(20.0, 84.0), Vector2(640.0, 48.0), BORDER_ACTIVE, PANEL_BG)
+	_select_prompt_panel = _make_fixed_panel("SelectPromptPanel", Vector2(20.0, 84.0), Vector2(640.0, 48.0), BORDER_ACTIVE, PANEL_BG, "panel_box_compact")
 	_select_prompt_panel.visible = false
 	_stage_frame.add_child(_select_prompt_panel)
 
-	_select_prompt_label = _make_clipped_label(Vector2(16.0, 8.0), Vector2(608.0, 32.0), 15, Color(1.0, 0.94, 0.72))
+	_select_prompt_label = _make_clipped_label(Vector2(16.0, 8.0), Vector2(608.0, 32.0), 15, UIPalette.ACCENT_GOLD)
 	_select_prompt_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_select_prompt_panel.add_child(_select_prompt_label)
 
 
 func _build_add_list_panel() -> void:
-	_add_list_panel = _make_fixed_panel("TavernAddListPanel", Vector2(20.0, 84.0), ADD_LIST_SIZE, BORDER_NORMAL, PANEL_BG)
+	_add_list_panel = _make_fixed_panel("TavernAddListPanel", Vector2(20.0, 84.0), ADD_LIST_SIZE, BORDER_NORMAL, PANEL_BG, "panel_box")
 	_add_list_panel.visible = false
 	_stage_frame.add_child(_add_list_panel)
 
 	# 3열 헤더: 이름(220) | 직업(180) | Lv(80) — 골드 열 없음
 	var header_bg: ColorRect = ColorRect.new()
-	header_bg.position = Vector2(2.0, 2.0)
-	header_bg.size = Vector2(ADD_LIST_SIZE.x - 4.0, 36.0)
-	header_bg.color = Color(0.09, 0.11, 0.17, 0.96)
+	header_bg.position = Vector2(14.0, 12.0)
+	header_bg.size = Vector2(ADD_LIST_SIZE.x - 28.0, 30.0)
+	header_bg.color = UIPalette.SURFACE_SUB
 	_add_list_panel.add_child(header_bg)
 
-	_add_col_name_lbl = _make_clipped_label(Vector2(20.0, 8.0), Vector2(220.0, 24.0), 14, Color(1.0, 0.90, 0.62))
-	_add_col_class_lbl = _make_clipped_label(Vector2(240.0, 8.0), Vector2(180.0, 24.0), 14, Color(1.0, 0.90, 0.62))
-	_add_col_lv_lbl = _make_clipped_label(Vector2(420.0, 8.0), Vector2(80.0, 24.0), 14, Color(1.0, 0.90, 0.62))
+	_add_col_name_lbl = _make_clipped_label(Vector2(20.0, 14.0), Vector2(220.0, 24.0), 14, UIPalette.ACCENT_GOLD)
+	_add_col_class_lbl = _make_clipped_label(Vector2(240.0, 14.0), Vector2(180.0, 24.0), 14, UIPalette.ACCENT_GOLD)
+	_add_col_lv_lbl = _make_clipped_label(Vector2(420.0, 14.0), Vector2(80.0, 24.0), 14, UIPalette.ACCENT_GOLD)
 	_add_col_lv_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_add_list_panel.add_child(_add_col_name_lbl)
 	_add_list_panel.add_child(_add_col_class_lbl)
@@ -893,15 +894,15 @@ func _build_status_view_panels() -> void:
 	_status_dummy_panel.add_child(_status_dummy_equip_btn)
 
 	# 중앙 고정 상태창 (760 x 450)
-	_status_detail_panel = _make_fixed_panel("StatusDetailPanel", Vector2(240.0, 84.0), STATUS_DETAIL_SIZE, BORDER_NORMAL, PANEL_BG)
+	_status_detail_panel = _make_fixed_panel("StatusDetailPanel", Vector2(240.0, 84.0), STATUS_DETAIL_SIZE, BORDER_NORMAL, PANEL_BG, "panel_box")
 	_status_view_root.add_child(_status_detail_panel)
 
-	_status_name_lbl = _make_clipped_label(Vector2(20.0, 14.0), Vector2(720.0, 30.0), 22, Color(1.0, 0.94, 0.74))
-	_status_identity_lbl = _make_clipped_label(Vector2(20.0, 50.0), Vector2(720.0, 24.0), 15, Color(0.92, 0.94, 0.98))
-	_status_meta_lbl = _make_clipped_label(Vector2(20.0, 78.0), Vector2(720.0, 24.0), 14, Color(0.82, 0.86, 0.94))
-	_status_lv_exp_lbl = _make_clipped_label(Vector2(20.0, 108.0), Vector2(720.0, 24.0), 15, Color(0.74, 0.90, 1.0))
-	_status_hp_life_lbl = _make_clipped_label(Vector2(20.0, 136.0), Vector2(720.0, 24.0), 15, Color(0.78, 0.96, 0.82))
-	_status_hist_lbl = _make_clipped_label(Vector2(20.0, 164.0), Vector2(720.0, 24.0), 14, Color(0.96, 0.86, 0.64))
+	_status_name_lbl = _make_clipped_label(Vector2(20.0, 14.0), Vector2(720.0, 30.0), 22, UIPalette.ACCENT_GOLD)
+	_status_identity_lbl = _make_clipped_label(Vector2(20.0, 50.0), Vector2(720.0, 24.0), 15, UIPalette.TEXT_PRIMARY)
+	_status_meta_lbl = _make_clipped_label(Vector2(20.0, 78.0), Vector2(720.0, 24.0), 14, UIPalette.TEXT_MUTED)
+	_status_lv_exp_lbl = _make_clipped_label(Vector2(20.0, 108.0), Vector2(720.0, 24.0), 15, UIPalette.STATUS_INFO)
+	_status_hp_life_lbl = _make_clipped_label(Vector2(20.0, 136.0), Vector2(720.0, 24.0), 15, UIPalette.STATUS_SUCCESS)
+	_status_hist_lbl = _make_clipped_label(Vector2(20.0, 164.0), Vector2(720.0, 24.0), 14, UIPalette.ACCENT_GOLD)
 
 	for lbl: Label in [
 		_status_name_lbl,
@@ -916,10 +917,10 @@ func _build_status_view_panels() -> void:
 	var div1: ColorRect = ColorRect.new()
 	div1.position = Vector2(20.0, 196.0)
 	div1.size = Vector2(720.0, 2.0)
-	div1.color = Color(0.36, 0.42, 0.54, 0.85)
+	div1.color = UIPalette.BORDER_STRONG
 	_status_detail_panel.add_child(div1)
 
-	_status_stats_header_lbl = _make_clipped_label(Vector2(20.0, 206.0), Vector2(720.0, 24.0), 15, Color(0.68, 0.92, 1.0))
+	_status_stats_header_lbl = _make_clipped_label(Vector2(20.0, 206.0), Vector2(720.0, 24.0), 15, UIPalette.STATUS_TAG)
 	_status_detail_panel.add_child(_status_stats_header_lbl)
 
 	_status_stat_labels.clear()
@@ -930,7 +931,7 @@ func _build_status_view_panels() -> void:
 			Vector2(20.0 + float(col) * 240.0, 236.0 + float(row) * 30.0),
 			Vector2(230.0, 26.0),
 			15,
-			Color(0.90, 0.95, 0.98)
+			UIPalette.TEXT_PRIMARY
 		)
 		_status_detail_panel.add_child(s_lbl)
 		_status_stat_labels.append(s_lbl)
@@ -938,32 +939,32 @@ func _build_status_view_panels() -> void:
 	var div2: ColorRect = ColorRect.new()
 	div2.position = Vector2(20.0, 304.0)
 	div2.size = Vector2(720.0, 2.0)
-	div2.color = Color(0.36, 0.42, 0.54, 0.85)
+	div2.color = UIPalette.BORDER_STRONG
 	_status_detail_panel.add_child(div2)
 
-	_status_spells_header_lbl = _make_clipped_label(Vector2(20.0, 314.0), Vector2(720.0, 24.0), 15, Color(0.80, 0.76, 1.0))
+	_status_spells_header_lbl = _make_clipped_label(Vector2(20.0, 314.0), Vector2(720.0, 24.0), 15, UIPalette.STATUS_INFO)
 	_status_detail_panel.add_child(_status_spells_header_lbl)
 
-	_status_spells_lbl = _make_clipped_label(Vector2(20.0, 344.0), Vector2(720.0, 92.0), 14, Color(0.86, 0.88, 0.96))
+	_status_spells_lbl = _make_clipped_label(Vector2(20.0, 344.0), Vector2(720.0, 92.0), 14, UIPalette.TEXT_PRIMARY)
 	_status_spells_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status_spells_lbl.max_lines_visible = 4
 	_status_detail_panel.add_child(_status_spells_lbl)
 
 	# SPEC-12: 중앙 고정 [스펠] 열람 패널 (760 x 450, 스탠딩 상위 반투명 레이어)
-	_status_spells_panel = _make_fixed_panel("StatusSpellsPanel", Vector2(240.0, 84.0), STATUS_DETAIL_SIZE, BORDER_ACTIVE, PANEL_BG)
+	_status_spells_panel = _make_fixed_panel("StatusSpellsPanel", Vector2(240.0, 84.0), STATUS_DETAIL_SIZE, BORDER_ACTIVE, PANEL_BG, "panel_box")
 	_status_spells_panel.visible = false
 	_status_view_root.add_child(_status_spells_panel)
 
-	_status_spells_panel_title = _make_clipped_label(Vector2(20.0, 14.0), Vector2(720.0, 30.0), 20, Color(1.0, 0.94, 0.74))
+	_status_spells_panel_title = _make_clipped_label(Vector2(20.0, 14.0), Vector2(720.0, 30.0), 20, UIPalette.ACCENT_GOLD)
 	_status_spells_panel.add_child(_status_spells_panel_title)
 
 	var sp_div1: ColorRect = ColorRect.new()
 	sp_div1.position = Vector2(20.0, 50.0)
 	sp_div1.size = Vector2(720.0, 2.0)
-	sp_div1.color = Color(0.36, 0.42, 0.54, 0.85)
+	sp_div1.color = UIPalette.BORDER_STRONG
 	_status_spells_panel.add_child(sp_div1)
 
-	_status_spells_slots_lbl = _make_clipped_label(Vector2(20.0, 62.0), Vector2(720.0, 96.0), 14, Color(0.76, 0.90, 1.0))
+	_status_spells_slots_lbl = _make_clipped_label(Vector2(20.0, 62.0), Vector2(720.0, 96.0), 14, UIPalette.STATUS_INFO)
 	_status_spells_slots_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status_spells_slots_lbl.max_lines_visible = 4
 	_status_spells_panel.add_child(_status_spells_slots_lbl)
@@ -971,29 +972,29 @@ func _build_status_view_panels() -> void:
 	var sp_div2: ColorRect = ColorRect.new()
 	sp_div2.position = Vector2(20.0, 166.0)
 	sp_div2.size = Vector2(720.0, 2.0)
-	sp_div2.color = Color(0.36, 0.42, 0.54, 0.85)
+	sp_div2.color = UIPalette.BORDER_STRONG
 	_status_spells_panel.add_child(sp_div2)
 
-	_status_spells_list_lbl = _make_clipped_label(Vector2(20.0, 178.0), Vector2(720.0, 224.0), 14, Color(0.92, 0.94, 0.98))
+	_status_spells_list_lbl = _make_clipped_label(Vector2(20.0, 178.0), Vector2(720.0, 224.0), 14, UIPalette.TEXT_PRIMARY)
 	_status_spells_list_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status_spells_list_lbl.max_lines_visible = 10
 	_status_spells_panel.add_child(_status_spells_list_lbl)
 
-	_status_spells_hint_lbl = _make_clipped_label(Vector2(20.0, 412.0), Vector2(720.0, 26.0), 13, Color(0.74, 0.84, 0.96))
+	_status_spells_hint_lbl = _make_clipped_label(Vector2(20.0, 412.0), Vector2(720.0, 26.0), 13, UIPalette.TEXT_MUTED)
 	_status_spells_panel.add_child(_status_spells_hint_lbl)
 
 	# SPEC-13: 중앙 고정 [장비] 관리 패널 (760 x 450, 스탠딩 상위 반투명 레이어)
-	_status_equip_panel = _make_fixed_panel("StatusEquipPanel", Vector2(240.0, 84.0), STATUS_DETAIL_SIZE, BORDER_ACTIVE, PANEL_BG)
+	_status_equip_panel = _make_fixed_panel("StatusEquipPanel", Vector2(240.0, 84.0), STATUS_DETAIL_SIZE, BORDER_ACTIVE, PANEL_BG, "panel_box")
 	_status_equip_panel.visible = false
 	_status_view_root.add_child(_status_equip_panel)
 
-	_status_equip_title_lbl = _make_clipped_label(Vector2(20.0, 12.0), Vector2(720.0, 28.0), 19, Color(1.0, 0.94, 0.74))
+	_status_equip_title_lbl = _make_clipped_label(Vector2(20.0, 12.0), Vector2(720.0, 28.0), 19, UIPalette.ACCENT_GOLD)
 	_status_equip_panel.add_child(_status_equip_title_lbl)
 
 	var eq_div1: ColorRect = ColorRect.new()
 	eq_div1.position = Vector2(20.0, 44.0)
 	eq_div1.size = Vector2(720.0, 2.0)
-	eq_div1.color = Color(0.36, 0.42, 0.54, 0.85)
+	eq_div1.color = UIPalette.BORDER_STRONG
 	_status_equip_panel.add_child(eq_div1)
 
 	# 좌측: 8부위 고정 슬롯 (x=20..356)
@@ -1069,10 +1070,7 @@ func _make_dummy_status_button(pos: Vector2, sz: Vector2) -> Button:
 	btn.clip_text = true
 	btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	btn.add_theme_font_size_override("font_size", 15)
-	var style: StyleBoxFlat = _make_style(BORDER_EMPTY, ROW_BG_DISABLED, 1)
-	btn.add_theme_stylebox_override("disabled", style)
-	btn.add_theme_stylebox_override("normal", style)
-	btn.add_theme_color_override("font_disabled_color", Color(0.50, 0.54, 0.62, 0.75))
+	MenuStyleHelper.apply_item_style(btn, MenuStyleHelper.ItemState.DISABLED, null, _get_asset_registry())
 	return btn
 
 
@@ -1082,6 +1080,7 @@ func _build_shared_stat_pip_panel() -> void:
 	_stat_pip_panel.position = Vector2(20.0, 84.0)
 	_stat_pip_panel.visible = false
 	_stage_frame.add_child(_stat_pip_panel)
+	_stat_pip_panel.setup(_get_asset_registry())
 
 
 func _build_job_change_panels() -> void:
@@ -1250,10 +1249,10 @@ func _make_debug_button(pos: Vector2, sz: Vector2) -> Button:
 	btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	btn.focus_mode = Control.FOCUS_NONE
 	btn.add_theme_font_size_override("font_size", 13)
-	var style: StyleBoxFlat = _make_style(BORDER_DEBUG, Color(0.25, 0.12, 0.14, 0.95), 1)
+	var style: StyleBoxFlat = UIStyleKit.make_flat_accent_style(UIPalette.SURFACE_SUB, UIPalette.STATUS_DANGER, 1)
 	btn.add_theme_stylebox_override("normal", style)
-	btn.add_theme_stylebox_override("hover", _make_style(BORDER_ACTIVE, Color(0.32, 0.16, 0.18, 0.98), 2))
-	btn.add_theme_color_override("font_color", Color(1.0, 0.92, 0.92))
+	btn.add_theme_stylebox_override("hover", UIStyleKit.make_flat_accent_style(UIPalette.SURFACE_SUB, UIPalette.ACCENT_GOLD, 2))
+	btn.add_theme_color_override("font_color", UIPalette.TEXT_PRIMARY)
 	return btn
 
 
@@ -1264,6 +1263,7 @@ func _build_party_bar() -> void:
 	_party_bar_ui.slot_clicked.connect(_on_party_slot_clicked)
 	_party_bar_ui.slot_hovered.connect(_on_party_slot_hovered)
 	_stage_frame.add_child(_party_bar_ui)
+	_party_bar_ui.setup(_get_asset_registry())
 	_party_cards = _party_bar_ui.get_slot_cards()
 
 
@@ -1458,6 +1458,7 @@ func _refresh_left_menu() -> void:
 
 
 func _refresh_left_menu_styles() -> void:
+	var reg: AssetRegistry = _get_asset_registry()
 	var target_buttons: Array[Button] = _config_buttons if _screen_state == ScreenState.TOWN_CONFIG else _left_menu_buttons
 	for i: int in range(target_buttons.size()):
 		var btn: Button = target_buttons[i]
@@ -1468,7 +1469,7 @@ func _refresh_left_menu_styles() -> void:
 		var entry: Dictionary = _menu_entries[i]
 		var is_disabled: bool = bool(entry.get("disabled", false))
 		var is_selected: bool = (i == _selected_menu_idx) and not is_disabled
-		MenuStyleHelper.apply_menu_button_style(btn, String(entry.get("label", "")), is_selected, is_disabled)
+		MenuStyleHelper.apply_menu_button_style(btn, String(entry.get("label", "")), is_selected, is_disabled, null, reg)
 
 
 func _refresh_standing_panel() -> void:
@@ -1567,28 +1568,34 @@ func _refresh_add_list_view() -> void:
 		(row["name_lbl"] as Label).text = ("▶ " if is_sel else "   ") + ch.display_name
 		(row["class_lbl"] as Label).text = _get_class_display_name(ch.class_id, db)
 		(row["lv_lbl"] as Label).text = "Lv.%d" % ch.level
-		var sb: StyleBoxFlat = _make_style(
-			BORDER_ACTIVE if is_sel else BORDER_NORMAL,
-			ROW_BG_SELECTED if is_sel else ROW_BG_NORMAL,
-			2 if is_sel else 1
+		(row["name_lbl"] as Label).add_theme_color_override("font_color", UIPalette.BG_DIM if is_sel else UIPalette.TEXT_PRIMARY)
+		(row["class_lbl"] as Label).add_theme_color_override("font_color", UIPalette.BG_DIM if is_sel else UIPalette.TEXT_MUTED)
+		(row["lv_lbl"] as Label).add_theme_color_override("font_color", UIPalette.BG_DIM if is_sel else UIPalette.ACCENT_GOLD)
+		MenuStyleHelper.apply_item_style(
+			btn,
+			MenuStyleHelper.ItemState.FOCUSED if is_sel else MenuStyleHelper.ItemState.NORMAL,
+			null,
+			_get_asset_registry()
 		)
-		btn.add_theme_stylebox_override("normal", sb)
-		btn.add_theme_stylebox_override("hover", sb)
-		btn.add_theme_stylebox_override("pressed", sb)
 
 
 func _refresh_status_result_view() -> void:
+	var reg: AssetRegistry = _get_asset_registry()
 	MenuStyleHelper.apply_menu_button_style(
 		_status_dummy_spells_btn,
 		LocalizationManager.t("UI_TAVERN_STATUS_SPELLS"),
 		_status_sub_menu_idx == 0,
-		false
+		false,
+		null,
+		reg
 	)
 	MenuStyleHelper.apply_menu_button_style(
 		_status_dummy_equip_btn,
 		LocalizationManager.t("UI_TAVERN_STATUS_EQUIP"),
 		_status_sub_menu_idx == 1,
-		false
+		false,
+		null,
+		reg
 	)
 	_status_stats_header_lbl.text = LocalizationManager.t("UI_PM_STATUS_STATS_HEADER")
 	_status_spells_header_lbl.text = LocalizationManager.t("UI_PM_STATUS_SPELLS_HEADER")
@@ -1737,28 +1744,27 @@ func _refresh_status_equip_view() -> void:
 		var inst: Dictionary = ch.get_equipped_instance(sk)
 		if sk == "sub_hand" and slot_token == EquipmentSystem.OCCUPIED_BY_MAIN:
 			item_lbl.text = LocalizationManager.t("UI_EQUIP_OCCUPIED_BY_MAIN")
-			item_lbl.add_theme_color_override("font_color", Color(0.62, 0.66, 0.76))
+			item_lbl.add_theme_color_override("font_color", UIPalette.BG_DIM if (is_sel and active_pane) else UIPalette.TEXT_DISABLED)
 		elif inst.is_empty():
 			item_lbl.text = LocalizationManager.t("UI_EQUIP_EMPTY_SLOT")
-			item_lbl.add_theme_color_override("font_color", Color(0.56, 0.60, 0.70))
+			item_lbl.add_theme_color_override("font_color", UIPalette.BG_DIM if (is_sel and active_pane) else UIPalette.TEXT_MUTED)
 		else:
 			var disp: String = LocalizationManager.t(_identify_service.get_display_name_key(inst, db))
 			var cursed_locked: bool = _equipment_system.is_slot_cursed_locked(ch, sk, _skill_engine, db)
 			if cursed_locked:
 				item_lbl.text = "%s %s" % [disp, LocalizationManager.t("UI_EQUIP_CURSED_TAG")]
-				item_lbl.add_theme_color_override("font_color", Color(1.0, 0.44, 0.44))
+				item_lbl.add_theme_color_override("font_color", UIPalette.BG_DIM if (is_sel and active_pane) else UIPalette.STATUS_CURSE)
 			else:
 				item_lbl.text = disp
-				item_lbl.add_theme_color_override("font_color", Color(0.96, 0.96, 0.98))
+				item_lbl.add_theme_color_override("font_color", UIPalette.BG_DIM if (is_sel and active_pane) else UIPalette.TEXT_PRIMARY)
 
-		pnl.add_theme_stylebox_override(
-			"panel",
-			_make_style(
-				BORDER_ACTIVE if (is_sel and active_pane) else (BORDER_SLOT_TARGET if is_sel else BORDER_NORMAL),
-				ROW_BG_SELECTED if is_sel else ROW_BG_NORMAL,
-				2 if is_sel else 1
-			)
-		)
+		slot_lbl.add_theme_color_override("font_color", UIPalette.BG_DIM if (is_sel and active_pane) else (UIPalette.STATUS_SUCCESS if is_sel else UIPalette.TEXT_MUTED))
+		if is_sel and active_pane:
+			MenuStyleHelper.apply_item_style(pnl, MenuStyleHelper.ItemState.FOCUSED, null, _get_asset_registry())
+		elif is_sel:
+			pnl.add_theme_stylebox_override("panel", UIStyleKit.make_flat_accent_style(UIPalette.SURFACE_SUB, UIPalette.STATUS_SUCCESS, 2))
+		else:
+			MenuStyleHelper.apply_item_style(pnl, MenuStyleHelper.ItemState.NORMAL, null, _get_asset_registry())
 
 	# 2. 선택 슬롯의 후보 목록 구성
 	var cur_slot: String = EquipmentSystem.SLOT_KEYS[_selected_equip_slot_idx]
@@ -1831,25 +1837,22 @@ func _refresh_status_equip_view() -> void:
 		if String(cand.get("kind", "")) == "unequip":
 			var key_u: String = "UI_EQUIP_ACTION_UNCURSE" if bool(cand.get("cursed_locked", false)) else "UI_EQUIP_ACTION_UNEQUIP"
 			clbl.text = prefix_c + LocalizationManager.t(key_u)
-			clbl.add_theme_color_override("font_color", Color(1.0, 0.54, 0.48) if bool(cand.get("cursed_locked", false)) else Color(0.86, 0.94, 1.0))
+			clbl.add_theme_color_override("font_color", UIPalette.BG_DIM if is_sel_c else (UIPalette.STATUS_CURSE if bool(cand.get("cursed_locked", false)) else UIPalette.STATUS_INFO))
 		else:
 			var c_inst: Dictionary = cand["instance"] as Dictionary
 			var c_name: String = LocalizationManager.t(_identify_service.get_display_name_key(c_inst, db))
 			if not is_ok:
 				clbl.text = "%s%s [%s]" % [prefix_c, c_name, LocalizationManager.t(String(cand.get("reason_key", "ERR_EQUIP_INVALID")))]
-				clbl.add_theme_color_override("font_color", Color(0.56, 0.58, 0.66))
+				clbl.add_theme_color_override("font_color", UIPalette.BG_DIM if is_sel_c else UIPalette.TEXT_DISABLED)
 			else:
 				clbl.text = prefix_c + c_name
-				clbl.add_theme_color_override("font_color", Color(1.0, 0.94, 0.72) if is_sel_c else Color(0.92, 0.94, 0.98))
+				clbl.add_theme_color_override("font_color", UIPalette.BG_DIM if is_sel_c else UIPalette.TEXT_PRIMARY)
 
-		cpnl.add_theme_stylebox_override(
-			"panel",
-			_make_style(
-				BORDER_ACTIVE if is_sel_c else BORDER_NORMAL,
-				ROW_BG_SELECTED if is_sel_c else (ROW_BG_NORMAL if is_ok else ROW_BG_DISABLED),
-				2 if is_sel_c else 1
-			)
+		var cand_state: MenuStyleHelper.ItemState = (
+			MenuStyleHelper.ItemState.FOCUSED if is_sel_c
+			else (MenuStyleHelper.ItemState.NORMAL if is_ok else MenuStyleHelper.ItemState.DISABLED)
 		)
+		MenuStyleHelper.apply_item_style(cpnl, cand_state, null, _get_asset_registry())
 
 	# 3. 하단 스탯 변화 미리보기 / 불가 사유 안내
 	if cand_count == 0:
@@ -2003,19 +2006,10 @@ func _refresh_job_change_view() -> void:
 				"reason": _format_reasons(check.get("reasons", []) as Array),
 			})
 
-		btn.text = ("▶ " if is_sel else "   ") + row_text
-		var sb: StyleBoxFlat = _make_style(
-			BORDER_ACTIVE if is_sel else BORDER_NORMAL,
-			ROW_BG_SELECTED if is_sel else ROW_BG_NORMAL,
-			2 if is_sel else 1
-		)
-		btn.add_theme_stylebox_override("normal", sb)
-		btn.add_theme_stylebox_override("hover", sb)
-		btn.add_theme_stylebox_override("pressed", sb)
-		btn.add_theme_color_override(
-			"font_color",
-			Color(1.0, 0.94, 0.72) if is_sel else (Color(0.92, 0.95, 0.98) if ok else Color(0.62, 0.66, 0.74))
-		)
+		MenuStyleHelper.apply_menu_button_style(btn, row_text, is_sel, false, null, _get_asset_registry())
+		if not is_sel and not ok:
+			btn.add_theme_color_override("font_color", UIPalette.TEXT_MUTED)
+			btn.add_theme_color_override("font_hover_color", UIPalette.TEXT_MUTED)
 
 
 func _refresh_growth_alloc_view() -> void:
@@ -2043,17 +2037,20 @@ func _refresh_growth_alloc_view() -> void:
 		var delta: int = maxi(0, int(_pending_bp_alloc.get(stat_id, 0)))
 		var is_sel: bool = (i == _selected_growth_stat_idx)
 
-		row_panel.add_theme_stylebox_override(
-			"panel",
-			_make_style(BORDER_ACTIVE if is_sel else BORDER_NORMAL, ROW_BG_SELECTED if is_sel else ROW_BG_NORMAL, 2 if is_sel else 1)
+		MenuStyleHelper.apply_item_style(
+			row_panel,
+			MenuStyleHelper.ItemState.FOCUSED if is_sel else MenuStyleHelper.ItemState.NORMAL,
+			null,
+			_get_asset_registry()
 		)
 		stat_lbl.text = ("▶ " if is_sel else "   ") + stat_id.to_upper()
+		stat_lbl.add_theme_color_override("font_color", UIPalette.BG_DIM if is_sel else UIPalette.TEXT_PRIMARY)
 		if delta > 0:
 			detail_lbl.text = "%d → %d / %d (+%d)" % [base_val, base_val + delta, cap_val, delta]
-			detail_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.45))
+			detail_lbl.add_theme_color_override("font_color", UIPalette.BG_DIM if is_sel else UIPalette.STATUS_TAG)
 		else:
 			detail_lbl.text = "%d / %d" % [base_val, cap_val]
-			detail_lbl.add_theme_color_override("font_color", Color(0.84, 0.90, 0.98))
+			detail_lbl.add_theme_color_override("font_color", UIPalette.BG_DIM if is_sel else UIPalette.TEXT_MUTED)
 
 		minus_btn.disabled = (delta <= 0)
 		plus_btn.disabled = (rem_bp <= 0) or (base_val + delta >= cap_val)
@@ -3037,14 +3034,28 @@ func _format_reasons(reasons: Array) -> String:
 	return ", ".join(parts)
 
 
-func _make_fixed_panel(node_name: String, pos: Vector2, sz: Vector2, border_col: Color, bg_col: Color) -> Panel:
+func _get_asset_registry() -> AssetRegistry:
+	return game_state.asset_registry if game_state != null else null
+
+
+func _make_fixed_panel(
+	node_name: String,
+	pos: Vector2,
+	sz: Vector2,
+	_border_col: Color,
+	_bg_col: Color,
+	asset_key: String = ""
+) -> Panel:
 	var p: Panel = Panel.new()
 	p.name = node_name
 	p.position = pos
 	p.custom_minimum_size = sz
 	p.size = sz
 	p.clip_contents = true
-	p.add_theme_stylebox_override("panel", _make_style(border_col, bg_col))
+	var resolved_key: String = asset_key
+	if resolved_key.is_empty():
+		resolved_key = "panel_box" if (sz.x >= 128.0 and sz.y >= 128.0) else ("panel_box_sub" if sz.y >= 64.0 else "panel_box_compact")
+	p.add_theme_stylebox_override("panel", UIStyleKit.get_panel_style(resolved_key, "", _get_asset_registry()))
 	return p
 
 

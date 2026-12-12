@@ -31,13 +31,13 @@ const PRIORITY_MODES: Array[String] = [
 ]
 const CONFIG_ROW_COUNT: int = 9 # 0: threshold, 1: priority_mode, 2..8: tier 1..7 reserve
 
-const SCRIM_COLOR: Color = Color(0.03, 0.04, 0.07, 0.72)
-const PANEL_BG: Color = Color(0.05, 0.07, 0.11, 0.84)
-const PANEL_BG_DARK: Color = Color(0.04, 0.05, 0.09, 0.86)
-const ROW_BG_NORMAL: Color = Color(0.09, 0.11, 0.17, 0.90)
-const ROW_BG_SELECTED: Color = Color(0.20, 0.25, 0.38, 0.98)
-const BORDER_NORMAL: Color = Color(0.46, 0.50, 0.60, 0.92)
-const BORDER_ACTIVE: Color = Color(1.0, 0.85, 0.30, 1.0)
+const SCRIM_COLOR: Color = Color(UIPalette.BG_DIM.r, UIPalette.BG_DIM.g, UIPalette.BG_DIM.b, 0.72)
+const PANEL_BG: Color = Color(UIPalette.SURFACE_MAIN.r, UIPalette.SURFACE_MAIN.g, UIPalette.SURFACE_MAIN.b, UIPalette.PANEL_MAIN_ALPHA)
+const PANEL_BG_DARK: Color = Color(UIPalette.SURFACE_SUB.r, UIPalette.SURFACE_SUB.g, UIPalette.SURFACE_SUB.b, UIPalette.PANEL_SUB_ALPHA)
+const ROW_BG_NORMAL: Color = UIPalette.SURFACE_SUB
+const ROW_BG_SELECTED: Color = UIPalette.ACCENT_GOLD
+const BORDER_NORMAL: Color = UIPalette.BORDER_STRONG
+const BORDER_ACTIVE: Color = UIPalette.ACCENT_GOLD
 
 @export var game_state: GameState
 @export var party_manager: PartyManager
@@ -395,28 +395,28 @@ func _build_layout() -> void:
 	_stage_frame.add_child(_standing_ui)
 
 	# 2. 상단 고정 바 (위치/제목 + 조작 힌트 + 골드)
-	_location_panel = _make_fixed_panel("LocationBox", Vector2(20.0, 16.0), LOCATION_BOX_SIZE, BORDER_NORMAL, PANEL_BG)
+	_location_panel = _make_fixed_panel("LocationBox", Vector2(20.0, 16.0), LOCATION_BOX_SIZE, "panel_box_compact")
 	_stage_frame.add_child(_location_panel)
 
-	_title_label = _make_clipped_label(Vector2(14.0, 6.0), Vector2(252.0, 32.0), 20, Color(1.0, 0.94, 0.78))
+	_title_label = _make_clipped_label(Vector2(14.0, 6.0), Vector2(252.0, 32.0), 20, UIPalette.ACCENT_GOLD)
 	_title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_location_panel.add_child(_title_label)
 
-	_hint_panel = _make_fixed_panel("HintBar", Vector2(316.0, 16.0), Vector2(668.0, 44.0), BORDER_NORMAL, PANEL_BG_DARK)
+	_hint_panel = _make_fixed_panel("HintBar", Vector2(316.0, 16.0), Vector2(668.0, 44.0), "panel_box_compact")
 	_stage_frame.add_child(_hint_panel)
 
-	_hint_label = _make_clipped_label(Vector2(14.0, 8.0), Vector2(640.0, 28.0), 13, Color(0.80, 0.85, 0.92))
+	_hint_label = _make_clipped_label(Vector2(14.0, 8.0), Vector2(640.0, 28.0), 13, UIPalette.TEXT_MUTED)
 	_hint_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_hint_panel.add_child(_hint_label)
 
-	_gold_panel = _make_fixed_panel("GoldBox", Vector2(1000.0, 16.0), Vector2(260.0, 44.0), BORDER_NORMAL, PANEL_BG)
+	_gold_panel = _make_fixed_panel("GoldBox", Vector2(1000.0, 16.0), Vector2(260.0, 44.0), "panel_box_compact")
 	_stage_frame.add_child(_gold_panel)
 
-	_gold_label = _make_clipped_label(Vector2(14.0, 4.0), Vector2(232.0, 36.0), 15, Color(1.0, 0.86, 0.32))
+	_gold_label = _make_clipped_label(Vector2(14.0, 4.0), Vector2(232.0, 36.0), 15, UIPalette.ACCENT_GOLD)
 	_gold_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_gold_panel.add_child(_gold_label)
 
-	# 3. 좌측 고정 캠프 메뉴 패널 (4종 고정 버튼)
+	# 3. 좌측 고정 캠프 메뉴 패널 (5종 고정 버튼)
 	_build_left_menu_panel()
 
 	# 4. 세부 작업 패널들 (스탠딩 상위 반투명 레이어)
@@ -432,15 +432,17 @@ func _build_layout() -> void:
 	_party_bar_ui.slot_clicked.connect(_on_party_slot_clicked)
 	_party_bar_ui.slot_hovered.connect(_on_party_slot_hovered)
 	_stage_frame.add_child(_party_bar_ui)
+	_party_bar_ui.setup(_get_asset_registry())
 
 	# 6. 공용 정중앙 모달 팝업 (Notice / Confirm)
 	_modal_popup = ModalPopup.new()
 	_modal_popup.name = "ModalPopup"
 	add_child(_modal_popup)
+	_modal_popup.setup(_get_asset_registry())
 
 
 func _build_left_menu_panel() -> void:
-	_left_menu_panel = _make_fixed_panel("LeftMenuPanel", Vector2(20.0, 84.0), LEFT_MENU_SIZE, BORDER_NORMAL, PANEL_BG)
+	_left_menu_panel = _make_fixed_panel("LeftMenuPanel", Vector2(20.0, 84.0), LEFT_MENU_SIZE, "panel_box")
 	_stage_frame.add_child(_left_menu_panel)
 
 	_left_menu_buttons.clear()
@@ -475,13 +477,12 @@ func _build_select_prompt_panel() -> void:
 		"SelectPromptPanel",
 		Vector2(300.0, 84.0),
 		SELECT_PROMPT_SIZE,
-		BORDER_ACTIVE,
-		PANEL_BG
+		"panel_box_sub"
 	)
 	_select_prompt_panel.visible = false
 	_stage_frame.add_child(_select_prompt_panel)
 
-	_select_prompt_label = _make_clipped_label(Vector2(18.0, 12.0), Vector2(484.0, 44.0), 16, Color(1.0, 0.94, 0.78))
+	_select_prompt_label = _make_clipped_label(Vector2(18.0, 12.0), Vector2(484.0, 44.0), 16, UIPalette.ACCENT_GOLD)
 	_select_prompt_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_select_prompt_panel.add_child(_select_prompt_label)
 
@@ -491,19 +492,18 @@ func _build_heal_config_panel() -> void:
 		"CampHealConfigPanel",
 		Vector2(240.0, 84.0),
 		DETAIL_PANEL_SIZE,
-		BORDER_ACTIVE,
-		PANEL_BG
+		"panel_box"
 	)
 	_heal_config_panel.visible = false
 	_stage_frame.add_child(_heal_config_panel)
 
-	_config_title_label = _make_clipped_label(Vector2(20.0, 14.0), Vector2(720.0, 30.0), 20, Color(1.0, 0.94, 0.74))
+	_config_title_label = _make_clipped_label(Vector2(20.0, 14.0), Vector2(720.0, 30.0), 20, UIPalette.ACCENT_GOLD)
 	_heal_config_panel.add_child(_config_title_label)
 
 	var div1: ColorRect = ColorRect.new()
 	div1.position = Vector2(20.0, 48.0)
 	div1.size = Vector2(720.0, 2.0)
-	div1.color = Color(0.36, 0.42, 0.54, 0.85)
+	div1.color = UIPalette.BORDER_STRONG
 	_heal_config_panel.add_child(div1)
 
 	_config_rows.clear()
@@ -513,9 +513,7 @@ func _build_heal_config_panel() -> void:
 			"ConfigRow_%d" % i,
 			Vector2(20.0, row_y),
 			Vector2(720.0, 34.0),
-			BORDER_NORMAL,
-			ROW_BG_NORMAL,
-			1
+			"panel_box_compact"
 		)
 		row_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 		var row_idx: int = i
@@ -526,11 +524,11 @@ func _build_heal_config_panel() -> void:
 		)
 		_heal_config_panel.add_child(row_panel)
 
-		var name_lbl: Label = _make_clipped_label(Vector2(14.0, 5.0), Vector2(400.0, 24.0), 15, Color(0.92, 0.94, 0.98))
+		var name_lbl: Label = _make_clipped_label(Vector2(14.0, 5.0), Vector2(400.0, 24.0), 15, UIPalette.TEXT_PRIMARY)
 		name_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		row_panel.add_child(name_lbl)
 
-		var val_lbl: Label = _make_clipped_label(Vector2(430.0, 5.0), Vector2(276.0, 24.0), 15, Color(1.0, 0.90, 0.60))
+		var val_lbl: Label = _make_clipped_label(Vector2(430.0, 5.0), Vector2(276.0, 24.0), 15, UIPalette.ACCENT_GOLD)
 		val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		val_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		row_panel.add_child(val_lbl)
@@ -541,7 +539,7 @@ func _build_heal_config_panel() -> void:
 			"val_lbl": val_lbl,
 		})
 
-	_config_footer_label = _make_clipped_label(Vector2(20.0, 410.0), Vector2(720.0, 28.0), 13, Color(0.74, 0.84, 0.96))
+	_config_footer_label = _make_clipped_label(Vector2(20.0, 410.0), Vector2(720.0, 28.0), 13, UIPalette.TEXT_MUTED)
 	_config_footer_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_heal_config_panel.add_child(_config_footer_label)
 
@@ -551,15 +549,14 @@ func _build_status_view_panel() -> void:
 		"CampStatusViewPanel",
 		Vector2(240.0, 84.0),
 		DETAIL_PANEL_SIZE,
-		BORDER_ACTIVE,
-		PANEL_BG
+		"panel_box"
 	)
 	_status_view_panel.visible = false
 	_stage_frame.add_child(_status_view_panel)
 
-	_status_title_label = _make_clipped_label(Vector2(20.0, 12.0), Vector2(720.0, 30.0), 20, Color(1.0, 0.94, 0.74))
-	_status_identity_label = _make_clipped_label(Vector2(20.0, 44.0), Vector2(720.0, 24.0), 14, Color(0.90, 0.94, 0.98))
-	_status_hp_life_label = _make_clipped_label(Vector2(20.0, 70.0), Vector2(720.0, 24.0), 15, Color(0.76, 0.96, 0.82))
+	_status_title_label = _make_clipped_label(Vector2(20.0, 12.0), Vector2(720.0, 30.0), 20, UIPalette.ACCENT_GOLD)
+	_status_identity_label = _make_clipped_label(Vector2(20.0, 44.0), Vector2(720.0, 24.0), 14, UIPalette.TEXT_PRIMARY)
+	_status_hp_life_label = _make_clipped_label(Vector2(20.0, 70.0), Vector2(720.0, 24.0), 15, UIPalette.STATUS_SUCCESS)
 	_status_view_panel.add_child(_status_title_label)
 	_status_view_panel.add_child(_status_identity_label)
 	_status_view_panel.add_child(_status_hp_life_label)
@@ -567,10 +564,10 @@ func _build_status_view_panel() -> void:
 	var div1: ColorRect = ColorRect.new()
 	div1.position = Vector2(20.0, 100.0)
 	div1.size = Vector2(720.0, 2.0)
-	div1.color = Color(0.36, 0.42, 0.54, 0.85)
+	div1.color = UIPalette.BORDER_STRONG
 	_status_view_panel.add_child(div1)
 
-	_status_stats_header_label = _make_clipped_label(Vector2(20.0, 108.0), Vector2(720.0, 22.0), 14, Color(0.68, 0.92, 1.0))
+	_status_stats_header_label = _make_clipped_label(Vector2(20.0, 108.0), Vector2(720.0, 22.0), 14, UIPalette.STATUS_TAG)
 	_status_view_panel.add_child(_status_stats_header_label)
 
 	_status_stat_labels.clear()
@@ -581,7 +578,7 @@ func _build_status_view_panel() -> void:
 			Vector2(20.0 + float(col) * 240.0, 134.0 + float(row) * 26.0),
 			Vector2(230.0, 24.0),
 			14,
-			Color(0.92, 0.95, 0.98)
+			UIPalette.TEXT_PRIMARY
 		)
 		_status_view_panel.add_child(s_lbl)
 		_status_stat_labels.append(s_lbl)
@@ -589,13 +586,13 @@ func _build_status_view_panel() -> void:
 	var div2: ColorRect = ColorRect.new()
 	div2.position = Vector2(20.0, 192.0)
 	div2.size = Vector2(720.0, 2.0)
-	div2.color = Color(0.36, 0.42, 0.54, 0.85)
+	div2.color = UIPalette.BORDER_STRONG
 	_status_view_panel.add_child(div2)
 
-	_status_slots_header_label = _make_clipped_label(Vector2(20.0, 200.0), Vector2(720.0, 22.0), 14, Color(0.80, 0.76, 1.0))
+	_status_slots_header_label = _make_clipped_label(Vector2(20.0, 200.0), Vector2(720.0, 22.0), 14, UIPalette.STATUS_INFO)
 	_status_view_panel.add_child(_status_slots_header_label)
 
-	_status_slots_label = _make_clipped_label(Vector2(20.0, 226.0), Vector2(720.0, 68.0), 13, Color(0.76, 0.90, 1.0))
+	_status_slots_label = _make_clipped_label(Vector2(20.0, 226.0), Vector2(720.0, 68.0), 13, UIPalette.TEXT_PRIMARY)
 	_status_slots_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status_slots_label.max_lines_visible = 3
 	_status_view_panel.add_child(_status_slots_label)
@@ -603,13 +600,13 @@ func _build_status_view_panel() -> void:
 	var div3: ColorRect = ColorRect.new()
 	div3.position = Vector2(20.0, 300.0)
 	div3.size = Vector2(720.0, 2.0)
-	div3.color = Color(0.36, 0.42, 0.54, 0.85)
+	div3.color = UIPalette.BORDER_STRONG
 	_status_view_panel.add_child(div3)
 
-	_status_spells_header_label = _make_clipped_label(Vector2(20.0, 308.0), Vector2(720.0, 22.0), 14, Color(0.96, 0.88, 0.64))
+	_status_spells_header_label = _make_clipped_label(Vector2(20.0, 308.0), Vector2(720.0, 22.0), 14, UIPalette.ACCENT_GOLD)
 	_status_view_panel.add_child(_status_spells_header_label)
 
-	_status_spells_label = _make_clipped_label(Vector2(20.0, 334.0), Vector2(720.0, 104.0), 13, Color(0.90, 0.92, 0.98))
+	_status_spells_label = _make_clipped_label(Vector2(20.0, 334.0), Vector2(720.0, 104.0), 13, UIPalette.TEXT_PRIMARY)
 	_status_spells_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status_spells_label.max_lines_visible = 5
 	_status_view_panel.add_child(_status_spells_label)
@@ -620,19 +617,18 @@ func _build_inventory_panel() -> void:
 		"CampInventoryPanel",
 		Vector2(240.0, 84.0),
 		DETAIL_PANEL_SIZE,
-		BORDER_ACTIVE,
-		PANEL_BG
+		"panel_box"
 	)
 	_inventory_panel.visible = false
 	_stage_frame.add_child(_inventory_panel)
 
-	_inv_title_label = _make_clipped_label(Vector2(20.0, 14.0), Vector2(720.0, 30.0), 20, Color(1.0, 0.94, 0.74))
+	_inv_title_label = _make_clipped_label(Vector2(20.0, 14.0), Vector2(720.0, 30.0), 20, UIPalette.ACCENT_GOLD)
 	_inventory_panel.add_child(_inv_title_label)
 
 	var inv_div: ColorRect = ColorRect.new()
 	inv_div.position = Vector2(20.0, 48.0)
 	inv_div.size = Vector2(720.0, 2.0)
-	inv_div.color = Color(0.36, 0.42, 0.54, 0.85)
+	inv_div.color = UIPalette.BORDER_STRONG
 	_inventory_panel.add_child(inv_div)
 
 	_inv_rows.clear()
@@ -642,9 +638,7 @@ func _build_inventory_panel() -> void:
 			"InvRow_%d" % i,
 			Vector2(20.0, row_y),
 			Vector2(720.0, 36.0),
-			BORDER_NORMAL,
-			ROW_BG_NORMAL,
-			1
+			"panel_box_compact"
 		)
 		row_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 		var vis_idx: int = i
@@ -657,11 +651,11 @@ func _build_inventory_panel() -> void:
 		)
 		_inventory_panel.add_child(row_panel)
 
-		var name_lbl: Label = _make_clipped_label(Vector2(14.0, 6.0), Vector2(460.0, 24.0), 15, Color(0.92, 0.94, 0.98))
+		var name_lbl: Label = _make_clipped_label(Vector2(14.0, 6.0), Vector2(460.0, 24.0), 15, UIPalette.TEXT_PRIMARY)
 		name_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		row_panel.add_child(name_lbl)
 
-		var meta_lbl: Label = _make_clipped_label(Vector2(484.0, 6.0), Vector2(222.0, 24.0), 14, Color(0.76, 0.88, 0.98))
+		var meta_lbl: Label = _make_clipped_label(Vector2(484.0, 6.0), Vector2(222.0, 24.0), 14, UIPalette.TEXT_MUTED)
 		meta_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		meta_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		row_panel.add_child(meta_lbl)
@@ -672,13 +666,13 @@ func _build_inventory_panel() -> void:
 			"meta_lbl": meta_lbl,
 		})
 
-	_inv_empty_label = _make_clipped_label(Vector2(20.0, 180.0), Vector2(720.0, 40.0), 16, Color(0.70, 0.75, 0.84))
+	_inv_empty_label = _make_clipped_label(Vector2(20.0, 180.0), Vector2(720.0, 40.0), 16, UIPalette.TEXT_MUTED)
 	_inv_empty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_inv_empty_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_inv_empty_label.visible = false
 	_inventory_panel.add_child(_inv_empty_label)
 
-	_inv_footer_label = _make_clipped_label(Vector2(20.0, 392.0), Vector2(720.0, 46.0), 13, Color(0.78, 0.86, 0.96))
+	_inv_footer_label = _make_clipped_label(Vector2(20.0, 392.0), Vector2(720.0, 46.0), 13, UIPalette.TEXT_MUTED)
 	_inv_footer_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_inv_footer_label.max_lines_visible = 2
 	_inventory_panel.add_child(_inv_footer_label)
@@ -841,7 +835,7 @@ func _execute_auto_heal() -> void:
 	party_manager.party_updated.emit()
 	_refresh_all()
 	if message_log != null:
-		message_log.add_message(msg, Color(0.65, 0.94, 0.72))
+		message_log.add_message(msg, UIPalette.STATUS_SUCCESS)
 	if _modal_popup != null:
 		_modal_popup.show_notice(msg)
 
@@ -942,6 +936,7 @@ func _refresh_top_bar() -> void:
 
 
 func _refresh_left_menu_styles() -> void:
+	var reg: AssetRegistry = _get_asset_registry()
 	var keys: Array[String] = [
 		"UI_CAMP_MENU_AUTO_HEAL",
 		"UI_CAMP_MENU_HEAL_CONFIG",
@@ -954,7 +949,9 @@ func _refresh_left_menu_styles() -> void:
 			_left_menu_buttons[i],
 			LocalizationManager.t(keys[i]),
 			i == _selected_menu_idx,
-			false
+			false,
+			null,
+			reg
 		)
 
 
@@ -1008,21 +1005,19 @@ func _refresh_heal_config_view() -> void:
 			name_lbl.text = prefix + LocalizationManager.t("UI_CAMP_CONFIG_RESERVE_TIER", {"tier": tier})
 			val_lbl.text = "< %d >" % res_val
 
-		panel.add_theme_stylebox_override(
-			"panel",
-			_make_style(
-				BORDER_ACTIVE if is_sel else BORDER_NORMAL,
-				ROW_BG_SELECTED if is_sel else ROW_BG_NORMAL,
-				2 if is_sel else 1
-			)
+		MenuStyleHelper.apply_item_style(
+			panel,
+			MenuStyleHelper.ItemState.FOCUSED if is_sel else MenuStyleHelper.ItemState.NORMAL,
+			null,
+			_get_asset_registry()
 		)
 		name_lbl.add_theme_color_override(
 			"font_color",
-			Color(1.0, 0.94, 0.72) if is_sel else Color(0.90, 0.92, 0.96)
+			UIPalette.BG_DIM if is_sel else UIPalette.TEXT_PRIMARY
 		)
 		val_lbl.add_theme_color_override(
 			"font_color",
-			Color(1.0, 0.92, 0.48) if is_sel else Color(0.76, 0.86, 0.96)
+			UIPalette.BG_DIM if is_sel else UIPalette.ACCENT_GOLD
 		)
 
 
@@ -1147,20 +1142,19 @@ func _refresh_inventory_view() -> void:
 		var meta_lbl: Label = row["meta_lbl"] as Label
 		if camp_usable:
 			meta_lbl.text = LocalizationManager.t("UI_CAMP_INV_USABLE_TAG")
-			meta_lbl.add_theme_color_override("font_color", Color(0.56, 0.96, 0.68))
+			meta_lbl.add_theme_color_override("font_color", UIPalette.BG_DIM if is_sel else UIPalette.STATUS_SUCCESS)
 		else:
 			var item_id: String = String(inst.get("item_id", ""))
 			var cat: String = String(db.get_item(item_id).get("category", "")) if (db != null and db.is_loaded() and db.has_item(item_id)) else ""
 			meta_lbl.text = LocalizationManager.t("UI_ITEM_CAT_%s" % cat.to_upper()) if not cat.is_empty() else ""
-			meta_lbl.add_theme_color_override("font_color", Color(0.68, 0.74, 0.84))
+			meta_lbl.add_theme_color_override("font_color", UIPalette.BG_DIM if is_sel else UIPalette.TEXT_MUTED)
 
-		pnl.add_theme_stylebox_override(
-			"panel",
-			_make_style(
-				BORDER_ACTIVE if is_sel else BORDER_NORMAL,
-				ROW_BG_SELECTED if is_sel else ROW_BG_NORMAL,
-				2 if is_sel else 1
-			)
+		(row["name_lbl"] as Label).add_theme_color_override("font_color", UIPalette.BG_DIM if is_sel else UIPalette.TEXT_PRIMARY)
+		MenuStyleHelper.apply_item_style(
+			pnl,
+			MenuStyleHelper.ItemState.FOCUSED if is_sel else MenuStyleHelper.ItemState.NORMAL,
+			null,
+			_get_asset_registry()
 		)
 
 	var sel_inst: Dictionary = inv_items[_selected_inv_idx]
@@ -1226,7 +1220,7 @@ func _execute_camp_inventory_item() -> void:
 
 	_set_screen_state(ScreenState.CAMP_INVENTORY)
 	if message_log != null:
-		message_log.add_message(msg, Color(0.65, 0.94, 0.72))
+		message_log.add_message(msg, UIPalette.STATUS_SUCCESS)
 	if _modal_popup != null:
 		_modal_popup.show_notice(msg)
 
@@ -1315,13 +1309,15 @@ func _resolve_school_name(school_id: String, db: DataDB) -> String:
 	return school_id.to_upper()
 
 
+func _get_asset_registry() -> AssetRegistry:
+	return game_state.asset_registry if game_state != null else null
+
+
 func _make_fixed_panel(
 	panel_name: String,
 	pos: Vector2,
 	sz: Vector2,
-	border_color: Color,
-	bg_color: Color,
-	border_w: int = 2
+	asset_key: String = "panel_box"
 ) -> Panel:
 	var p: Panel = Panel.new()
 	p.name = panel_name
@@ -1329,7 +1325,7 @@ func _make_fixed_panel(
 	p.custom_minimum_size = sz
 	p.size = sz
 	p.clip_contents = true
-	p.add_theme_stylebox_override("panel", _make_style(border_color, bg_color, border_w))
+	p.add_theme_stylebox_override("panel", UIStyleKit.get_panel_style(asset_key, "", _get_asset_registry()))
 	return p
 
 
@@ -1343,18 +1339,3 @@ func _make_clipped_label(pos: Vector2, sz: Vector2, font_size: int, font_color: 
 	lbl.add_theme_font_size_override("font_size", font_size)
 	lbl.add_theme_color_override("font_color", font_color)
 	return lbl
-
-
-func _make_style(border_color: Color, bg_color: Color, border_w: int = 2) -> StyleBoxFlat:
-	var style: StyleBoxFlat = StyleBoxFlat.new()
-	style.bg_color = bg_color
-	style.border_color = border_color
-	style.border_width_left = border_w
-	style.border_width_top = border_w
-	style.border_width_right = border_w
-	style.border_width_bottom = border_w
-	style.corner_radius_top_left = 4
-	style.corner_radius_top_right = 4
-	style.corner_radius_bottom_left = 4
-	style.corner_radius_bottom_right = 4
-	return style
