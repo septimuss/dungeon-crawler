@@ -5,7 +5,7 @@ extends Control
 ## - SPEC-09.6.1 공용 컴포넌트(PartyBarUI, StandingPortraitUI, MenuStyleHelper, ModalPopup) 100% 재사용
 ## - 통일 조작계: W/S(메뉴·항목), A/D(파티원·수치 증감), Enter(확정), Space(뒤로/닫기)
 ## - GameState.is_transitioning 및 DialogUI/ModalPopup 활성 중 모든 입력 차단
-## - 메뉴 4종: [자동 회복], [자동 회복 설정], [상태 / 스펠], [닫기]
+## - 메뉴 6종: [자동 회복], [자동 회복 설정], [상태], [스펠], [인벤토리], [닫기] (SPEC-19 분리)
 
 enum ScreenState {
 	CAMP_MAIN,
@@ -14,11 +14,13 @@ enum ScreenState {
 	CAMP_STATUS_VIEW,
 	CAMP_INVENTORY,
 	CAMP_INVENTORY_TARGET,
+	CAMP_SPELL_SELECT,
+	CAMP_SPELL_VIEW,
 }
 
 const STAGE_SIZE: Vector2 = Vector2(1280.0, 720.0)
 const LOCATION_BOX_SIZE: Vector2 = Vector2(280.0, 44.0)
-const LEFT_MENU_SIZE: Vector2 = Vector2(260.0, 318.0)
+const LEFT_MENU_SIZE: Vector2 = Vector2(260.0, 360.0)
 const LEFT_MENU_ROW_HEIGHT: float = 48.0
 const DETAIL_PANEL_SIZE: Vector2 = Vector2(760.0, 450.0)
 const SELECT_PROMPT_SIZE: Vector2 = Vector2(520.0, 68.0)
@@ -43,6 +45,7 @@ const BORDER_ACTIVE: Color = UIPalette.ACCENT_GOLD
 @export var party_manager: PartyManager
 @export var dialog_ui: DialogUI
 @export var message_log: MessageLogUI
+@export var audio_manager: AudioManager
 
 var _camp_auto_heal_system: CampAutoHealSystem = CampAutoHealSystem.new()
 var _growth_system: GrowthSystem = GrowthSystem.new()
@@ -60,6 +63,8 @@ var _selected_inv_idx: int = 0
 var _inv_scroll_offset: int = 0
 var _last_auto_heal_result: Dictionary = {}
 var _last_camp_item_result: Dictionary = {}
+var _last_spell_cast_result: Dictionary = {}
+var _spell_panel_reset_pending: bool = false
 
 # 고정 1280x720 프레임 및 공용 위젯
 var _scrim_rect: ColorRect
@@ -83,6 +88,7 @@ var _config_title_label: Label
 var _config_rows: Array[Dictionary] = []
 
 var _status_panel_ui: StatusPanelUI
+var _spell_detail_panel: SpellDetailPanelUI
 
 var _inventory_panel: Panel
 var _inv_title_label: Label
@@ -162,6 +168,10 @@ func _input(event: InputEvent) -> void:
 			_handle_inventory_key(code)
 		ScreenState.CAMP_INVENTORY_TARGET:
 			_handle_inventory_target_key(code)
+		ScreenState.CAMP_SPELL_SELECT:
+			_handle_spell_select_key(code)
+		ScreenState.CAMP_SPELL_VIEW:
+			_handle_spell_view_key(code)
 
 	# 캠프 열림 동안 탐험 이동(WASD)/상호작용(E/Space)/오토맵(M)/캠프(C)/STATUS·상세 단축키(Q/I/Tab) 유출 완전 차단
 	if code in [
@@ -249,6 +259,18 @@ func get_status_view_panel() -> Panel:
 
 func get_status_panel_ui() -> StatusPanelUI:
 	return _status_panel_ui
+
+
+func get_spell_detail_panel_ui() -> SpellDetailPanelUI:
+	return _spell_detail_panel
+
+
+func get_spell_view_text() -> String:
+	return _spell_detail_panel.get_visible_text() if _spell_detail_panel != null else ""
+
+
+func get_last_spell_cast_result() -> Dictionary:
+	return _last_spell_cast_result.duplicate(true)
 
 
 func get_top_nav_hint_text() -> String:
@@ -418,13 +440,14 @@ func _build_layout() -> void:
 	_gold_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_gold_panel.add_child(_gold_label)
 
-	# 3. 좌측 고정 캠프 메뉴 패널 (5종 고정 버튼)
+	# 3. 좌측 고정 캠프 메뉴 패널 (6종 고정 버튼: SPEC-19 상태/스펠 분리)
 	_build_left_menu_panel()
 
 	# 4. 세부 작업 패널들 (스탠딩 상위 반투명 레이어)
 	_build_select_prompt_panel()
 	_build_heal_config_panel()
 	_build_status_view_panel()
+	_build_spell_view_panel()
 	_build_inventory_panel()
 
 	# 5. 공용 하단 6인 고정 파티 바 (1240 x 124)
@@ -448,10 +471,10 @@ func _build_left_menu_panel() -> void:
 	_stage_frame.add_child(_left_menu_panel)
 
 	_left_menu_buttons.clear()
-	for i: int in range(5):
+	for i: int in range(6):
 		var btn: Button = Button.new()
 		btn.name = "CampMenuRow_%d" % i
-		btn.position = Vector2(12.0, 16.0 + float(i) * (LEFT_MENU_ROW_HEIGHT + 10.0))
+		btn.position = Vector2(12.0, 16.0 + float(i) * (LEFT_MENU_ROW_HEIGHT + 8.0))
 		btn.custom_minimum_size = Vector2(236.0, LEFT_MENU_ROW_HEIGHT)
 		btn.size = Vector2(236.0, LEFT_MENU_ROW_HEIGHT)
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -551,6 +574,21 @@ func _build_status_view_panel() -> void:
 	_stage_frame.add_child(_status_panel_ui)
 	_status_panel_ui.setup(_get_asset_registry())
 	_status_panel_ui.page_changed.connect(func(_new_page: int) -> void: _refresh_top_nav_hint())
+
+
+func _build_spell_view_panel() -> void:
+	# SPEC-19: TownUI와 100% 공용 스펠 상세·사용 패널 (810 x 490, (242, 66), alpha = 0.91, 캠프 컨텍스트)
+	_spell_detail_panel = SpellDetailPanelUI.new()
+	_spell_detail_panel.name = "CampSpellDetailPanelUI"
+	_spell_detail_panel.position = SpellDetailPanelUI.PANEL_POS
+	_spell_detail_panel.visible = false
+	_stage_frame.add_child(_spell_detail_panel)
+	_spell_detail_panel.setup(SpellDetailPanelUI.Context.CAMP, _get_asset_registry())
+	_spell_detail_panel.sub_state_changed.connect(_on_spell_detail_sub_state_changed)
+	_spell_detail_panel.party_switch_requested.connect(_on_spell_detail_party_switch)
+	_spell_detail_panel.target_cursor_changed.connect(_on_spell_detail_target_changed)
+	_spell_detail_panel.spell_cast_completed.connect(_on_spell_detail_cast_completed)
+	_spell_detail_panel.closed.connect(_on_spell_detail_closed)
 
 
 func _build_inventory_panel() -> void:
@@ -673,10 +711,13 @@ func _activate_selected_menu() -> void:
 			_ensure_valid_party_slot()
 			_set_screen_state(ScreenState.CAMP_STATUS_SELECT)
 		3:
+			_ensure_valid_party_slot()
+			_set_screen_state(ScreenState.CAMP_SPELL_SELECT)
+		4:
 			_selected_inv_idx = 0
 			_inv_scroll_offset = 0
 			_set_screen_state(ScreenState.CAMP_INVENTORY)
-		4:
+		5:
 			close_camp()
 
 
@@ -757,10 +798,131 @@ func _handle_inventory_target_key(code: int) -> void:
 			_set_screen_state(ScreenState.CAMP_INVENTORY)
 
 
+func _handle_spell_select_key(code: int) -> void:
+	match code:
+		KEY_A, KEY_LEFT, KEY_W, KEY_UP:
+			_move_party_cursor(-1)
+		KEY_D, KEY_RIGHT, KEY_S, KEY_DOWN:
+			_move_party_cursor(1)
+		KEY_ENTER, KEY_KP_ENTER:
+			if _get_focused_party_member() != null:
+				_set_screen_state(ScreenState.CAMP_SPELL_VIEW)
+		KEY_SPACE, KEY_ESCAPE:
+			_set_screen_state(ScreenState.CAMP_MAIN)
+
+
+func _handle_spell_view_key(code: int) -> void:
+	if _spell_detail_panel != null:
+		_spell_detail_panel.handle_key_code(code)
+
+
+func _on_spell_detail_sub_state_changed(_new_state: int) -> void:
+	if _is_open and _screen_state == ScreenState.CAMP_SPELL_VIEW:
+		_refresh_top_nav_hint()
+		_refresh_party_bar()
+
+
+func _on_spell_detail_party_switch(delta: int) -> void:
+	if not _is_open or _screen_state != ScreenState.CAMP_SPELL_VIEW:
+		return
+	_move_party_cursor(delta)
+	_spell_panel_reset_pending = true
+	_refresh_spell_view()
+
+
+func _on_spell_detail_target_changed(_target_slot: int) -> void:
+	if _is_open and _screen_state == ScreenState.CAMP_SPELL_VIEW:
+		_refresh_party_bar()
+
+
+func _on_spell_detail_cast_completed(result: Dictionary, caster: CharacterData, targets: Array[CharacterData]) -> void:
+	_last_spell_cast_result = result.duplicate(true)
+	var db: DataDB = _get_data_db()
+	var sp_id: String = String(result.get("spell_id", ""))
+	var sp_name: String = sp_id
+	if db != null and db.is_loaded() and not sp_id.is_empty():
+		var sp_def: Dictionary = db.get_spell(sp_id)
+		var nk: String = String(sp_def.get("name_key", ""))
+		if not nk.is_empty():
+			sp_name = LocalizationManager.t(nk)
+
+	if bool(result.get("success", false)):
+		var am: AudioManager = _resolve_audio_manager()
+		if am != null:
+			var cast_sfx: String = String(result.get("cast_sfx_id", "")).strip_edges()
+			var hit_sfx: String = String(result.get("hit_sfx_id", "")).strip_edges()
+			if not cast_sfx.is_empty():
+				am.play_sfx(cast_sfx)
+			elif not hit_sfx.is_empty():
+				am.play_sfx(hit_sfx)
+			elif int(result.get("total_healed", 0)) > 0:
+				am.play_sfx("sfx_heal_hit")
+
+		var msg: String = _format_spell_cast_message(result, caster, targets, sp_name)
+		if message_log != null:
+			message_log.add_message(msg, UIPalette.STATUS_SUCCESS)
+		if party_manager != null:
+			party_manager.party_updated.emit()
+		_refresh_party_bar()
+	else:
+		var fail_msg: String = LocalizationManager.t("UI_SPELL_CAST_FAIL", {"spell": sp_name})
+		if message_log != null:
+			message_log.add_message(fail_msg, UIPalette.STATUS_DANGER)
+
+
+func _on_spell_detail_closed() -> void:
+	if _is_open and _screen_state == ScreenState.CAMP_SPELL_VIEW:
+		_set_screen_state(ScreenState.CAMP_SPELL_SELECT)
+
+
+func _format_spell_cast_message(
+	result: Dictionary,
+	caster: CharacterData,
+	targets: Array[CharacterData],
+	sp_name: String
+) -> String:
+	var caster_name: String = caster.display_name if caster != null else ""
+	var tgt_name: String = targets[0].display_name if (not targets.is_empty() and targets[0] != null) else ""
+	var eff: String = String(result.get("effect_type", ""))
+	if eff == "revive" and int(result.get("revived_count", 0)) > 0:
+		return LocalizationManager.t("UI_SPELL_CAST_REVIVE", {
+			"caster": caster_name,
+			"spell": sp_name,
+			"target": tgt_name,
+		})
+	if eff == "status_cure":
+		return LocalizationManager.t("UI_SPELL_CAST_CURE", {
+			"caster": caster_name,
+			"spell": sp_name,
+			"target": tgt_name,
+		})
+	if eff == "hp_heal":
+		var healed: int = int(result.get("total_healed", 0))
+		if targets.size() > 1:
+			return LocalizationManager.t("UI_SPELL_CAST_HEAL_ALL", {
+				"caster": caster_name,
+				"spell": sp_name,
+				"heal": healed,
+			})
+		return LocalizationManager.t("UI_SPELL_CAST_HEAL_SINGLE", {
+			"caster": caster_name,
+			"spell": sp_name,
+			"target": tgt_name,
+			"heal": healed,
+		})
+	return LocalizationManager.t("UI_SPELL_CAST_GENERIC", {
+		"caster": caster_name,
+		"spell": sp_name,
+	})
+
+
 func _on_party_slot_hovered(slot_index: int) -> void:
 	if not _is_open or _is_modal_open() or party_manager == null:
 		return
-	if _screen_state != ScreenState.CAMP_STATUS_SELECT and _screen_state != ScreenState.CAMP_INVENTORY_TARGET:
+	if _screen_state == ScreenState.CAMP_SPELL_VIEW and _spell_detail_panel != null and _spell_detail_panel.get_sub_state() == SpellDetailPanelUI.SubState.TARGET_SELECT:
+		_spell_detail_panel.select_target_slot(slot_index, false)
+		return
+	if not (_screen_state in [ScreenState.CAMP_STATUS_SELECT, ScreenState.CAMP_SPELL_SELECT, ScreenState.CAMP_INVENTORY_TARGET]):
 		return
 	if party_manager.get_member_at(slot_index) != null:
 		_selected_party_idx = slot_index
@@ -781,6 +943,18 @@ func _on_party_slot_clicked(slot_index: int) -> void:
 		_refresh_standing_panel()
 		_refresh_party_bar()
 		_refresh_status_view()
+	elif _screen_state == ScreenState.CAMP_SPELL_SELECT:
+		_selected_party_idx = slot_index
+		_set_screen_state(ScreenState.CAMP_SPELL_VIEW)
+	elif _screen_state == ScreenState.CAMP_SPELL_VIEW and _spell_detail_panel != null:
+		if _spell_detail_panel.get_sub_state() == SpellDetailPanelUI.SubState.TARGET_SELECT:
+			_spell_detail_panel.select_target_slot(slot_index, true)
+		elif _spell_detail_panel.get_sub_state() == SpellDetailPanelUI.SubState.TIER_SELECT:
+			_selected_party_idx = slot_index
+			_spell_panel_reset_pending = true
+			_refresh_standing_panel()
+			_refresh_party_bar()
+			_refresh_spell_view()
 	elif _screen_state == ScreenState.CAMP_INVENTORY_TARGET:
 		_selected_party_idx = slot_index
 		_execute_camp_inventory_item()
@@ -853,16 +1027,26 @@ func _set_screen_state(new_state: ScreenState) -> void:
 	_screen_state = new_state
 	var detail_open: bool = _equip_detail_panel != null and _equip_detail_panel.is_open()
 	_left_menu_panel.visible = (_screen_state == ScreenState.CAMP_MAIN)
-	_select_prompt_panel.visible = (_screen_state in [ScreenState.CAMP_STATUS_SELECT, ScreenState.CAMP_INVENTORY_TARGET])
+	_select_prompt_panel.visible = (_screen_state in [ScreenState.CAMP_STATUS_SELECT, ScreenState.CAMP_SPELL_SELECT, ScreenState.CAMP_INVENTORY_TARGET])
 	_heal_config_panel.visible = (_screen_state == ScreenState.CAMP_HEAL_CONFIG)
 	_status_panel_ui.visible = (_screen_state == ScreenState.CAMP_STATUS_VIEW)
+	if _spell_detail_panel != null:
+		_spell_detail_panel.visible = (_screen_state == ScreenState.CAMP_SPELL_VIEW)
 	_inventory_panel.visible = (_screen_state == ScreenState.CAMP_INVENTORY) and not detail_open
 	_standing_ui.visible = (
-		_screen_state in [ScreenState.CAMP_STATUS_SELECT, ScreenState.CAMP_STATUS_VIEW, ScreenState.CAMP_INVENTORY_TARGET]
+		_screen_state in [
+			ScreenState.CAMP_STATUS_SELECT,
+			ScreenState.CAMP_STATUS_VIEW,
+			ScreenState.CAMP_SPELL_SELECT,
+			ScreenState.CAMP_SPELL_VIEW,
+			ScreenState.CAMP_INVENTORY_TARGET,
+		]
 		or detail_open
 	)
 	if _screen_state == ScreenState.CAMP_STATUS_VIEW and prev_state != ScreenState.CAMP_STATUS_VIEW and _status_panel_ui != null:
 		_status_panel_ui.reset_view_state()
+	if _screen_state == ScreenState.CAMP_SPELL_VIEW and prev_state != ScreenState.CAMP_SPELL_VIEW:
+		_spell_panel_reset_pending = true
 	_refresh_all()
 
 
@@ -875,12 +1059,16 @@ func _refresh_all() -> void:
 	_refresh_party_bar()
 	if _screen_state == ScreenState.CAMP_STATUS_SELECT:
 		_select_prompt_label.text = LocalizationManager.t("UI_CAMP_SELECT_PROMPT")
+	elif _screen_state == ScreenState.CAMP_SPELL_SELECT:
+		_select_prompt_label.text = LocalizationManager.t("UI_CAMP_SPELL_SELECT_PROMPT")
 	elif _screen_state == ScreenState.CAMP_INVENTORY_TARGET:
 		_select_prompt_label.text = LocalizationManager.t("UI_CAMP_INV_TARGET_PROMPT")
 	elif _screen_state == ScreenState.CAMP_HEAL_CONFIG:
 		_refresh_heal_config_view()
 	elif _screen_state == ScreenState.CAMP_STATUS_VIEW:
 		_refresh_status_view()
+	elif _screen_state == ScreenState.CAMP_SPELL_VIEW:
+		_refresh_spell_view()
 	elif _screen_state == ScreenState.CAMP_INVENTORY:
 		_refresh_inventory_view()
 
@@ -916,11 +1104,19 @@ func _refresh_top_nav_hint() -> void:
 	match _screen_state:
 		ScreenState.CAMP_HEAL_CONFIG:
 			_hint_label.text = LocalizationManager.t("UI_CAMP_HINT_CONFIG")
-		ScreenState.CAMP_STATUS_SELECT:
+		ScreenState.CAMP_STATUS_SELECT, ScreenState.CAMP_SPELL_SELECT:
 			_hint_label.text = LocalizationManager.t("UI_CAMP_HINT_STATUS_SELECT")
 		ScreenState.CAMP_STATUS_VIEW:
 			var on_p2: bool = _status_panel_ui != null and _status_panel_ui.get_current_page() == StatusPanelUI.Page.MATRIX
 			_hint_label.text = LocalizationManager.t("UI_NAV_STATUS_P2" if on_p2 else "UI_NAV_STATUS_P1")
+		ScreenState.CAMP_SPELL_VIEW:
+			var sub_st: int = _spell_detail_panel.get_sub_state() if _spell_detail_panel != null else SpellDetailPanelUI.SubState.TIER_SELECT
+			if sub_st == SpellDetailPanelUI.SubState.TARGET_SELECT:
+				_hint_label.text = LocalizationManager.t("UI_NAV_SPELL_TARGET")
+			elif sub_st == SpellDetailPanelUI.SubState.SPELL_SELECT:
+				_hint_label.text = LocalizationManager.t("UI_NAV_SPELL_LIST")
+			else:
+				_hint_label.text = LocalizationManager.t("UI_NAV_SPELL_TIER")
 		ScreenState.CAMP_INVENTORY:
 			if _is_selected_inv_equipment():
 				_hint_label.text = LocalizationManager.t("UI_NAV_CAMP_INV_EQUIP")
@@ -937,7 +1133,8 @@ func _refresh_left_menu_styles() -> void:
 	var keys: Array[String] = [
 		"UI_CAMP_MENU_AUTO_HEAL",
 		"UI_CAMP_MENU_HEAL_CONFIG",
-		"UI_CAMP_MENU_STATUS_SPELLS",
+		"UI_CAMP_MENU_STATUS",
+		"UI_CAMP_MENU_SPELLS",
 		"UI_CAMP_MENU_INVENTORY",
 		"UI_CAMP_MENU_CLOSE",
 	]
@@ -965,10 +1162,25 @@ func _refresh_party_bar() -> void:
 		return
 	_ensure_valid_party_slot()
 	var highlight_slot: int = -1
-	if _screen_state in [ScreenState.CAMP_STATUS_SELECT, ScreenState.CAMP_STATUS_VIEW, ScreenState.CAMP_INVENTORY_TARGET]:
+	var border_col: Color = PartyBarUI.BORDER_ACTIVE
+	var in_spell_target: bool = (
+		_screen_state == ScreenState.CAMP_SPELL_VIEW
+		and _spell_detail_panel != null
+		and _spell_detail_panel.get_sub_state() == SpellDetailPanelUI.SubState.TARGET_SELECT
+	)
+	if in_spell_target:
+		highlight_slot = _spell_detail_panel.get_selected_target_slot()
+		border_col = PartyBarUI.BORDER_HEAL
+	elif _screen_state in [
+		ScreenState.CAMP_STATUS_SELECT,
+		ScreenState.CAMP_STATUS_VIEW,
+		ScreenState.CAMP_SPELL_SELECT,
+		ScreenState.CAMP_SPELL_VIEW,
+		ScreenState.CAMP_INVENTORY_TARGET,
+	]:
 		highlight_slot = _selected_party_idx
 	_party_bar_ui.setup(game_state.asset_registry if game_state != null else null)
-	_party_bar_ui.refresh_slots(party_manager.get_slots(), highlight_slot, PartyBarUI.BORDER_ACTIVE)
+	_party_bar_ui.refresh_slots(party_manager.get_slots(), highlight_slot, border_col)
 
 
 func _refresh_heal_config_view() -> void:
@@ -1025,6 +1237,20 @@ func _refresh_status_view() -> void:
 		return
 	_status_panel_ui.setup(_get_asset_registry())
 	_status_panel_ui.set_character(ch, _get_data_db(), _equipment_system, _skill_engine, _spell_system)
+
+
+func _refresh_spell_view() -> void:
+	if _spell_detail_panel == null or party_manager == null:
+		return
+	var ch: CharacterData = _get_focused_party_member()
+	if ch == null:
+		return
+	var should_reset: bool = _spell_panel_reset_pending
+	_spell_panel_reset_pending = false
+	_spell_detail_panel.setup(SpellDetailPanelUI.Context.CAMP, _get_asset_registry())
+	_spell_detail_panel.set_character(ch, _get_data_db(), party_manager.get_slots(), _spell_system, should_reset)
+	_refresh_top_nav_hint()
+	_refresh_party_bar()
 
 
 func _refresh_inventory_view() -> void:
@@ -1316,6 +1542,19 @@ func _resolve_school_name(school_id: String, db: DataDB) -> String:
 
 func _get_asset_registry() -> AssetRegistry:
 	return game_state.asset_registry if game_state != null else null
+
+
+func _resolve_audio_manager() -> AudioManager:
+	if audio_manager != null:
+		return audio_manager
+	var p: Node = get_parent()
+	if p != null:
+		var grand: Node = p.get_parent()
+		if grand != null:
+			var found: Node = grand.get_node_or_null("AudioManager")
+			if found is AudioManager:
+				return found as AudioManager
+	return null
 
 
 func _make_fixed_panel(

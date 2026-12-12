@@ -479,3 +479,23 @@ UI_EQUIP_DETAIL_EXTRA_EFFECT,사용 효과 / 부여 스킬,Use Effect / Granted 
 UI_EQUIP_DETAIL_USE_SPELL,사용: {spell},Use: {spell}
 UI_EQUIP_DETAIL_GRANT_SKILL,스킬: {skills},Skill: {skills}
 UI_STATUS_COL_INFLICT_SINGLE,부여,Inflict
+UI_NAV_SPELL_TIER,W/S/A/D: 티어 선택 | Q/E: 파티원 | Enter: 주문 목록 | Space: 뒤로,W/S/A/D: Select Tier | Q/E: Member | Enter: Spells | Space: Back
+UI_NAV_SPELL_LIST,W/S: 주문 선택 | Enter: 사용 | Space: 티어 목록,W/S: Select Spell | Enter: Cast | Space: Tiers
+UI_NAV_SPELL_TARGET,A/D: 대상 선택 | Enter: 시전 | Space: 취소,A/D: Target | Enter: Cast | Space: Cancel
+UI_SPELL_HEADER_TITLE,{name} — 스펠,{name} — Spells
+UI_SPELL_CTX_TOWN,거점,Town
+UI_SPELL_CTX_CAMP,캠프,Camp
+UI_SPELL_TAG_TOWN_CAMP,거점·캠프,Town · Camp
+UI_SPELL_TAG_CAMP_ONLY,캠프 전용,Camp Only
+UI_SPELL_TAG_TOWN_ONLY,거점 전용,Town Only
+UI_SPELL_TAG_COMBAT_ONLY,전투 전용,Combat Only
+UI_SPELL_TIER_EMPTY,습득한 주문이 없습니다.,No spells learned.
+UI_SPELL_CAST_HEAL_SINGLE,{caster}의 {spell}! {target}의 HP를 {heal} 회복했습니다.,{caster} cast {spell}! Restored {heal} HP to {target}.
+UI_SPELL_CAST_HEAL_ALL,{caster}의 {spell}! 파티원 전원의 HP를 총 {heal} 회복했습니다.,{caster} cast {spell}! Restored {heal} total HP to the party.
+UI_SPELL_CAST_REVIVE,{caster}의 {spell}! {target}이(가) 부활했습니다 (HP {hp}).,{caster} cast {spell}! {target} was revived (HP {hp}).
+UI_SPELL_CAST_CURE,{caster}의 {spell}! {target}의 상태이상을 치유했습니다.,{caster} cast {spell}! Cured {target}'s status ailments.
+UI_SPELL_CAST_GENERIC,{caster}이(가) {spell}을(를) 시전했습니다.,{caster} cast {spell}.
+UI_SPELL_CAST_FAIL,{spell}을(를) 사용할 수 없습니다.,Cannot cast {spell}.
+UI_CAMP_MENU_STATUS,상태,Status
+UI_CAMP_MENU_SPELLS,스펠,Spells
+UI_CAMP_SPELL_SELECT_PROMPT,스펠을 확인·사용할 파티원을 선택하세요.,Select a party member to inspect or cast spells.

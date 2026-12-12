@@ -13,6 +13,8 @@
       "usable_in": [
         "combat"
       ],
+      "usable_in_camp": false,
+      "usable_in_town": false,
       "target_scope": "single_enemy",
       "priority_tier": "NORMAL",
       "forgets_on_use": false,
@@ -34,6 +36,8 @@
       "usable_in": [
         "combat"
       ],
+      "usable_in_camp": false,
+      "usable_in_town": false,
       "target_scope": "single_enemy",
       "priority_tier": "NORMAL",
       "forgets_on_use": false,
@@ -57,6 +61,8 @@
       "usable_in": [
         "combat"
       ],
+      "usable_in_camp": false,
+      "usable_in_town": false,
       "target_scope": "single_ally",
       "priority_tier": "BARRIER",
       "forgets_on_use": false,
@@ -80,6 +86,8 @@
       "usable_in": [
         "combat"
       ],
+      "usable_in_camp": false,
+      "usable_in_town": false,
       "target_scope": "single_enemy",
       "priority_tier": "NORMAL",
       "forgets_on_use": false,
@@ -102,6 +110,8 @@
       "usable_in": [
         "combat"
       ],
+      "usable_in_camp": false,
+      "usable_in_town": false,
       "target_scope": "self",
       "priority_tier": "NORMAL",
       "forgets_on_use": false,
@@ -124,6 +134,8 @@
       "usable_in": [
         "combat"
       ],
+      "usable_in_camp": true,
+      "usable_in_town": false,
       "target_scope": "self",
       "priority_tier": "QUICK",
       "forgets_on_use": false,
@@ -146,6 +158,8 @@
       "usable_in": [
         "combat"
       ],
+      "usable_in_camp": false,
+      "usable_in_town": false,
       "target_scope": "all_enemies",
       "priority_tier": "SLOW",
       "forgets_on_use": true,
@@ -169,6 +183,8 @@
         "combat",
         "camp"
       ],
+      "usable_in_camp": true,
+      "usable_in_town": true,
       "target_scope": "single_ally",
       "priority_tier": "NORMAL",
       "forgets_on_use": false,
@@ -189,6 +205,8 @@
       "usable_in": [
         "combat"
       ],
+      "usable_in_camp": false,
+      "usable_in_town": false,
       "target_scope": "single_ally",
       "priority_tier": "BARRIER",
       "forgets_on_use": false,
@@ -215,6 +233,8 @@
         "combat",
         "camp"
       ],
+      "usable_in_camp": true,
+      "usable_in_town": true,
       "target_scope": "single_ally",
       "priority_tier": "NORMAL",
       "forgets_on_use": false,
@@ -242,6 +262,8 @@
         "combat",
         "camp"
       ],
+      "usable_in_camp": true,
+      "usable_in_town": true,
       "target_scope": "single_ally",
       "priority_tier": "NORMAL",
       "forgets_on_use": false,
@@ -263,6 +285,8 @@
         "combat",
         "camp"
       ],
+      "usable_in_camp": true,
+      "usable_in_town": true,
       "target_scope": "single_ally",
       "priority_tier": "NORMAL",
       "forgets_on_use": false,
@@ -288,6 +312,8 @@
         "combat",
         "camp"
       ],
+      "usable_in_camp": true,
+      "usable_in_town": true,
       "target_scope": "all_allies",
       "priority_tier": "QUICK",
       "forgets_on_use": true,

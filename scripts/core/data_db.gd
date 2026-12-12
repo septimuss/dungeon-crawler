@@ -654,6 +654,12 @@ func _validate_spells(errors: Array[String]) -> void:
 		if not eff_val.is_empty() and not VALID_SPELL_EFFECT_TYPES.has(eff_val):
 			errors.append("%s: invalid effect_type '%s' (expected %s)." % [ctx, eff_val, str(VALID_SPELL_EFFECT_TYPES)])
 
+		# SPEC-19: 선택적 거점/캠프 발동 플래그 Boolean 타입 검증
+		if entry.has("usable_in_camp") and not (entry["usable_in_camp"] is bool):
+			errors.append("%s: 'usable_in_camp' must be a bool." % ctx)
+		if entry.has("usable_in_town") and not (entry["usable_in_town"] is bool):
+			errors.append("%s: 'usable_in_town' must be a bool." % ctx)
+
 
 func _validate_monsters_combat(errors: Array[String]) -> void:
 	for id: Variant in _monsters_combat.keys():

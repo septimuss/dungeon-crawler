@@ -65,8 +65,6 @@ var _extra_effect_strip: Panel
 var _extra_effect_lbl: Label
 
 var _cond_matrix_card: Panel
-var _cond_matrix_header_lbl: Label
-var _cond_matrix_scroll: ScrollContainer
 var _cond_matrix_vbox: VBoxContainer
 
 # Page 2: 공방 대칭표 · 종족 특효 (CombatAffinityPanelUI 100% 공용)
@@ -115,8 +113,6 @@ func open_item(item_entry: Dictionary, item_def: Dictionary, db: DataDB) -> void
 	_conditions_expanded = false
 	if _affinity_panel != null:
 		_affinity_panel.set_race_expanded(false)
-	if _cond_matrix_scroll != null:
-		_cond_matrix_scroll.scroll_vertical = 0
 	_is_open = true
 	visible = true
 	_render_all()
@@ -499,29 +495,19 @@ func _build_page_basic() -> void:
 	_extra_effect_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_extra_effect_strip.add_child(_extra_effect_lbl)
 
-	# 3B. Tab 토글: 전체 장착 조건 매트릭스 드로어 (778 × 246)
+	# 3B. SPEC-19: Tab 토글 전체 장착 조건 매트릭스 드로어 (778 × 246, 타이틀 바·스크롤바 완전 제거)
 	_cond_matrix_card = _make_subcard("FullConditionsMatrixCard", Vector2(0.0, 174.0), Vector2(778.0, 246.0))
 	_cond_matrix_card.visible = false
 	_page_basic_root.add_child(_cond_matrix_card)
 
-	_cond_matrix_header_lbl = _make_label(Vector2(12.0, 8.0), Vector2(754.0, 20.0), 13, UIPalette.STATUS_TAG)
-	_cond_matrix_header_lbl.name = "FullMatrixHeaderLabel"
-	_cond_matrix_card.add_child(_cond_matrix_header_lbl)
-	_cond_matrix_card.add_child(_make_divider(Vector2(12.0, 31.0), 754.0))
-
-	_cond_matrix_scroll = ScrollContainer.new()
-	_cond_matrix_scroll.name = "FullMatrixScroll"
-	_cond_matrix_scroll.position = Vector2(12.0, 38.0)
-	_cond_matrix_scroll.custom_minimum_size = Vector2(754.0, 198.0)
-	_cond_matrix_scroll.size = Vector2(754.0, 198.0)
-	_cond_matrix_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_cond_matrix_card.add_child(_cond_matrix_scroll)
-
 	_cond_matrix_vbox = VBoxContainer.new()
 	_cond_matrix_vbox.name = "FullMatrixVBox"
-	_cond_matrix_vbox.custom_minimum_size = Vector2(746.0, 0.0)
+	_cond_matrix_vbox.position = Vector2(12.0, 10.0)
+	_cond_matrix_vbox.custom_minimum_size = Vector2(754.0, 226.0)
+	_cond_matrix_vbox.size = Vector2(754.0, 226.0)
+	_cond_matrix_vbox.clip_contents = true
 	_cond_matrix_vbox.add_theme_constant_override("separation", 6)
-	_cond_matrix_scroll.add_child(_cond_matrix_vbox)
+	_cond_matrix_card.add_child(_cond_matrix_vbox)
 
 
 func _build_condition_row(category: String, pos: Vector2, lbl_w: float, box_w: float) -> void:
@@ -888,57 +874,84 @@ func _render_base_stats(stats: Dictionary, is_ident: bool) -> void:
 
 
 func _render_full_conditions_matrix(conds: Dictionary, is_ident: bool) -> void:
-	_cond_matrix_header_lbl.text = _tr("UI_EQUIP_DETAIL_SEC_COND_MATRIX")
 	_clear_children(_cond_matrix_vbox)
 	if not is_ident:
 		return
 
-	var cat_titles: Array[Array] = [
+	# 1~2블록: 직업 · 종족 (전폭)
+	for pair: Array in [
 		["classes", "UI_EQUIP_COND_CLASS"],
 		["races", "UI_EQUIP_COND_RACE"],
-		["genders", "UI_EQUIP_COND_GENDER"],
-		["alignments", "UI_EQUIP_COND_ALIGNMENT"],
-	]
-	for pair: Array in cat_titles:
-		var cat: String = String(pair[0])
-		var title_key: String = String(pair[1])
-		var group: Dictionary = conds.get(cat, {}) as Dictionary
-		var all_entries: Array = group.get("all_entries", []) as Array
+	]:
+		_append_matrix_category_block(_cond_matrix_vbox, String(pair[0]), String(pair[1]), conds, 750.0)
 
-		var sec_lbl: Label = Label.new()
-		sec_lbl.text = _tr(title_key)
-		sec_lbl.custom_minimum_size = Vector2(736.0, 18.0)
-		sec_lbl.clip_text = true
-		sec_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		sec_lbl.add_theme_font_size_override("font_size", 12)
-		sec_lbl.add_theme_color_override("font_color", UIPalette.ACCENT_GOLD)
-		_cond_matrix_vbox.add_child(sec_lbl)
+	# 3블록: 성별 | 성향 (1행 좌우 2분할)
+	var split_row: HBoxContainer = HBoxContainer.new()
+	split_row.name = "MatrixGenderAlignmentRow"
+	split_row.custom_minimum_size = Vector2(754.0, 0.0)
+	split_row.add_theme_constant_override("separation", 14)
+	split_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cond_matrix_vbox.add_child(split_row)
 
-		var flow: HFlowContainer = HFlowContainer.new()
-		flow.name = "MatrixFlow_%s" % cat
-		flow.custom_minimum_size = Vector2(736.0, 0.0)
-		flow.add_theme_constant_override("h_separation", 6)
-		flow.add_theme_constant_override("v_separation", 4)
-		_cond_matrix_vbox.add_child(flow)
+	var left_col: VBoxContainer = VBoxContainer.new()
+	left_col.name = "MatrixGenderCol"
+	left_col.custom_minimum_size = Vector2(370.0, 0.0)
+	left_col.add_theme_constant_override("separation", 4)
+	split_row.add_child(left_col)
+	_append_matrix_category_block(left_col, "genders", "UI_EQUIP_COND_GENDER", conds, 368.0)
 
-		for raw_e: Variant in all_entries:
-			if not (raw_e is Dictionary):
-				continue
-			var entry: Dictionary = raw_e as Dictionary
-			var eid: String = String(entry.get("id", ""))
-			var is_ok: bool = bool(entry.get("allowed", false))
-			var is_unlk: bool = bool(entry.get("unlocked", false))
-			var col: Color = (
-				UIPalette.STATUS_TAG if is_unlk
-				else (UIPalette.TEXT_PRIMARY if is_ok else UIPalette.TEXT_DISABLED)
-			)
-			var icon_tex: Texture2D = (
-				asset_registry.load_entity_icon(cat, eid)
-				if asset_registry != null
-				else null
-			)
-			var chip: Panel = _create_badge_chip(_tr(String(entry.get("name_key", eid))), col, icon_tex)
-			flow.add_child(chip)
+	var right_col: VBoxContainer = VBoxContainer.new()
+	right_col.name = "MatrixAlignmentCol"
+	right_col.custom_minimum_size = Vector2(370.0, 0.0)
+	right_col.add_theme_constant_override("separation", 4)
+	split_row.add_child(right_col)
+	_append_matrix_category_block(right_col, "alignments", "UI_EQUIP_COND_ALIGNMENT", conds, 368.0)
+
+
+func _append_matrix_category_block(
+	parent_vbox: VBoxContainer,
+	cat: String,
+	title_key: String,
+	conds: Dictionary,
+	block_width: float
+) -> void:
+	var group: Dictionary = conds.get(cat, {}) as Dictionary
+	var all_entries: Array = group.get("all_entries", []) as Array
+
+	var sec_lbl: Label = Label.new()
+	sec_lbl.text = _tr(title_key)
+	sec_lbl.custom_minimum_size = Vector2(block_width, 18.0)
+	sec_lbl.clip_text = true
+	sec_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	sec_lbl.add_theme_font_size_override("font_size", 12)
+	sec_lbl.add_theme_color_override("font_color", UIPalette.ACCENT_GOLD)
+	parent_vbox.add_child(sec_lbl)
+
+	var flow: HFlowContainer = HFlowContainer.new()
+	flow.name = "MatrixFlow_%s" % cat
+	flow.custom_minimum_size = Vector2(block_width, 0.0)
+	flow.add_theme_constant_override("h_separation", 6)
+	flow.add_theme_constant_override("v_separation", 4)
+	parent_vbox.add_child(flow)
+
+	for raw_e: Variant in all_entries:
+		if not (raw_e is Dictionary):
+			continue
+		var entry: Dictionary = raw_e as Dictionary
+		var eid: String = String(entry.get("id", ""))
+		var is_ok: bool = bool(entry.get("allowed", false))
+		var is_unlk: bool = bool(entry.get("unlocked", false))
+		var col: Color = (
+			UIPalette.STATUS_TAG if is_unlk
+			else (UIPalette.TEXT_PRIMARY if is_ok else UIPalette.TEXT_DISABLED)
+		)
+		var icon_tex: Texture2D = (
+			asset_registry.load_entity_icon(cat, eid)
+			if asset_registry != null
+			else null
+		)
+		var chip: Panel = _create_badge_chip(_tr(String(entry.get("name_key", eid))), col, icon_tex)
+		flow.add_child(chip)
 
 
 func _render_page_affinity() -> void:

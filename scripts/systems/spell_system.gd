@@ -227,6 +227,168 @@ func can_cast_spell(caster: CombatUnit, spell_def: Dictionary, context: String =
 	return {"ok": true, "reason": ""}
 
 
+## SPEC-19: spells.json usable_in_camp 안전 해석 (필드 미기재 시 회복/치유/부활/탐색 지원 폴백).
+static func is_spell_usable_in_camp(spell_def: Dictionary) -> bool:
+	if spell_def.is_empty():
+		return false
+	if spell_def.has("usable_in_camp") and spell_def["usable_in_camp"] is bool:
+		return bool(spell_def["usable_in_camp"])
+	var usable_raw: Variant = spell_def.get("usable_in", [])
+	if usable_raw is Array and (usable_raw as Array).has("camp"):
+		return true
+	var eff: String = String(spell_def.get("effect_type", ""))
+	return eff in ["hp_heal", "status_cure", "revive", "warp", "teleport", "explore_support"]
+
+
+## SPEC-19: spells.json usable_in_town 안전 해석 (필드 미기재 시 거점 허용 치유형 폴백).
+static func is_spell_usable_in_town(spell_def: Dictionary) -> bool:
+	if spell_def.is_empty():
+		return false
+	if spell_def.has("usable_in_town") and spell_def["usable_in_town"] is bool:
+		return bool(spell_def["usable_in_town"])
+	var eff: String = String(spell_def.get("effect_type", ""))
+	return eff in ["hp_heal", "status_cure", "revive"]
+
+
+## SPEC-19: 거점("town") / 캠프("camp") 비전투 컨텍스트 발동 가능 여부 판정.
+func can_cast_in_context(caster: CharacterData, spell_def: Dictionary, context: String) -> bool:
+	if caster == null or not caster.is_alive() or spell_def.is_empty():
+		return false
+	var ctx_low: String = context.strip_edges().to_lower()
+	var ctx_allowed: bool = false
+	if ctx_low == "town":
+		ctx_allowed = is_spell_usable_in_town(spell_def)
+	elif ctx_low == "camp":
+		ctx_allowed = is_spell_usable_in_camp(spell_def)
+	else:
+		return false
+	if not ctx_allowed:
+		return false
+
+	var sp_id: String = String(spell_def.get("id", ""))
+	if sp_id.is_empty() or not caster.has_learned_spell(sp_id):
+		return false
+
+	var school_id: String = String(spell_def.get("school_id", ""))
+	var tier: int = int(spell_def.get("tier", 1))
+	var slot: Dictionary = caster.get_spell_slot(school_id, tier)
+	return int(slot.get("current", 0)) >= 1
+
+
+## SPEC-19: 거점/캠프 비전투 회복·치유·부활·탐색 지원 주문 직접 시전.
+func cast_out_of_combat(
+	caster: CharacterData,
+	targets: Array[CharacterData],
+	spell_id: String,
+	data_db: DataDB,
+	context: String = "camp"
+) -> Dictionary:
+	if data_db == null or not data_db.is_loaded():
+		return {"success": false, "reason": "data_db_not_loaded", "spell_id": spell_id}
+	var spell_def: Dictionary = data_db.get_spell(spell_id)
+	if spell_def.is_empty():
+		return {"success": false, "reason": "unknown_spell", "spell_id": spell_id}
+	if not can_cast_in_context(caster, spell_def, context):
+		return {"success": false, "reason": "cannot_cast_in_context", "spell_id": spell_id}
+
+	var school_id: String = String(spell_def.get("school_id", ""))
+	var tier: int = int(spell_def.get("tier", 1))
+	var forgets: bool = bool(spell_def.get("forgets_on_use", false))
+	var effect_type: String = String(spell_def.get("effect_type", ""))
+	var params: Dictionary = spell_def.get("params", {}) as Dictionary if spell_def.get("params", null) is Dictionary else {}
+
+	# 대상 유효성 사전 검증 (무효 대상 시 슬롯 소모 방지)
+	var valid_targets: Array[CharacterData] = []
+	match effect_type:
+		"hp_heal", "status_cure":
+			for t: CharacterData in targets:
+				if t != null and t.is_alive():
+					valid_targets.append(t)
+			if valid_targets.is_empty():
+				return {"success": false, "reason": "no_valid_target", "spell_id": spell_id}
+		"revive":
+			for t: CharacterData in targets:
+				if t != null and not t.is_alive():
+					valid_targets.append(t)
+			if valid_targets.is_empty():
+				return {"success": false, "reason": "no_dead_target", "spell_id": spell_id}
+		_:
+			for t: CharacterData in targets:
+				if t != null:
+					valid_targets.append(t)
+
+	if not caster.consume_spell_slot(school_id, tier, forgets):
+		return {"success": false, "reason": "no_slot", "spell_id": spell_id}
+
+	var total_healed: int = 0
+	var revived_count: int = 0
+	var cured_count: int = 0
+	var target_results: Array[Dictionary] = []
+
+	match effect_type:
+		"hp_heal":
+			var heal_power: int = calc_camp_spell_power(caster, spell_def, data_db)
+			for t: CharacterData in valid_targets:
+				var healed: int = t.heal_hp(heal_power)
+				total_healed += healed
+				target_results.append({
+					"target_id": t.id,
+					"target_name": t.display_name,
+					"heal": healed,
+					"hp": t.chp,
+					"mhp": t.mhp,
+				})
+		"status_cure":
+			for t: CharacterData in valid_targets:
+				var had_status: bool = t.has_meta("active_status")
+				if had_status:
+					t.remove_meta("active_status")
+					cured_count += 1
+				target_results.append({
+					"target_id": t.id,
+					"target_name": t.display_name,
+					"cured": had_status,
+				})
+		"revive":
+			var hp_pct: float = clampf(float(params.get("hp_pct", 50.0)), 1.0, 100.0)
+			for t: CharacterData in valid_targets:
+				var restore_hp: int = maxi(1, int(round(float(t.mhp) * hp_pct / 100.0)))
+				t.revive(restore_hp)
+				revived_count += 1
+				total_healed += t.chp
+				target_results.append({
+					"target_id": t.id,
+					"target_name": t.display_name,
+					"revived": true,
+					"hp": t.chp,
+					"mhp": t.mhp,
+				})
+		_:
+			# 탐색 지원 / 워프 등 향후 확장 비전투 효과 안전 훅
+			target_results.append({
+				"effect_type": effect_type,
+				"hook_triggered": true,
+			})
+
+	var rem_slot: Dictionary = caster.get_spell_slot(school_id, tier)
+	return {
+		"success": true,
+		"reason": "",
+		"spell_id": spell_id,
+		"school_id": school_id,
+		"tier": tier,
+		"effect_type": effect_type,
+		"forgets_on_use": forgets,
+		"total_healed": total_healed,
+		"revived_count": revived_count,
+		"cured_count": cured_count,
+		"remaining_slots": int(rem_slot.get("current", 0)),
+		"cast_sfx_id": String(spell_def.get("cast_sfx_id", "")).strip_edges(),
+		"hit_sfx_id": String(spell_def.get("hit_sfx_id", "")).strip_edges(),
+		"target_results": target_results,
+	}
+
+
 ## M04~M06: 전투 주문 실행기 (9종 effect_type + forgets_on_use 영구 슬롯 -1 + 침묵/슬롯 검증).
 func cast_combat_spell(
 	caster: CombatUnit,

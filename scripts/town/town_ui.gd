@@ -157,10 +157,9 @@ var _status_dummy_panel: Panel
 var _status_dummy_spells_btn: Button
 var _status_dummy_equip_btn: Button
 var _status_panel_ui: StatusPanelUI
-var _status_spells_panel: Panel
-var _status_spells_panel_title: Label
-var _status_spells_slots_lbl: Label
-var _status_spells_list_lbl: Label
+var _spell_detail_panel: SpellDetailPanelUI
+var _spell_panel_reset_pending: bool = false
+var _last_spell_cast_result: Dictionary = {}
 var _status_equip_panel: Panel
 var _status_equip_title_lbl: Label
 var _status_equip_slot_rows: Array[Dictionary] = []
@@ -354,6 +353,14 @@ func get_status_panel_ui() -> StatusPanelUI:
 	return _status_panel_ui
 
 
+func get_spell_detail_panel_ui() -> SpellDetailPanelUI:
+	return _spell_detail_panel
+
+
+func get_last_spell_cast_result() -> Dictionary:
+	return _last_spell_cast_result.duplicate(true)
+
+
 func get_top_nav_hint_text() -> String:
 	return _hint_label.text if _hint_label != null else ""
 
@@ -441,17 +448,9 @@ func get_status_detail_text() -> String:
 	return _status_panel_ui.get_visible_text() if _status_panel_ui != null else ""
 
 
-## SPEC-12: 주점 [스펠] 열람 패널 본문 조회
+## SPEC-19: 주점 [스펠] 상세·사용 패널 본문 조회
 func get_status_spells_text() -> String:
-	var parts: PackedStringArray = PackedStringArray()
-	for lbl: Label in [
-		_status_spells_panel_title,
-		_status_spells_slots_lbl,
-		_status_spells_list_lbl,
-	]:
-		if lbl != null and not lbl.text.is_empty():
-			parts.append(lbl.text)
-	return "\n".join(parts)
+	return _spell_detail_panel.get_visible_text() if _spell_detail_panel != null else ""
 
 
 ## SPEC-12: 캠프/마을 원버튼 자동 회복 트리거 + 공용 ModalPopup(Notice) 결과 표시
@@ -892,35 +891,18 @@ func _build_status_view_panels() -> void:
 	_status_panel_ui.setup(_get_asset_registry())
 	_status_panel_ui.page_changed.connect(func(_new_page: int) -> void: _refresh_top_nav_hint())
 
-	# SPEC-12: 중앙 고정 [스펠] 열람 패널 (760 x 450, 스탠딩 상위 반투명 레이어)
-	_status_spells_panel = _make_fixed_panel("StatusSpellsPanel", Vector2(240.0, 84.0), STATUS_DETAIL_SIZE, BORDER_ACTIVE, PANEL_BG, "panel_box")
-	_status_spells_panel.visible = false
-	_status_view_root.add_child(_status_spells_panel)
-
-	_status_spells_panel_title = _make_clipped_label(Vector2(20.0, 14.0), Vector2(720.0, 30.0), 20, UIPalette.ACCENT_GOLD)
-	_status_spells_panel.add_child(_status_spells_panel_title)
-
-	var sp_div1: ColorRect = ColorRect.new()
-	sp_div1.position = Vector2(20.0, 50.0)
-	sp_div1.size = Vector2(720.0, 2.0)
-	sp_div1.color = UIPalette.BORDER_STRONG
-	_status_spells_panel.add_child(sp_div1)
-
-	_status_spells_slots_lbl = _make_clipped_label(Vector2(20.0, 62.0), Vector2(720.0, 96.0), 14, UIPalette.STATUS_INFO)
-	_status_spells_slots_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_status_spells_slots_lbl.max_lines_visible = 4
-	_status_spells_panel.add_child(_status_spells_slots_lbl)
-
-	var sp_div2: ColorRect = ColorRect.new()
-	sp_div2.position = Vector2(20.0, 166.0)
-	sp_div2.size = Vector2(720.0, 2.0)
-	sp_div2.color = UIPalette.BORDER_STRONG
-	_status_spells_panel.add_child(sp_div2)
-
-	_status_spells_list_lbl = _make_clipped_label(Vector2(20.0, 178.0), Vector2(720.0, 256.0), 14, UIPalette.TEXT_PRIMARY)
-	_status_spells_list_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_status_spells_list_lbl.max_lines_visible = 12
-	_status_spells_panel.add_child(_status_spells_list_lbl)
+	# SPEC-19: 공용 스펠 상세·사용 패널 (810 x 490, (242, 66), alpha = 0.91, 스크롤바 0개, 거점 컨텍스트)
+	_spell_detail_panel = SpellDetailPanelUI.new()
+	_spell_detail_panel.name = "SpellDetailPanelUI"
+	_spell_detail_panel.position = SpellDetailPanelUI.PANEL_POS
+	_spell_detail_panel.visible = false
+	_status_view_root.add_child(_spell_detail_panel)
+	_spell_detail_panel.setup(SpellDetailPanelUI.Context.TOWN, _get_asset_registry())
+	_spell_detail_panel.sub_state_changed.connect(_on_spell_detail_sub_state_changed)
+	_spell_detail_panel.party_switch_requested.connect(_on_spell_detail_party_switch)
+	_spell_detail_panel.target_cursor_changed.connect(_on_spell_detail_target_changed)
+	_spell_detail_panel.spell_cast_completed.connect(_on_spell_detail_cast_completed)
+	_spell_detail_panel.closed.connect(_on_spell_detail_closed)
 
 	# SPEC-13 + SPEC-18: 중앙 고정 [장비] 관리 패널 (760 x 450, 하단 Before/After 2행 비교 바)
 	_status_equip_panel = _make_fixed_panel("StatusEquipPanel", Vector2(240.0, 84.0), STATUS_DETAIL_SIZE, BORDER_ACTIVE, PANEL_BG, "panel_box")
@@ -1261,6 +1243,9 @@ func _set_screen_state(new_state: ScreenState) -> void:
 		_status_sub_menu_idx = 0
 		if _status_panel_ui != null and not (prev_state in [ScreenState.TAVERN_STATUS_SPELLS, ScreenState.TAVERN_STATUS_EQUIP]):
 			_status_panel_ui.reset_view_state()
+	elif _screen_state == ScreenState.TAVERN_STATUS_SPELLS:
+		if prev_state != ScreenState.TAVERN_STATUS_SPELLS:
+			_spell_panel_reset_pending = true
 	elif _screen_state == ScreenState.TAVERN_STATUS_EQUIP:
 		_selected_equip_slot_idx = 0
 		_selected_equip_cand_idx = 0
@@ -1345,7 +1330,13 @@ func _refresh_top_nav_hint() -> void:
 			var on_p2: bool = _status_panel_ui != null and _status_panel_ui.get_current_page() == StatusPanelUI.Page.MATRIX
 			_hint_label.text = LocalizationManager.t("UI_NAV_STATUS_P2" if on_p2 else "UI_NAV_STATUS_P1")
 		ScreenState.TAVERN_STATUS_SPELLS:
-			_hint_label.text = LocalizationManager.t("UI_NAV_SPELL_VIEW")
+			var sub_st: int = _spell_detail_panel.get_sub_state() if _spell_detail_panel != null else SpellDetailPanelUI.SubState.TIER_SELECT
+			if sub_st == SpellDetailPanelUI.SubState.TARGET_SELECT:
+				_hint_label.text = LocalizationManager.t("UI_NAV_SPELL_TARGET")
+			elif sub_st == SpellDetailPanelUI.SubState.SPELL_SELECT:
+				_hint_label.text = LocalizationManager.t("UI_NAV_SPELL_LIST")
+			else:
+				_hint_label.text = LocalizationManager.t("UI_NAV_SPELL_TIER")
 		ScreenState.TAVERN_STATUS_EQUIP:
 			_hint_label.text = LocalizationManager.t(
 				"UI_NAV_EQUIP_CANDIDATE" if _equip_focus_pane == 1 else "UI_NAV_EQUIP_SLOT"
@@ -1395,8 +1386,8 @@ func _refresh_visibility() -> void:
 	_status_view_root.visible = show_status_result
 	if _status_panel_ui != null:
 		_status_panel_ui.visible = (_screen_state == ScreenState.TAVERN_STATUS_RESULT)
-	if _status_spells_panel != null:
-		_status_spells_panel.visible = (_screen_state == ScreenState.TAVERN_STATUS_SPELLS)
+	if _spell_detail_panel != null:
+		_spell_detail_panel.visible = (_screen_state == ScreenState.TAVERN_STATUS_SPELLS)
 	if _status_equip_panel != null:
 		var detail_open: bool = _equip_detail_panel != null and _equip_detail_panel.is_open()
 		_status_equip_panel.visible = (_screen_state == ScreenState.TAVERN_STATUS_EQUIP) and not detail_open
@@ -1502,8 +1493,16 @@ func _refresh_party_cards() -> void:
 
 	var focused_slot: int = -1
 	var focus_border_col: Color = PartyBarUI.BORDER_ACTIVE
+	var in_spell_target: bool = (
+		_screen_state == ScreenState.TAVERN_STATUS_SPELLS
+		and _spell_detail_panel != null
+		and _spell_detail_panel.get_sub_state() == SpellDetailPanelUI.SubState.TARGET_SELECT
+	)
 	if in_add_slot:
 		focused_slot = _selected_empty_slot_idx
+		focus_border_col = PartyBarUI.BORDER_HEAL
+	elif in_spell_target:
+		focused_slot = _spell_detail_panel.get_selected_target_slot()
 		focus_border_col = PartyBarUI.BORDER_HEAL
 	elif highlight_member:
 		focused_slot = _selected_party_idx
@@ -1596,55 +1595,19 @@ func _refresh_status_result_view() -> void:
 	_status_panel_ui.set_character(ch, _get_data_db(), _equipment_system, _skill_engine, _spell_system)
 
 
-## SPEC-12: 주점 상태창 [스펠] 열람 패널 갱신 (보유 계통 1~7단계 슬롯 + 습득 주문 목록)
+## SPEC-19: 주점 상태창 [스펠] 공용 SpellDetailPanelUI 갱신 (거점 컨텍스트)
 func _refresh_status_spells_view() -> void:
-	if _status_spells_panel == null:
+	if _spell_detail_panel == null or party_manager == null:
 		return
 	var ch: CharacterData = _get_focused_party_member()
 	if ch == null:
 		return
-	var db: DataDB = _get_data_db()
-
-	_status_spells_panel_title.text = LocalizationManager.t("UI_SPELL_PANEL_TITLE", {"name": ch.display_name})
-
-	if ch.spell_slots.is_empty():
-		_status_spells_slots_lbl.text = LocalizationManager.t("UI_PM_NONE")
-	else:
-		var slot_lines: PackedStringArray = PackedStringArray()
-		var keys: Array = ch.spell_slots.keys()
-		keys.sort()
-		for sk_raw: Variant in keys:
-			var sc_id: String = String(sk_raw)
-			var sc_name: String = sc_id.to_upper()
-			if db != null and db.is_loaded():
-				var sc_def: Dictionary = db.get_spell_school(sc_id)
-				var nk: String = String(sc_def.get("name_key", ""))
-				if not nk.is_empty():
-					sc_name = LocalizationManager.t(nk)
-			var tier_parts: PackedStringArray = PackedStringArray()
-			for tier: int in range(1, CharacterData.MAX_SPELL_TIER + 1):
-				var sl: Dictionary = ch.get_spell_slot(sc_id, tier)
-				tier_parts.append("T%d:%d/%d" % [tier, int(sl.get("current", 0)), int(sl.get("max", 0))])
-			slot_lines.append("%s  %s" % [LocalizationManager.t("UI_SPELL_SCHOOL_HEADER", {"school": sc_name}), "  ".join(tier_parts)])
-		_status_spells_slots_lbl.text = "\n".join(slot_lines)
-
-	var list_lines: PackedStringArray = PackedStringArray()
-	list_lines.append(LocalizationManager.t("UI_SPELL_LEARNED_HEADER"))
-	if ch.learned_spells.is_empty():
-		list_lines.append("  " + LocalizationManager.t("UI_SPELL_NONE_LEARNED"))
-	else:
-		for sp_id: String in ch.learned_spells:
-			if db != null and db.is_loaded():
-				var sp_def: Dictionary = db.get_spell(sp_id)
-				if not sp_def.is_empty():
-					var sp_name: String = LocalizationManager.t(String(sp_def.get("name_key", sp_id)))
-					var sp_desc: String = LocalizationManager.t(String(sp_def.get("desc_key", "")))
-					var t_num: int = int(sp_def.get("tier", 1))
-					var forget_tag: String = " " + LocalizationManager.t("UI_SPELL_FORGETS_TAG") if bool(sp_def.get("forgets_on_use", false)) else ""
-					list_lines.append("  [T%d] %s%s — %s" % [t_num, sp_name, forget_tag, sp_desc])
-					continue
-			list_lines.append("  - %s" % sp_id)
-	_status_spells_list_lbl.text = "\n".join(list_lines)
+	var should_reset: bool = _spell_panel_reset_pending
+	_spell_panel_reset_pending = false
+	_spell_detail_panel.setup(SpellDetailPanelUI.Context.TOWN, _get_asset_registry())
+	_spell_detail_panel.set_character(ch, _get_data_db(), party_manager.get_slots(), _spell_system, should_reset)
+	_refresh_top_nav_hint()
+	_refresh_party_cards()
 
 
 ## SPEC-13 I09: 주점 상태창 [장비] 관리 패널 갱신 (8부위 슬롯 + 후보 목록 + 스탯 변화/불가 사유 미리보기)
@@ -2277,22 +2240,118 @@ func _handle_status_result_key(code: int) -> void:
 
 
 func _handle_status_spells_key(code: int) -> void:
-	match code:
-		KEY_LEFT, KEY_A:
-			_move_party_cursor(-1)
-			_refresh_status_result_view()
-			_refresh_status_spells_view()
-			get_viewport().set_input_as_handled()
-		KEY_RIGHT, KEY_D:
-			_move_party_cursor(1)
-			_refresh_status_result_view()
-			_refresh_status_spells_view()
-			get_viewport().set_input_as_handled()
-		KEY_SPACE, KEY_ESCAPE:
-			_set_screen_state(ScreenState.TAVERN_STATUS_RESULT)
-			get_viewport().set_input_as_handled()
-		KEY_ENTER, KEY_KP_ENTER, KEY_UP, KEY_DOWN, KEY_W, KEY_S:
-			get_viewport().set_input_as_handled()
+	if _spell_detail_panel != null and _spell_detail_panel.handle_key_code(code):
+		get_viewport().set_input_as_handled()
+		return
+	if code in [
+		KEY_W, KEY_A, KEY_S, KEY_D,
+		KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT,
+		KEY_Q, KEY_E, KEY_ENTER, KEY_KP_ENTER, KEY_SPACE, KEY_ESCAPE,
+	]:
+		get_viewport().set_input_as_handled()
+
+
+func _on_spell_detail_sub_state_changed(_new_state: int) -> void:
+	if _screen_state == ScreenState.TAVERN_STATUS_SPELLS:
+		_refresh_top_nav_hint()
+		_refresh_party_cards()
+
+
+func _on_spell_detail_party_switch(delta: int) -> void:
+	if _screen_state != ScreenState.TAVERN_STATUS_SPELLS:
+		return
+	_move_party_cursor(delta)
+	_spell_panel_reset_pending = true
+	_refresh_status_result_view()
+	_refresh_status_spells_view()
+
+
+func _on_spell_detail_target_changed(_target_slot: int) -> void:
+	if _screen_state == ScreenState.TAVERN_STATUS_SPELLS:
+		_refresh_party_cards()
+
+
+func _on_spell_detail_cast_completed(result: Dictionary, caster: CharacterData, targets: Array[CharacterData]) -> void:
+	_last_spell_cast_result = result.duplicate(true)
+	var db: DataDB = _get_data_db()
+	var sp_id: String = String(result.get("spell_id", ""))
+	var sp_name: String = sp_id
+	if db != null and db.is_loaded() and not sp_id.is_empty():
+		var sp_def: Dictionary = db.get_spell(sp_id)
+		var nk: String = String(sp_def.get("name_key", ""))
+		if not nk.is_empty():
+			sp_name = LocalizationManager.t(nk)
+
+	if bool(result.get("success", false)):
+		var am: AudioManager = _resolve_audio_manager()
+		if am != null:
+			var cast_sfx: String = String(result.get("cast_sfx_id", "")).strip_edges()
+			var hit_sfx: String = String(result.get("hit_sfx_id", "")).strip_edges()
+			if not cast_sfx.is_empty():
+				am.play_sfx(cast_sfx)
+			elif not hit_sfx.is_empty():
+				am.play_sfx(hit_sfx)
+			elif int(result.get("total_healed", 0)) > 0:
+				am.play_sfx("sfx_heal_hit")
+
+		var msg: String = _format_spell_cast_message(result, caster, targets, sp_name)
+		_set_feedback(msg)
+		if message_log != null:
+			message_log.add_message(msg, UIPalette.STATUS_SUCCESS)
+		if party_manager != null:
+			party_manager.party_updated.emit()
+		_refresh_party_cards()
+	else:
+		var fail_msg: String = LocalizationManager.t("UI_SPELL_CAST_FAIL", {"spell": sp_name})
+		_set_feedback(fail_msg)
+		if message_log != null:
+			message_log.add_message(fail_msg, UIPalette.STATUS_DANGER)
+
+
+func _on_spell_detail_closed() -> void:
+	if _screen_state == ScreenState.TAVERN_STATUS_SPELLS:
+		_set_screen_state(ScreenState.TAVERN_STATUS_RESULT)
+
+
+func _format_spell_cast_message(
+	result: Dictionary,
+	caster: CharacterData,
+	targets: Array[CharacterData],
+	sp_name: String
+) -> String:
+	var caster_name: String = caster.display_name if caster != null else ""
+	var tgt_name: String = targets[0].display_name if (not targets.is_empty() and targets[0] != null) else ""
+	var eff: String = String(result.get("effect_type", ""))
+	if eff == "revive" and int(result.get("revived_count", 0)) > 0:
+		return LocalizationManager.t("UI_SPELL_CAST_REVIVE", {
+			"caster": caster_name,
+			"spell": sp_name,
+			"target": tgt_name,
+		})
+	if eff == "status_cure":
+		return LocalizationManager.t("UI_SPELL_CAST_CURE", {
+			"caster": caster_name,
+			"spell": sp_name,
+			"target": tgt_name,
+		})
+	if eff == "hp_heal":
+		var healed: int = int(result.get("total_healed", 0))
+		if targets.size() > 1:
+			return LocalizationManager.t("UI_SPELL_CAST_HEAL_ALL", {
+				"caster": caster_name,
+				"spell": sp_name,
+				"heal": healed,
+			})
+		return LocalizationManager.t("UI_SPELL_CAST_HEAL_SINGLE", {
+			"caster": caster_name,
+			"spell": sp_name,
+			"target": tgt_name,
+			"heal": healed,
+		})
+	return LocalizationManager.t("UI_SPELL_CAST_GENERIC", {
+		"caster": caster_name,
+		"spell": sp_name,
+	})
 
 
 func _handle_status_equip_key(code: int) -> void:
@@ -2497,6 +2556,8 @@ func _on_party_slot_hovered(slot_idx: int) -> void:
 		if party_manager.get_member_at(slot_idx) == null:
 			_selected_empty_slot_idx = slot_idx
 			_refresh_party_cards()
+	elif _screen_state == ScreenState.TAVERN_STATUS_SPELLS and _spell_detail_panel != null and _spell_detail_panel.get_sub_state() == SpellDetailPanelUI.SubState.TARGET_SELECT:
+		_spell_detail_panel.select_target_slot(slot_idx, false)
 	elif _screen_state in [
 		ScreenState.TAVERN_REMOVE_SELECT,
 		ScreenState.TAVERN_STATUS_SELECT,
@@ -2531,6 +2592,17 @@ func _on_party_slot_clicked(slot_idx: int) -> void:
 		if party_manager.get_member_at(slot_idx) != null:
 			_selected_party_idx = slot_idx
 			_confirm_party_select(_screen_state)
+	elif _screen_state == ScreenState.TAVERN_STATUS_SPELLS and _spell_detail_panel != null:
+		if _spell_detail_panel.get_sub_state() == SpellDetailPanelUI.SubState.TARGET_SELECT:
+			_spell_detail_panel.select_target_slot(slot_idx, true)
+		elif _spell_detail_panel.get_sub_state() == SpellDetailPanelUI.SubState.TIER_SELECT and party_manager.get_member_at(slot_idx) != null:
+			_selected_party_idx = slot_idx
+			_spell_panel_reset_pending = true
+			_refresh_standing_panel()
+			_refresh_party_cards()
+			_refresh_debug_bar()
+			_refresh_status_result_view()
+			_refresh_status_spells_view()
 	elif party_manager.get_member_at(slot_idx) != null:
 		_selected_party_idx = slot_idx
 		_refresh_standing_panel()
@@ -2538,9 +2610,6 @@ func _on_party_slot_clicked(slot_idx: int) -> void:
 		_refresh_debug_bar()
 		if _screen_state == ScreenState.TAVERN_STATUS_RESULT:
 			_refresh_status_result_view()
-		elif _screen_state == ScreenState.TAVERN_STATUS_SPELLS:
-			_refresh_status_result_view()
-			_refresh_status_spells_view()
 		elif _screen_state == ScreenState.TAVERN_STATUS_EQUIP:
 			_refresh_status_result_view()
 			_refresh_status_equip_view()

@@ -25,7 +25,7 @@ func _assert(condition: bool, label: String) -> void:
 
 
 func _run_all_tests() -> void:
-	print("=== SPEC-08 ~ SPEC-18 Headless Unit & Integration Test Runner ===")
+	print("=== SPEC-08 ~ SPEC-19 Headless Unit & Integration Test Runner ===")
 
 	# SPEC-08 suite
 	test_data_db_load_and_validate()
@@ -129,6 +129,14 @@ func _run_all_tests() -> void:
 	await test_spec18_inline_removed_restrictions_and_save_compat()
 	await test_spec18_combat_affinity_panel_shared_sync()
 	await test_spec18_top_nav_unification_and_town_camp_equip_detail_flow()
+
+	# SPEC-19 suite
+	test_spec19_spell_detail_vm_max4_and_desc_hook()
+	test_spec19_town_vs_camp_context_activation()
+	test_spec19_out_of_combat_heal_cast_and_slot_depletion()
+	await test_spec19_spell_detail_panel_ui_3stage_flow_and_locale()
+	await test_spec19_camp_status_spell_split_and_town_shared_integration()
+	await test_spec19_global_no_scrollbar_and_equip_matrix_cleanup()
 
 	# Standalone Windows Release Build Pipeline suite
 	await test_windows_release_build_pipeline()
@@ -3210,12 +3218,12 @@ func test_tavern_status_spell_menu_and_save_compat() -> void:
 	_assert(int(town_ui.get_screen_state()) == 8, "[M08/TownUI] is_transitioning blocks opening [Spells] panel")
 	gs.set_transitioning(false)
 
-	# Enter -> TAVERN_STATUS_SPELLS (13) 진입, 스탠딩 하위 레이어 유지, 계통 슬롯·습득 주문 표시
+	# Enter -> TAVERN_STATUS_SPELLS (13) 진입, 스탠딩 하위 레이어 유지, SPEC-19 심플 잔여 슬롯·습득 주문 표시
 	town_ui._input(_make_key_event(KEY_ENTER))
 	_assert(int(town_ui.get_screen_state()) == 13 and town_ui.get_standing_portrait_ui().visible, "[M08/TownUI] Enter opens TAVERN_STATUS_SPELLS (13) with StandingPortraitUI visible")
 	var sp_txt: String = town_ui.get_status_spells_text()
-	_assert(sp_txt.contains("T1:3/3") and sp_txt.contains("화염탄"), "[M08/TownUI] Status Spells panel shows 1~7 tier slots and localized learned spell names")
-	_assert(town_ui._status_spells_panel.size == Vector2(760.0, 450.0), "[M08/TownUI] Status Spells panel keeps fixed 760x450 size")
+	_assert(sp_txt.contains("3 / 0 / 0 / 0 / 0 / 0 / 0") and not sp_txt.contains("T1:") and sp_txt.contains("화염탄"), "[M08/TownUI] Status Spells panel shows simple remaining counts and localized learned spell names")
+	_assert(town_ui.get_spell_detail_panel_ui().size == Vector2(810.0, 490.0), "[M08/TownUI] Status Spells panel keeps fixed 810x490 size")
 
 	# Space -> TAVERN_STATUS_RESULT (8) 복귀
 	town_ui._input(_make_key_event(KEY_SPACE))
@@ -3428,7 +3436,7 @@ func test_camp_ui_open_close_and_transition_lock() -> void:
 	_assert(not automap.visible, "[12.1] AutoMap M toggle blocked while CampUI open")
 
 	var menu_btns: Array = camp_ui.get_left_menu_buttons()
-	_assert(menu_btns.size() == 5 and (menu_btns[0] as Button).text.begins_with("▶ "), "[12.1] CampUI has 5 fixed left menu buttons with MenuStyleHelper arrow")
+	_assert(menu_btns.size() == 6 and (menu_btns[0] as Button).text.begins_with("▶ "), "[12.1] CampUI has 6 fixed left menu buttons (SPEC-19 Status/Spells split) with MenuStyleHelper arrow")
 	camp_ui._input(_make_key_event(KEY_S))
 	_assert(camp_ui.get_selected_menu_index() == 1 and (menu_btns[1] as Button).text.begins_with("▶ "), "[12.1] S moves CampUI main cursor to index 1")
 
@@ -3436,10 +3444,10 @@ func test_camp_ui_open_close_and_transition_lock() -> void:
 	camp_ui._input(_make_key_event(KEY_SPACE))
 	_assert(not camp_ui.is_camp_open() and gs.is_exploring() and status_lbl.visible, "[12.1] Space closes CampUI and restores Mode.EXPLORE + HUD")
 
-	# 다시 C 키로 연 뒤 [닫기](index 4) + Enter로 닫기 확인
+	# 다시 C 키로 연 뒤 [닫기](index 5) + Enter로 닫기 확인
 	camp_ui._input(_make_key_event(KEY_C))
-	camp_ui._input(_make_key_event(KEY_W)) # wrap 0 -> 4 ([닫기])
-	_assert(camp_ui.get_selected_menu_index() == 4, "[12.1] W wraps cursor from 0 to 4 ([Close])")
+	camp_ui._input(_make_key_event(KEY_W)) # wrap 0 -> 5 ([닫기])
+	_assert(camp_ui.get_selected_menu_index() == 5, "[12.1] W wraps cursor from 0 to 5 ([Close])")
 	camp_ui._input(_make_key_event(KEY_ENTER))
 	_assert(not camp_ui.is_camp_open() and gs.is_exploring(), "[12.1] [Close] + Enter closes CampUI and restores Mode.EXPLORE")
 
@@ -4179,9 +4187,10 @@ func test_ui_tavern_equip_camp_inv_and_combat_item() -> void:
 	pm.get_member_at(0).chp = 15
 
 	camp_ui._input(_make_key_event(KEY_C)) # CAMP_MAIN
-	camp_ui._input(_make_key_event(KEY_S)) # 1
-	camp_ui._input(_make_key_event(KEY_S)) # 2
-	camp_ui._input(_make_key_event(KEY_S)) # 3: [인벤토리]
+	camp_ui._input(_make_key_event(KEY_S)) # 1: [자동 회복 설정]
+	camp_ui._input(_make_key_event(KEY_S)) # 2: [상태]
+	camp_ui._input(_make_key_event(KEY_S)) # 3: [스펠]
+	camp_ui._input(_make_key_event(KEY_S)) # 4: [인벤토리]
 	camp_ui._input(_make_key_event(KEY_ENTER)) # CAMP_INVENTORY (4)
 	var inv_txt: String = camp_ui.get_inventory_view_text()
 	_assert(
@@ -7349,14 +7358,14 @@ func test_spec18_top_nav_unification_and_town_camp_equip_detail_flow() -> void:
 		"[18/TopNav] StatusPanelUI removed duplicate '[Q/E] 탭 전환' and top bar dynamically updates P1 <-> P2"
 	)
 
-	# 3. 스펠 화면 상단 네비게이션 및 A/D 파티원 전환
+	# 3. 스펠 화면 상단 네비게이션(UI_NAV_SPELL_TIER) 및 Q/E 파티원 전환 (SPEC-19)
 	town_ui._input(_make_key_event(KEY_ENTER)) # TAVERN_STATUS_SPELLS (sub menu idx 0)
 	var sp_party_before: int = town_ui.get_selected_party_index()
-	town_ui._input(_make_key_event(KEY_D))
+	town_ui._input(_make_key_event(KEY_E))
 	_assert(
-		town_ui.get_top_nav_hint_text() == String(tr_fn.call("UI_NAV_SPELL_VIEW"))
+		town_ui.get_top_nav_hint_text() == String(tr_fn.call("UI_NAV_SPELL_TIER"))
 		and town_ui.get_selected_party_index() != sp_party_before,
-		"[18/TopNav] Spell view shows UI_NAV_SPELL_VIEW and supports A/D party member switching"
+		"[18/TopNav] Spell view shows UI_NAV_SPELL_TIER and supports Q/E party member switching in TIER_SELECT"
 	)
 	town_ui._input(_make_key_event(KEY_SPACE)) # back to TAVERN_STATUS_RESULT
 
@@ -7502,7 +7511,8 @@ func test_spec18_top_nav_unification_and_town_camp_equip_detail_flow() -> void:
 	camp_ui._input(_make_key_event(KEY_SPACE)) # CAMP_STATUS_SELECT
 	camp_ui._input(_make_key_event(KEY_SPACE)) # CAMP_MAIN
 
-	camp_ui._input(_make_key_event(KEY_S))     # 3: inventory
+	camp_ui._input(_make_key_event(KEY_S))     # 3: [스펠]
+	camp_ui._input(_make_key_event(KEY_S))     # 4: [인벤토리]
 	camp_ui._input(_make_key_event(KEY_ENTER)) # CAMP_INVENTORY (idx 0 = item_iron_sword)
 	var c_cmp: EquipmentCompareBarUI = camp_ui.get_equipment_compare_bar_ui()
 	var c_detail: EquipmentDetailPanelUI = camp_ui.get_equipment_detail_panel_ui()
@@ -7549,6 +7559,643 @@ func test_spec18_top_nav_unification_and_town_camp_equip_detail_flow() -> void:
 		loc.call("set_locale", prev_locale)
 	else:
 		TranslationServer.set_locale(prev_locale)
+
+
+## =========================================================
+## SPEC-19 자동화 테스트 스위트 (73 ~ 78)
+## =========================================================
+
+## 73. SPEC-19 SpellDetailViewModel MAX 4 계통/슬롯 상한, 심플 잔여 표기, 설명 훅, DataDB Bool 검증
+func test_spec19_spell_detail_vm_max4_and_desc_hook() -> void:
+	print("-- test_spec19_spell_detail_vm_max4_and_desc_hook --")
+	var db: DataDB = DataDB.new()
+	_assert(db.load_all() == OK and db.validate_all().is_empty(), "[19/DB] Master DataDB including spells usable_in_camp/usable_in_town loads cleanly")
+
+	var loc: Node = root.get_node_or_null("LocalizationManager")
+	var tr_fn: Callable = func(k: String) -> String:
+		if loc != null:
+			return String(loc.call("t", k))
+		return TranslationServer.translate(k)
+
+	# 1. 마스터 데이터 13개 주문에 usable_in_camp / usable_in_town bool 명시 검증
+	var all_have_flags: bool = true
+	for sp_raw: Variant in db.get_all_spells():
+		var sp: Dictionary = sp_raw as Dictionary
+		if not (sp.has("usable_in_camp") and sp["usable_in_camp"] is bool and sp.has("usable_in_town") and sp["usable_in_town"] is bool):
+			all_have_flags = false
+			break
+	_assert(all_have_flags and db.get_all_spells().size() == 13, "[19/DB] All 13 master spells define explicit bool usable_in_camp and usable_in_town")
+
+	# 2. DataDB._validate_spells() 비-bool 타입 오류 탐지 검증
+	var bad_db: DataDB = DataDB.new()
+	bad_db.load_all()
+	var bad_sp: Dictionary = (bad_db._spells["spell_minor_heal"] as Dictionary).duplicate(true)
+	bad_sp["usable_in_town"] = "yes"
+	bad_db._spells["spell_minor_heal"] = bad_sp
+	var bad_errs: Array[String] = bad_db.validate_all()
+	var caught_bool_err: bool = false
+	for e: String in bad_errs:
+		if e.contains("'usable_in_town' must be a bool"):
+			caught_bool_err = true
+			break
+	_assert(caught_bool_err, "[19/DB] DataDB._validate_spells catches non-bool usable_in_town field")
+
+	# 3. MAX_SPELL_SCHOOLS = 4 및 MAX_SPELLS_PER_TIER = 4 상한, 심플 잔여 횟수 포맷 검증
+	var ch: CharacterData = _make_test_char("spec19_c1", "에리나", 60)
+	ch.spell_slots = {
+		"school_a": {1: {"current": 4, "max": 6}, 2: {"current": 2, "max": 3}},
+		"school_b": {1: {"current": 3, "max": 4}, 3: {"current": 1, "max": 2}},
+		"school_c": {1: {"current": 2, "max": 2}},
+		"school_d": {1: {"current": 1, "max": 1}},
+		"school_e": {1: {"current": 5, "max": 5}}, # 5번째 계통 -> MAX 4로 제한
+	}
+	# 합성 DB에 Tier 1 주문 5개 등록하여 MAX_SPELLS_PER_TIER=4 검증
+	var syn_db: DataDB = DataDB.new()
+	syn_db.load_all()
+	for k: int in range(1, 6):
+		var sid: String = "spell_syn_t1_%d" % k
+		syn_db._spells[sid] = {
+			"id": sid,
+			"name_key": "SPELL_MINOR_HEAL_NAME",
+			"desc_key": "SPELL_MINOR_HEAL_DESC",
+			"school_id": "school_b",
+			"tier": 1,
+			"usable_in": ["combat", "camp"],
+			"usable_in_camp": true,
+			"usable_in_town": true,
+			"target_scope": "single_ally",
+			"effect_type": "hp_heal",
+			"base_power": 10.0,
+		}
+		ch.learn_spell(sid)
+
+	var vm: Dictionary = SpellDetailViewModel.build(ch, syn_db, "town", SpellSystem.new())
+	var schools: Array = vm.get("schools", []) as Array
+	_assert(schools.size() == SpellDetailViewModel.MAX_SPELL_SCHOOLS, "[19/VM] SpellDetailViewModel caps displayed schools to MAX_SPELL_SCHOOLS (4)")
+
+	var school_b_entry: Dictionary = {}
+	var school_a_entry: Dictionary = {}
+	for sc: Variant in schools:
+		var sc_d: Dictionary = sc as Dictionary
+		if String(sc_d.get("school_id", "")) == "school_b":
+			school_b_entry = sc_d
+		elif String(sc_d.get("school_id", "")) == "school_a":
+			school_a_entry = sc_d
+
+	var arcane_line: String = String(school_a_entry.get("formatted_line", ""))
+	_assert(
+		arcane_line == "4 / 2 / 0 / 0 / 0 / 0 / 0"
+		and not arcane_line.contains("T1:")
+		and not arcane_line.contains("4/6"),
+		"[19/VM] Tier counts line outputs pure remaining counts only ('4 / 2 / 0 / 0 / 0 / 0 / 0')"
+	)
+	var school_b_tiers: Array = school_b_entry.get("tier_spells", []) as Array
+	var school_b_t1: Array = school_b_tiers[0] as Array if not school_b_tiers.is_empty() else []
+	_assert(school_b_t1.size() == SpellDetailViewModel.MAX_SPELLS_PER_TIER, "[19/VM] Tier spell list caps to MAX_SPELLS_PER_TIER (4)")
+
+	# 4. format_spell_description() 단일 진입점 훅 검증 (CSV desc_key 원문 반환)
+	var heal_def: Dictionary = db.get_spell("spell_minor_heal")
+	var expected_desc: String = String(tr_fn.call(String(heal_def.get("desc_key", ""))))
+	var hooked_desc: String = SpellDetailViewModel.format_spell_description(heal_def, ch, tr_fn)
+	_assert(
+		not expected_desc.is_empty() and hooked_desc == expected_desc,
+		"[19/VM] format_spell_description() returns raw localized desc_key text cleanly"
+	)
+
+
+## 74. SPEC-19 거점(TOWN) vs 캠프(CAMP) 컨텍스트 활성/비활성 및 폴백 규칙 검증
+func test_spec19_town_vs_camp_context_activation() -> void:
+	print("-- test_spec19_town_vs_camp_context_activation --")
+	var db: DataDB = DataDB.new()
+	db.load_all()
+	var sp_sys: SpellSystem = SpellSystem.new()
+
+	var caster: CharacterData = _make_test_char("spec19_ctx", "세라", 80)
+	caster.spell_slots = {
+		"school_b": {1: {"current": 3, "max": 3}},
+		"school_a": {1: {"current": 3, "max": 3}, 3: {"current": 2, "max": 2}},
+	}
+	caster.learn_spell("spell_minor_heal")   # school_b T1: usable_in_town=true, usable_in_camp=true
+	caster.learn_spell("spell_escape_warp")  # school_a T3: usable_in_town=false, usable_in_camp=true (캠프 전용)
+	caster.learn_spell("spell_fire_bolt")    # school_a T1: usable_in_town=false, usable_in_camp=false (전투 전용)
+
+	var d_heal: Dictionary = db.get_spell("spell_minor_heal")
+	var d_warp: Dictionary = db.get_spell("spell_escape_warp")
+	var d_fire: Dictionary = db.get_spell("spell_fire_bolt")
+
+	_assert(
+		sp_sys.can_cast_in_context(caster, d_heal, "town")
+		and sp_sys.can_cast_in_context(caster, d_heal, "camp"),
+		"[19/Context] Healing spell is active in BOTH Town and Camp contexts"
+	)
+	_assert(
+		not sp_sys.can_cast_in_context(caster, d_warp, "town")
+		and sp_sys.can_cast_in_context(caster, d_warp, "camp"),
+		"[19/Context] Camp-only spell (spell_escape_warp) is DISABLED in Town and ACTIVE in Camp"
+	)
+	_assert(
+		not sp_sys.can_cast_in_context(caster, d_fire, "town")
+		and not sp_sys.can_cast_in_context(caster, d_fire, "camp"),
+		"[19/Context] Combat-only spell (spell_fire_bolt) is DISABLED in both Town and Camp"
+	)
+
+	# 태그 키 검증
+	var tag_heal: Dictionary = SpellDetailViewModel.get_context_tag_info(d_heal)
+	var tag_warp: Dictionary = SpellDetailViewModel.get_context_tag_info(d_warp)
+	var tag_fire: Dictionary = SpellDetailViewModel.get_context_tag_info(d_fire)
+	_assert(
+		String(tag_heal.get("key", "")) == "UI_SPELL_TAG_TOWN_CAMP"
+		and String(tag_warp.get("key", "")) == "UI_SPELL_TAG_CAMP_ONLY"
+		and String(tag_fire.get("key", "")) == "UI_SPELL_TAG_COMBAT_ONLY",
+		"[19/Context] Context tag classification maps town+camp, camp-only, and combat-only accurately"
+	)
+
+	# 미습득 / 슬롯 0 / 사망 시전자 비활성 검증
+	var d_purify: Dictionary = db.get_spell("spell_purify")
+	_assert(not sp_sys.can_cast_in_context(caster, d_purify, "town"), "[19/Context] Unlearned spell cannot be cast")
+
+	caster.spell_slots["school_b"][1]["current"] = 0
+	_assert(not sp_sys.can_cast_in_context(caster, d_heal, "camp"), "[19/Context] 0 remaining slots disables spell immediately")
+	caster.spell_slots["school_b"][1]["current"] = 2
+
+	caster.set_dead()
+	_assert(not sp_sys.can_cast_in_context(caster, d_heal, "town"), "[19/Context] Dead caster cannot cast any out-of-combat spell")
+
+	# 필드 미기재 폴백 규칙 검증
+	var legacy_heal: Dictionary = {"id": "leg_heal", "effect_type": "hp_heal", "usable_in": ["combat", "camp"]}
+	var legacy_warp: Dictionary = {"id": "leg_warp", "effect_type": "warp", "usable_in": ["camp"]}
+	var legacy_atk: Dictionary = {"id": "leg_atk", "effect_type": "element_damage", "usable_in": ["combat"]}
+	_assert(
+		SpellSystem.is_spell_usable_in_town(legacy_heal) and SpellSystem.is_spell_usable_in_camp(legacy_heal)
+		and not SpellSystem.is_spell_usable_in_town(legacy_warp) and SpellSystem.is_spell_usable_in_camp(legacy_warp)
+		and not SpellSystem.is_spell_usable_in_town(legacy_atk) and not SpellSystem.is_spell_usable_in_camp(legacy_atk),
+		"[19/Context] Fallback rules safely infer camp/town usability when explicit bool fields are omitted"
+	)
+
+
+## 75. SPEC-19 비전투 주문 직접 시전(회복/부활/슬롯 소진/무효 대상/forgets_on_use) 검증
+func test_spec19_out_of_combat_heal_cast_and_slot_depletion() -> void:
+	print("-- test_spec19_out_of_combat_heal_cast_and_slot_depletion --")
+	var db: DataDB = DataDB.new()
+	db.load_all()
+	var sp_sys: SpellSystem = SpellSystem.new()
+
+	var cleric: CharacterData = _make_test_char("spec19_cleric", "클레릭", 70)
+	cleric.level = 5
+	cleric.stats["pie"] = 16
+	cleric.spell_slots = {
+		"school_b": {
+			1: {"current": 1, "max": 2},
+			4: {"current": 1, "max": 1},
+			7: {"current": 2, "max": 2},
+		}
+	}
+	cleric.learn_spell("spell_minor_heal")
+	cleric.learn_spell("spell_revive_grace")
+	cleric.learn_spell("spell_miracle_heal")
+
+	var warrior: CharacterData = _make_test_char("spec19_war", "전사", 100)
+	warrior.chp = 20
+
+	# 1. 거점에서 단일 회복 시전 -> HP 회복(mhp 상한) + 슬롯 1 -> 0 소진 + 재시전 불가
+	var res1: Dictionary = sp_sys.cast_out_of_combat(cleric, [warrior] as Array[CharacterData], "spell_minor_heal", db, "town")
+	_assert(
+		bool(res1.get("success", false))
+		and int(res1.get("total_healed", 0)) > 0
+		and warrior.chp > 20 and warrior.chp <= warrior.mhp
+		and int(cleric.get_spell_slot("school_b", 1).get("current", -1)) == 0
+		and not sp_sys.can_cast_in_context(cleric, db.get_spell("spell_minor_heal"), "town"),
+		"[19/Cast] Single heal restores HP, depletes tier slot to 0, and immediately disables further casts"
+	)
+
+	# 2. 사망 아군에게 hp_heal 시도 -> 실패(no_valid_target), 슬롯 미소비
+	cleric.spell_slots["school_b"][1]["current"] = 2
+	warrior.set_dead()
+	var res_dead_heal: Dictionary = sp_sys.cast_out_of_combat(cleric, [warrior] as Array[CharacterData], "spell_minor_heal", db, "camp")
+	_assert(
+		not bool(res_dead_heal.get("success", true))
+		and String(res_dead_heal.get("reason", "")) == "no_valid_target"
+		and int(cleric.get_spell_slot("school_b", 1).get("current", -1)) == 2,
+		"[19/Cast] Casting hp_heal on dead ally fails cleanly without consuming spell slot"
+	)
+
+	# 3. 사망 아군에게 부활 주문(spell_revive_grace, Tier 4) 시전 -> 부활 성공 + Tier 4 슬롯 소모
+	var res_rev: Dictionary = sp_sys.cast_out_of_combat(cleric, [warrior] as Array[CharacterData], "spell_revive_grace", db, "camp")
+	_assert(
+		bool(res_rev.get("success", false))
+		and int(res_rev.get("revived_count", 0)) == 1
+		and warrior.is_alive() and warrior.chp >= 1
+		and int(cleric.get_spell_slot("school_b", 4).get("current", -1)) == 0,
+		"[19/Cast] Revive spell revives dead ally and consumes Tier 4 slot"
+	)
+
+	# 4. forgets_on_use(spell_miracle_heal) 전체 회복 -> 최대 슬롯 영구 -1
+	warrior.chp = 10
+	cleric.chp = 20
+	var res_mir: Dictionary = sp_sys.cast_out_of_combat(cleric, [cleric, warrior] as Array[CharacterData], "spell_miracle_heal", db, "town")
+	var t7_slot: Dictionary = cleric.get_spell_slot("school_b", 7)
+	_assert(
+		bool(res_mir.get("success", false))
+		and warrior.chp > 10 and cleric.chp > 20
+		and int(t7_slot.get("current", -1)) == 1
+		and int(t7_slot.get("max", -1)) == 1,
+		"[19/Cast] Party-wide forgets_on_use heal restores all allies and permanently decrements max slot"
+	)
+
+
+## 76. SPEC-19 SpellDetailPanelUI 고정 기하, 3단계 포커스 흐름, 비활성 주문 열람, 한/영 0px 시프트 검증
+func test_spec19_spell_detail_panel_ui_3stage_flow_and_locale() -> void:
+	print("-- test_spec19_spell_detail_panel_ui_3stage_flow_and_locale --")
+	var db: DataDB = DataDB.new()
+	db.load_all()
+	var loc: Node = root.get_node_or_null("LocalizationManager")
+	var prev_locale: String = TranslationServer.get_locale()
+	if loc != null:
+		loc.call("set_locale", "ko")
+	else:
+		TranslationServer.set_locale("ko")
+
+	var caster: CharacterData = _make_test_char("spec19_ui_c", "마법사", 70)
+	caster.stats["pie"] = 15
+	caster.stats["int"] = 15
+	caster.spell_slots = {
+		"school_b": {1: {"current": 2, "max": 3}},
+		"school_a": {1: {"current": 2, "max": 2}, 3: {"current": 1, "max": 1}},
+	}
+	caster.learn_spell("spell_minor_heal")  # school_b T1 (active in town)
+	caster.learn_spell("spell_fire_bolt")   # school_a T1 (disabled in town)
+	caster.learn_spell("spell_escape_warp") # school_a T3 (disabled in town, active in camp)
+
+	var ally: CharacterData = _make_test_char("spec19_ui_a", "동료", 100)
+	ally.chp = 35
+	var party: Array[CharacterData] = [caster, ally, null, null, null, null]
+
+	var panel: SpellDetailPanelUI = SpellDetailPanelUI.new()
+	root.add_child(panel)
+	await process_frame
+	panel.setup(SpellDetailPanelUI.Context.TOWN, null)
+	panel.set_character(caster, db, party, SpellSystem.new(), true)
+
+	var m_ko: Dictionary = panel.get_layout_metrics()
+	_assert(
+		m_ko["position"] == Vector2(242.0, 66.0)
+		and m_ko["size"] == Vector2(810.0, 490.0)
+		and m_ko["stocks_size"] == Vector2(778.0, 172.0)
+		and m_ko["list_size"] == Vector2(300.0, 238.0)
+		and m_ko["desc_size"] == Vector2(466.0, 238.0)
+		and panel.get_school_rows().size() == 4
+		and panel.get_spell_slot_rows().size() == 4,
+		"[19/PanelUI] SpellDetailPanelUI matches fixed 810x490 geometry, 3 cards, and MAX 4 fixed rows/slots"
+	)
+
+	var vis_txt: String = panel.get_visible_text()
+	_assert(
+		not vis_txt.contains("T1:")
+		and not vis_txt.contains("[T1]")
+		and not vis_txt.contains("1~7단계 슬롯")
+		and vis_txt.contains("2 / 0 / 0 / 0 / 0 / 0 / 0"),
+		"[19/PanelUI] Stocks & list render pure remaining counts and pure spell names without legacy prefixes"
+	)
+
+	# 3단계 상태 머신 추적용 시그널 플래그
+	var switch_deltas: Array[int] = []
+	var target_changes: Array[int] = []
+	var cast_count: Array[int] = [0]
+	var closed_flag: Array[bool] = [false]
+	panel.party_switch_requested.connect(func(d: int) -> void: switch_deltas.append(d))
+	panel.target_cursor_changed.connect(func(idx: int) -> void: target_changes.append(idx))
+	panel.spell_cast_completed.connect(func(_r: Dictionary, _c: CharacterData, _t: Array[CharacterData]) -> void: cast_count[0] += 1)
+	panel.closed.connect(func() -> void: closed_flag[0] = true)
+
+	# 1) TIER_SELECT: Q/E는 party_switch_requested 방출, 비어있는 티어(T2) Enter는 무시
+	panel.handle_key_code(KEY_E)
+	panel.handle_key_code(KEY_Q)
+	_assert(switch_deltas == [1, -1], "[19/PanelUI] Q/E in TIER_SELECT emits party_switch_requested(-1/+1)")
+
+	# 현재 포커스된 계통(arcane 정렬 첫 번째)의 T1에서 T2(빈 티어)로 이동 -> Enter 무시 확인
+	panel.handle_key_code(KEY_D) # T2 (empty)
+	panel.handle_key_code(KEY_ENTER)
+	_assert(panel.get_sub_state() == SpellDetailPanelUI.SubState.TIER_SELECT, "[19/PanelUI] Enter on empty tier stays in TIER_SELECT")
+	panel.handle_key_code(KEY_A) # back to T1 (arcane: spell_fire_bolt -> disabled)
+
+	# 2) SPELL_SELECT 진입: 비활성 주문(화염탄)에도 포커스 이동하여 상세 설명·태그 열람 가능, Enter는 무시, Q/E는 잠금
+	panel.handle_key_code(KEY_ENTER)
+	var desc_fire: String = panel.get_description_text()
+	var tag_fire: String = panel.get_description_tag_text()
+	var switches_before_lock: int = switch_deltas.size()
+	panel.handle_key_code(KEY_E)
+	panel.handle_key_code(KEY_ENTER) # disabled spell -> must ignore
+	_assert(
+		panel.get_sub_state() == SpellDetailPanelUI.SubState.SPELL_SELECT
+		and not desc_fire.is_empty()
+		and tag_fire == "전투 전용"
+		and switch_deltas.size() == switches_before_lock
+		and cast_count[0] == 0,
+		"[19/PanelUI] Disabled spell in SPELL_SELECT shows description & combat-only tag, blocks Enter & Q/E"
+	)
+
+	# Space -> TIER_SELECT 복귀 -> S로 divine 계통 이동 -> Enter(SPELL_SELECT) -> Enter(TARGET_SELECT)
+	panel.handle_key_code(KEY_SPACE)
+	_assert(panel.get_sub_state() == SpellDetailPanelUI.SubState.TIER_SELECT, "[19/PanelUI] Space returns from SPELL_SELECT to TIER_SELECT")
+	panel.handle_key_code(KEY_S) # divine
+	panel.handle_key_code(KEY_ENTER) # SPELL_SELECT (spell_minor_heal)
+	_assert(
+		panel.get_sub_state() == SpellDetailPanelUI.SubState.SPELL_SELECT
+		and panel.get_description_tag_text() == "거점·캠프",
+		"[19/PanelUI] Active heal spell displays town/camp tag in description card"
+	)
+
+	# 3) TARGET_SELECT: 기본 포커스 부상 아군(slot 1), Space는 시전 없이 복귀, Enter는 시전 + HP/슬롯 즉시 갱신
+	panel.handle_key_code(KEY_ENTER) # TARGET_SELECT
+	_assert(
+		panel.get_sub_state() == SpellDetailPanelUI.SubState.TARGET_SELECT
+		and panel.get_selected_target_slot() == 1,
+		"[19/PanelUI] Entering TARGET_SELECT auto-focuses most injured ally (slot 1)"
+	)
+	panel.handle_key_code(KEY_SPACE) # cancel without cast
+	_assert(
+		panel.get_sub_state() == SpellDetailPanelUI.SubState.SPELL_SELECT
+		and cast_count[0] == 0 and ally.chp == 35,
+		"[19/PanelUI] Space in TARGET_SELECT cancels back to SPELL_SELECT without casting"
+	)
+
+	panel.handle_key_code(KEY_ENTER) # TARGET_SELECT again
+	panel.handle_key_code(KEY_A)     # move to slot 0
+	panel.handle_key_code(KEY_D)     # move back to slot 1
+	panel.handle_key_code(KEY_ENTER) # cast on ally!
+	_assert(
+		panel.get_sub_state() == SpellDetailPanelUI.SubState.SPELL_SELECT
+		and cast_count[0] == 1
+		and ally.chp > 35
+		and int(caster.get_spell_slot("school_b", 1).get("current", -1)) == 1
+		and panel.get_visible_text().contains("1 / 0 / 0 / 0 / 0 / 0 / 0"),
+		"[19/PanelUI] Confirming TARGET_SELECT casts heal, updates ally HP & slot count immediately, returns to SPELL_SELECT"
+	)
+
+	# 4) 실시간 한/영 전환 0px 레이아웃 시프트 검증
+	if loc != null:
+		loc.call("set_locale", "en")
+	else:
+		TranslationServer.set_locale("en")
+	await process_frame
+	var m_en: Dictionary = panel.get_layout_metrics()
+	_assert(
+		m_ko == m_en and panel.get_description_tag_text() == "Town · Camp",
+		"[19/i18n] Live ko -> en switch on SpellDetailPanelUI has 0px layout shift and updates localized tags"
+	)
+
+	# TIER_SELECT에서 Space -> closed 시그널
+	panel.handle_key_code(KEY_SPACE) # TIER_SELECT
+	panel.handle_key_code(KEY_SPACE) # closed
+	_assert(closed_flag[0], "[19/PanelUI] Space in TIER_SELECT emits closed signal")
+
+	panel.queue_free()
+	await process_frame
+	if loc != null:
+		loc.call("set_locale", prev_locale)
+	else:
+		TranslationServer.set_locale(prev_locale)
+
+
+## 77. SPEC-19 CampUI 상태/스펠 메뉴 분리 및 TownUI/CampUI 100% 공용 SpellDetailPanelUI E2E 검증
+func test_spec19_camp_status_spell_split_and_town_shared_integration() -> void:
+	print("-- test_spec19_camp_status_spell_split_and_town_shared_integration --")
+	var main_packed: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	if main_packed == null:
+		_assert(false, "[19/E2E] main.tscn loaded for SPEC-19 integration test")
+		return
+	var main: Node = main_packed.instantiate()
+	root.add_child(main)
+	await process_frame
+
+	var loc: Node = root.get_node_or_null("LocalizationManager")
+	var prev_locale: String = TranslationServer.get_locale()
+	if loc != null:
+		loc.call("set_locale", "ko")
+	else:
+		TranslationServer.set_locale("ko")
+	var tr_fn: Callable = func(k: String) -> String:
+		if loc != null:
+			return String(loc.call("t", k))
+		return TranslationServer.translate(k)
+
+	var gs: GameState = main.get_node("GameState") as GameState
+	var pm: PartyManager = main.get_node("PartyManager") as PartyManager
+	var player: Node = main.get_node("PlayerController")
+	var town_ui: Control = main.get_node("DebugHUD/TownUI") as Control
+	var camp_ui: Control = main.get_node("DebugHUD/CampUI") as Control
+
+	# 파티원 0번을 치유(school_b T1) + 화염탄(school_a T1) + 캠프전용 워프(school_a T3) 시전자로 구성, 파티원 1번 부상 설정
+	var caster: CharacterData = pm.get_member_at(0)
+	var injured: CharacterData = pm.get_member_at(1)
+	caster.spell_slots = {
+		"school_b": {1: {"current": 3, "max": 3}},
+		"school_a": {1: {"current": 2, "max": 2}, 3: {"current": 2, "max": 2}},
+	}
+	caster.learned_spells.clear()
+	caster.learn_spell("spell_fire_bolt")
+	caster.learn_spell("spell_escape_warp")
+	caster.learn_spell("spell_minor_heal")
+	injured.chp = maxi(1, injured.mhp - 25)
+	var hp_before_town_heal: int = injured.chp
+
+	# 1. TownUI: 주점 -> 상태 -> slot 0 -> [스펠] 진입 (auto-focus: school_a T1)
+	town_ui._input(_make_key_event(KEY_ENTER)) # TAVERN_MAIN
+	town_ui._input(_make_key_event(KEY_S))     # 1
+	town_ui._input(_make_key_event(KEY_S))     # 2: 상태
+	town_ui._input(_make_key_event(KEY_ENTER)) # TAVERN_STATUS_SELECT
+	town_ui._input(_make_key_event(KEY_ENTER)) # TAVERN_STATUS_RESULT
+	town_ui._input(_make_key_event(KEY_ENTER)) # TAVERN_STATUS_SPELLS (Context.TOWN)
+
+	var town_sp: SpellDetailPanelUI = town_ui.get_spell_detail_panel_ui()
+	_assert(
+		town_sp != null
+		and town_sp.visible
+		and town_sp.get_context() == SpellDetailPanelUI.Context.TOWN
+		and town_ui.get_top_nav_hint_text() == String(tr_fn.call("UI_NAV_SPELL_TIER")),
+		"[19/TownE2E] TownUI [Spells] opens SpellDetailPanelUI(TOWN) with UI_NAV_SPELL_TIER"
+	)
+
+	# TownUI에서 school_b(index 1) T1 선택 -> SPELL_SELECT(UI_NAV_SPELL_LIST) -> TARGET_SELECT(UI_NAV_SPELL_TARGET) -> 회복 시전
+	town_ui._input(_make_key_event(KEY_S))     # school_b (T1)
+	town_ui._input(_make_key_event(KEY_ENTER)) # SPELL_SELECT
+	var nav_list_town: String = town_ui.get_top_nav_hint_text()
+	town_ui._input(_make_key_event(KEY_ENTER)) # TARGET_SELECT (auto-focus injured slot 1)
+	var nav_tgt_town: String = town_ui.get_top_nav_hint_text()
+
+	# is_transitioning 가드 검증 (전환 중 시전 차단)
+	gs.set_transitioning(true)
+	town_ui._input(_make_key_event(KEY_ENTER))
+	_assert(injured.chp == hp_before_town_heal, "[19/TownE2E] is_transitioning blocks spell cast in TownUI")
+	gs.set_transitioning(false)
+
+	town_ui._input(_make_key_event(KEY_ENTER)) # execute heal in town!
+	_assert(
+		nav_list_town == String(tr_fn.call("UI_NAV_SPELL_LIST"))
+		and nav_tgt_town == String(tr_fn.call("UI_NAV_SPELL_TARGET"))
+		and injured.chp > hp_before_town_heal
+		and int(caster.get_spell_slot("school_b", 1).get("current", -1)) == 2
+		and town_ui.get_top_nav_hint_text() == String(tr_fn.call("UI_NAV_SPELL_LIST")),
+		"[19/TownE2E] TownUI 3-stage spell cast updates top nav, heals ally HP immediately, and decrements slot"
+	)
+
+	# 2. 던전 진입 -> CampUI 6종 분리 메뉴 검증 (상태 index 2 / 스펠 index 3)
+	player.enter_dungeon(MapData.START_FLOOR)
+	await process_frame
+
+	injured.chp = maxi(1, injured.mhp - 25)
+	var hp_before_camp_heal: int = injured.chp
+
+	camp_ui._input(_make_key_event(KEY_C)) # CAMP_MAIN
+	var c_btns: Array = camp_ui.get_left_menu_buttons()
+	_assert(
+		c_btns.size() == 6
+		and (c_btns[2] as Button).text.contains("상태") and not (c_btns[2] as Button).text.contains("스펠")
+		and (c_btns[3] as Button).text.contains("스펠"),
+		"[19/CampE2E] CampUI left menu splits combined entry into separate [상태](2) and [스펠](3)"
+	)
+
+	# index 2: [상태] -> StatusPanelUI 공유 검증
+	camp_ui._input(_make_key_event(KEY_S))     # 1
+	camp_ui._input(_make_key_event(KEY_S))     # 2: [상태]
+	camp_ui._input(_make_key_event(KEY_ENTER)) # CAMP_STATUS_SELECT
+	camp_ui._input(_make_key_event(KEY_ENTER)) # CAMP_STATUS_VIEW
+	_assert(
+		int(camp_ui.get_screen_state()) == 3
+		and camp_ui.get_status_panel_ui().visible
+		and camp_ui.get_status_panel_ui().get_script() == town_ui.get_status_panel_ui().get_script(),
+		"[19/CampE2E] Camp [상태] opens shared StatusPanelUI"
+	)
+	camp_ui._input(_make_key_event(KEY_SPACE)) # CAMP_STATUS_SELECT
+	camp_ui._input(_make_key_event(KEY_SPACE)) # CAMP_MAIN
+
+	# index 3: [스펠] -> CAMP_SPELL_SELECT (6) -> CAMP_SPELL_VIEW (7) -> TownUI와 100% 동일 SpellDetailPanelUI 스크립트 공유
+	camp_ui._input(_make_key_event(KEY_S))     # 3: [스펠]
+	camp_ui._input(_make_key_event(KEY_ENTER)) # CAMP_SPELL_SELECT (6)
+	_assert(int(camp_ui.get_screen_state()) == 6, "[19/CampE2E] Camp [스펠] enters CAMP_SPELL_SELECT (6)")
+	camp_ui._input(_make_key_event(KEY_ENTER)) # CAMP_SPELL_VIEW (7)
+
+	var camp_sp: SpellDetailPanelUI = camp_ui.get_spell_detail_panel_ui()
+	_assert(
+		int(camp_ui.get_screen_state()) == 7
+		and camp_sp != null
+		and camp_sp.visible
+		and camp_sp.get_script() == town_sp.get_script()
+		and camp_sp.get_context() == SpellDetailPanelUI.Context.CAMP
+		and camp_ui.get_top_nav_hint_text() == String(tr_fn.call("UI_NAV_SPELL_TIER")),
+		"[19/CampE2E] Camp [스펠] opens shared SpellDetailPanelUI(CAMP) with UI_NAV_SPELL_TIER"
+	)
+
+	# 캠프에서는 school_a T3(spell_escape_warp)가 활성 상태임을 확인 (Town에서는 비활성)
+	var warp_camp_ok: bool = false
+	for sc_raw: Variant in (camp_sp.get_snapshot().get("schools", []) as Array):
+		var sc_d: Dictionary = sc_raw as Dictionary
+		if String(sc_d.get("school_id", "")) == "school_a":
+			var t_arr: Array = sc_d.get("tier_spells", []) as Array
+			var t3_arr: Array = t_arr[2] as Array if t_arr.size() > 2 else []
+			if not t3_arr.is_empty():
+				warp_camp_ok = bool((t3_arr[0] as Dictionary).get("can_cast", false))
+	var warp_town_ok: bool = true
+	for sc_raw: Variant in (town_sp.get_snapshot().get("schools", []) as Array):
+		var sc_d: Dictionary = sc_raw as Dictionary
+		if String(sc_d.get("school_id", "")) == "school_a":
+			var t_arr: Array = sc_d.get("tier_spells", []) as Array
+			var t3_arr: Array = t_arr[2] as Array if t_arr.size() > 2 else []
+			if not t3_arr.is_empty():
+				warp_town_ok = bool((t3_arr[0] as Dictionary).get("can_cast", false))
+	_assert(
+		warp_camp_ok and not warp_town_ok,
+		"[19/CampE2E] Same character sees spell_escape_warp ACTIVE in CampUI and DISABLED in TownUI"
+	)
+
+	# CampUI에서 school_b T1 회복 주문 3단계 시전 -> 즉시 HP 회복 & 슬롯 감소
+	camp_ui._input(_make_key_event(KEY_S))     # school_b (T1)
+	camp_ui._input(_make_key_event(KEY_ENTER)) # SPELL_SELECT
+	camp_ui._input(_make_key_event(KEY_ENTER)) # TARGET_SELECT
+	camp_ui._input(_make_key_event(KEY_ENTER)) # cast heal in camp!
+	_assert(
+		injured.chp > hp_before_camp_heal
+		and int(caster.get_spell_slot("school_b", 1).get("current", -1)) == 1
+		and camp_ui.get_top_nav_hint_text() == String(tr_fn.call("UI_NAV_SPELL_LIST")),
+		"[19/CampE2E] CampUI 3-stage spell cast heals ally HP immediately and decrements slot"
+	)
+
+	# Space 2회로 CAMP_SPELL_VIEW -> CAMP_SPELL_SELECT 복귀 확인
+	camp_ui._input(_make_key_event(KEY_SPACE)) # TIER_SELECT
+	camp_ui._input(_make_key_event(KEY_SPACE)) # CAMP_SPELL_SELECT (6)
+	_assert(int(camp_ui.get_screen_state()) == 6, "[19/CampE2E] Space exits SpellDetailPanelUI cleanly to CAMP_SPELL_SELECT")
+
+	main.queue_free()
+	await process_frame
+	if loc != null:
+		loc.call("set_locale", prev_locale)
+	else:
+		TranslationServer.set_locale(prev_locale)
+
+
+## 78. SPEC-19 전역 UI 스크롤바 0개 감사 및 SPEC-18 장비 상세 Tab 매트릭스 정리 검증
+func test_spec19_global_no_scrollbar_and_equip_matrix_cleanup() -> void:
+	print("-- test_spec19_global_no_scrollbar_and_equip_matrix_cleanup --")
+	var main_packed: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	if main_packed == null:
+		_assert(false, "[19/NoScroll] main.tscn loaded for global scrollbar audit")
+		return
+	var main: Node = main_packed.instantiate()
+	root.add_child(main)
+	await process_frame
+
+	var gs: GameState = main.get_node("GameState") as GameState
+	var town_ui: Control = main.get_node("DebugHUD/TownUI") as Control
+	var camp_ui: Control = main.get_node("DebugHUD/CampUI") as Control
+
+	# 1. TownUI, CampUI, StatusPanelUI, EquipmentDetailPanelUI, SpellDetailPanelUI 전역 노드 트리 스크롤바 감사
+	var found_scrolls: Array[String] = []
+	_collect_scrollbar_nodes(town_ui, found_scrolls)
+	_collect_scrollbar_nodes(camp_ui, found_scrolls)
+	_assert(
+		found_scrolls.is_empty(),
+		"[19/NoScroll] Zero ScrollContainer/VScrollBar/HScrollBar across TownUI, CampUI, StatusPanelUI, EquipmentDetailPanelUI, SpellDetailPanelUI (found=%s)" % [str(found_scrolls)]
+	)
+
+	# 2. EquipmentDetailPanelUI Page 1 Tab 매트릭스 정리 검증 (제목 제거, 스크롤바 0개, 성별|성향 1행 2열)
+	var eq_ui: EquipmentDetailPanelUI = town_ui.get_equipment_detail_panel_ui()
+	var db: DataDB = gs.data_db
+	var inst: Dictionary = {
+		"instance_id": "spec19_eq_1",
+		"item_id": "item_iron_sword",
+		"identified": true,
+	}
+	eq_ui.open_item(inst, db.get_item("item_iron_sword"), db)
+	eq_ui.handle_key_code(KEY_TAB) # expand conditions matrix
+
+	var eq_scrolls: Array[String] = []
+	_collect_scrollbar_nodes(eq_ui, eq_scrolls)
+	var eq_txt: String = eq_ui.get_visible_text()
+	var ga_row: Node = eq_ui.find_child("MatrixGenderAlignmentRow", true, false)
+	_assert(
+		eq_scrolls.is_empty()
+		and eq_ui.is_conditions_expanded()
+		and not eq_txt.contains("전체 장착 조건 매트릭스")
+		and not eq_txt.contains("Full Equip Conditions Matrix")
+		and ga_row is HBoxContainer
+		and (ga_row as HBoxContainer).get_child_count() == 2,
+		"[19/EquipMatrix] Page 1 Tab matrix removes title & ScrollContainer and renders Gender|Alignment 1-row 2-col split"
+	)
+
+	eq_ui.close_panel()
+	main.queue_free()
+	await process_frame
+
+
+func _collect_scrollbar_nodes(node: Node, out_paths: Array[String]) -> void:
+	if node == null:
+		return
+	if node is MessageLogUI:
+		return
+	if node is ScrollContainer or node is VScrollBar or node is HScrollBar:
+		out_paths.append(String(node.get_path()))
+	for child: Node in node.get_children():
+		_collect_scrollbar_nodes(child, out_paths)
 
 
 func _find_actor_result(results: Array[Dictionary], actor_id: String) -> Dictionary:

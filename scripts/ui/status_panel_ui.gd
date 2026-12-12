@@ -54,13 +54,13 @@ var _stat_rows: Dictionary = {} # stat_id -> {name_lbl, val_lbl, pips: Array[Dic
 
 var _spell_stocks_card: Panel
 var _spell_stocks_header_lbl: Label
-var _spell_stocks_scroll: ScrollContainer
+var _spell_stocks_clip: Control
 var _spell_stocks_vbox: VBoxContainer
 var _spell_stock_row_refs: Array[Dictionary] = []
 
 var _skills_card: Panel
 var _skills_header_lbl: Label
-var _skills_scroll: ScrollContainer
+var _skills_clip: Control
 var _skills_vbox: VBoxContainer
 var _skills_empty_lbl: Label
 
@@ -139,10 +139,6 @@ func set_page(page_idx: int) -> void:
 	var changed: bool = (_current_page != target)
 	_current_page = target
 	_ensure_layout()
-	if _skills_scroll != null:
-		_skills_scroll.scroll_vertical = 0
-	if _spell_stocks_scroll != null:
-		_spell_stocks_scroll.scroll_vertical = 0
 	_refresh_page_visibility_and_tabs()
 	if changed:
 		page_changed.emit(_current_page)
@@ -171,10 +167,6 @@ func toggle_race_expanded() -> bool:
 func reset_view_state() -> void:
 	_current_page = Page.CORE
 	_ensure_layout()
-	if _skills_scroll != null:
-		_skills_scroll.scroll_vertical = 0
-	if _spell_stocks_scroll != null:
-		_spell_stocks_scroll.scroll_vertical = 0
 	_affinity_panel.set_race_expanded(false)
 	_refresh_page_visibility_and_tabs()
 
@@ -501,21 +493,23 @@ func _build_page_core() -> void:
 	_spell_stocks_card.add_child(_spell_stocks_header_lbl)
 	_spell_stocks_card.add_child(_make_divider(Vector2(12.0, 29.0), 405.0))
 
-	_spell_stocks_scroll = ScrollContainer.new()
-	_spell_stocks_scroll.name = "SpellStocksScroll"
-	_spell_stocks_scroll.position = Vector2(12.0, 34.0)
-	_spell_stocks_scroll.custom_minimum_size = Vector2(405.0, 86.0)
-	_spell_stocks_scroll.size = Vector2(405.0, 86.0)
-	_spell_stocks_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_spell_stocks_card.add_child(_spell_stocks_scroll)
+	_spell_stocks_clip = Control.new()
+	_spell_stocks_clip.name = "SpellStocksClip"
+	_spell_stocks_clip.position = Vector2(12.0, 34.0)
+	_spell_stocks_clip.custom_minimum_size = Vector2(405.0, 86.0)
+	_spell_stocks_clip.size = Vector2(405.0, 86.0)
+	_spell_stocks_clip.clip_contents = true
+	_spell_stocks_clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_spell_stocks_card.add_child(_spell_stocks_clip)
 
 	_spell_stocks_vbox = VBoxContainer.new()
 	_spell_stocks_vbox.name = "SpellStocksVBox"
-	_spell_stocks_vbox.custom_minimum_size = Vector2(400.0, 0.0)
+	_spell_stocks_vbox.custom_minimum_size = Vector2(400.0, 86.0)
+	_spell_stocks_vbox.size = Vector2(400.0, 86.0)
 	_spell_stocks_vbox.add_theme_constant_override("separation", 2)
-	_spell_stocks_scroll.add_child(_spell_stocks_vbox)
+	_spell_stocks_clip.add_child(_spell_stocks_vbox)
 
-	# 4. 우측 상단: 보유 스킬 목록 (337 × 302)
+	# 4. 우측 상단: 보유 스킬 목록 (337 × 302, SPEC-19 무스크롤바 고정 슬롯)
 	_skills_card = _make_subcard("SkillsSubCard", Vector2(441.0, 74.0), Vector2(337.0, 302.0))
 	_page_core_root.add_child(_skills_card)
 
@@ -524,19 +518,21 @@ func _build_page_core() -> void:
 	_skills_card.add_child(_skills_header_lbl)
 	_skills_card.add_child(_make_divider(Vector2(12.0, 32.0), 313.0))
 
-	_skills_scroll = ScrollContainer.new()
-	_skills_scroll.name = "SkillsScroll"
-	_skills_scroll.position = Vector2(10.0, 38.0)
-	_skills_scroll.custom_minimum_size = Vector2(317.0, 256.0)
-	_skills_scroll.size = Vector2(317.0, 256.0)
-	_skills_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_skills_card.add_child(_skills_scroll)
+	_skills_clip = Control.new()
+	_skills_clip.name = "SkillsClip"
+	_skills_clip.position = Vector2(10.0, 38.0)
+	_skills_clip.custom_minimum_size = Vector2(317.0, 256.0)
+	_skills_clip.size = Vector2(317.0, 256.0)
+	_skills_clip.clip_contents = true
+	_skills_clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_skills_card.add_child(_skills_clip)
 
 	_skills_vbox = VBoxContainer.new()
 	_skills_vbox.name = "SkillsVBox"
-	_skills_vbox.custom_minimum_size = Vector2(310.0, 0.0)
+	_skills_vbox.custom_minimum_size = Vector2(310.0, 256.0)
+	_skills_vbox.size = Vector2(310.0, 256.0)
 	_skills_vbox.add_theme_constant_override("separation", 4)
-	_skills_scroll.add_child(_skills_vbox)
+	_skills_clip.add_child(_skills_vbox)
 
 	_skills_empty_lbl = _make_label(Vector2(12.0, 140.0), Vector2(313.0, 28.0), 13, UIPalette.TEXT_DISABLED)
 	_skills_empty_lbl.name = "SkillsEmptyLabel"
@@ -827,7 +823,7 @@ func _render_skills() -> void:
 	var skills_arr: Array = _snapshot.get("skills", []) as Array
 	var is_empty: bool = skills_arr.is_empty()
 	_skills_empty_lbl.visible = is_empty
-	_skills_scroll.visible = not is_empty
+	_skills_clip.visible = not is_empty
 	if is_empty:
 		return
 
