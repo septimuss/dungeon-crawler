@@ -28,6 +28,8 @@ const DIR_NAMES: Array[String] = ["N", "E", "S", "W"]
 
 static var _floor_events_overrides: Dictionary = {}
 static var _floor_extra_reserved_overrides: Dictionary = {}
+static var _floor_decor_props_overrides: Dictionary = {}
+static var _floor_surface_tags_overrides: Dictionary = {}
 
 ## 다층 맵 정의 (B1F, B2F, F1 야외 숲)
 ## 각 층은 dungeon_id, dungeon_name_key, name_key, short_name, biome, start_pos, start_facing, grid(20x20), events를 가진다.
@@ -122,6 +124,12 @@ const FLOORS: Dictionary = {
 					"target_facing": 2,
 				},
 			},
+		},
+		"surface_tags": {
+			Vector2i(6, 3): "water",
+			Vector2i(7, 3): "water",
+			Vector2i(7, 4): "water",
+			Vector2i(7, 5): "water",
 		},
 	},
 	2: {
@@ -368,18 +376,73 @@ static func clear_floor_extra_reserved_cells_overrides() -> void:
 	_floor_extra_reserved_overrides.clear()
 
 
+static func get_floor_decor_props(floor_id: int) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var raw: Variant = null
+	if _floor_decor_props_overrides.has(floor_id):
+		raw = _floor_decor_props_overrides[floor_id]
+	else:
+		var data: Dictionary = get_floor_data(floor_id)
+		raw = data.get("decor_props", [])
+	if raw is Array:
+		for item: Variant in (raw as Array):
+			if item is Dictionary:
+				result.append(item as Dictionary)
+	return result
+
+
+static func set_floor_decor_props_override(floor_id: int, decor_props: Array) -> void:
+	_floor_decor_props_overrides[floor_id] = decor_props.duplicate(true)
+
+
+static func clear_floor_decor_props_override(floor_id: int) -> void:
+	_floor_decor_props_overrides.erase(floor_id)
+
+
+static func clear_floor_decor_props_overrides() -> void:
+	_floor_decor_props_overrides.clear()
+
+
 static func get_floor_surface_tags(floor_id: int) -> Dictionary:
+	if _floor_surface_tags_overrides.has(floor_id):
+		var ov: Variant = _floor_surface_tags_overrides[floor_id]
+		if ov is Dictionary:
+			return ov as Dictionary
 	var data: Dictionary = get_floor_data(floor_id)
 	var raw: Variant = data.get("surface_tags", {})
 	return raw as Dictionary if raw is Dictionary else {}
 
 
-static func get_surface_tag(grid_pos: Vector2i, floor_id: int = START_FLOOR) -> String:
+static func set_floor_surface_tags_override(floor_id: int, tags: Dictionary) -> void:
+	_floor_surface_tags_overrides[floor_id] = tags.duplicate(true)
+
+
+static func clear_floor_surface_tags_overrides() -> void:
+	_floor_surface_tags_overrides.clear()
+
+
+static func get_surface_tags_at(grid_pos: Vector2i, floor_id: int = START_FLOOR) -> Array[String]:
+	var result: Array[String] = []
 	var tags: Dictionary = get_floor_surface_tags(floor_id)
-	if tags.has(grid_pos):
-		var tag_str: String = String(tags[grid_pos]).strip_edges()
-		if not tag_str.is_empty():
-			return tag_str
+	if not tags.has(grid_pos):
+		return result
+	var raw: Variant = tags[grid_pos]
+	if raw is String:
+		var s: String = (raw as String).strip_edges()
+		if not s.is_empty():
+			result.append(s)
+	elif raw is Array:
+		for item: Variant in (raw as Array):
+			var s: String = String(item).strip_edges()
+			if not s.is_empty() and not result.has(s):
+				result.append(s)
+	return result
+
+
+static func get_surface_tag(grid_pos: Vector2i, floor_id: int = START_FLOOR) -> String:
+	var normalized: Array[String] = get_surface_tags_at(grid_pos, floor_id)
+	if not normalized.is_empty():
+		return normalized[0]
 	return "default"
 
 

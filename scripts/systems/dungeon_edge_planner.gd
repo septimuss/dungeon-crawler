@@ -33,13 +33,18 @@ static func generate(
 	outer_corner_variant_count: int = 1,
 	base_prop_density_pct: int = DEFAULT_BASE_PROP_DENSITY_PCT,
 	base_prop_variant_count: int = 1,
-	min_event_clearance: float = DEFAULT_MIN_EVENT_CLEARANCE
+	min_event_clearance: float = DEFAULT_MIN_EVENT_CLEARANCE,
+	edge_prop_height_offset: float = 0.0,
+	enable_vault_ribs: bool = false,
+	vault_rib_stride: int = 2,
+	vault_rib_variant_count: int = 1
 ) -> Dictionary:
 	var ground: Array[Vector2i] = []
 	var edges: Array[Dictionary] = []
 	var trees: Array[Dictionary] = []
 	var outer_corners: Array[Dictionary] = []
 	var edge_props: Array[Dictionary] = []
+	var vault_ribs: Array[Dictionary] = []
 	var counts: Dictionary = {}
 	var edge_lookup: Dictionary = {}
 
@@ -81,6 +86,8 @@ static func generate(
 	var safe_tree_variants: int = maxi(tree_variant_count, 1)
 	var safe_outer_corner_variants: int = maxi(outer_corner_variant_count, 1)
 	var safe_base_prop_variants: int = maxi(base_prop_variant_count, 1)
+	var safe_vault_rib_variants: int = maxi(vault_rib_variant_count, 1)
+	var safe_vault_stride: int = maxi(vault_rib_stride, 1)
 	var clamped_prop_density: int = clampi(base_prop_density_pct, 0, 100)
 	var half_tile: float = tile_size * 0.5
 	var clearance_radius: float = half_tile + maxf(min_event_clearance, 0.0)
@@ -98,6 +105,42 @@ static func generate(
 
 			ground.append(p)
 			var excluded_for_tree: bool = (cell == MapData.TILE_DOOR) or reserved_set.has(p)
+
+			# 아치 볼트 리브 배치(SPEC-27): 문이 아닌 양벽 통로 타일에 결정론적 stride 간격으로 산출
+			if enable_vault_ribs and cell != MapData.TILE_DOOR and ((gx + gy) % safe_vault_stride == 0):
+				var ns_walls: bool = (
+					MapData.is_wall(Vector2i(gx, gy - 1), floor_id)
+					and MapData.is_wall(Vector2i(gx, gy + 1), floor_id)
+				)
+				var ew_walls: bool = (
+					MapData.is_wall(Vector2i(gx - 1, gy), floor_id)
+					and MapData.is_wall(Vector2i(gx + 1, gy), floor_id)
+				)
+				var has_rib: bool = false
+				var rib_rot_y: float = 0.0
+				if ns_walls and not ew_walls:
+					has_rib = true
+					rib_rot_y = PI * 0.5
+				elif ew_walls and not ns_walls:
+					has_rib = true
+					rib_rot_y = 0.0
+				if has_rib:
+					var rib_area: Vector2i = Vector2i(
+						floori(float(p.x) / float(safe_region)),
+						floori(float(p.y) / float(safe_region))
+					)
+					var rib_xf: Transform3D = Transform3D(
+						Basis(Vector3.UP, rib_rot_y),
+						MapData.grid_to_world(p, tile_size, 0.0)
+					)
+					var rib_variant: int = seed_for(floor_id, p, 0, 263) % safe_vault_rib_variants
+					vault_ribs.append({
+						"p": p,
+						"rot_y": rib_rot_y,
+						"xf": rib_xf,
+						"area": rib_area,
+						"variant": rib_variant,
+					})
 
 			for i: int in range(MapData.DIR_VECTORS.size()):
 				var d: Vector2i = MapData.DIR_VECTORS[i]
@@ -138,13 +181,14 @@ static func generate(
 				counts[wall] = int(counts.get(wall, 0)) + 1
 
 				if not excluded_for_tree:
-					# 벽 하단 소형 프롭 부착점 (통로 돌출 <= 0.35m, 좌우 [-0.55, +0.55]m)
+					# 벽면 프롭 부착점 (바닥 프롭: Y=0, 통로 돌출 0.10~0.25m / 벽걸이 프롭: Y=edge_prop_height_offset, 벽면 밀착 Z=-0.06m)
 					if clamped_prop_density > 0 and (seed_for(floor_id, p, i, 211) % 100 < clamped_prop_density):
 						var rx_norm: float = float(seed_for(floor_id, p, i, 223) % 10001) / 10000.0
 						var rz_norm: float = float(seed_for(floor_id, p, i, 227) % 10001) / 10000.0
 						var jitter_x: float = lerpf(-0.55, 0.55, rx_norm)
-						var jitter_z: float = lerpf(0.10, 0.25, rz_norm)
-						var prop_xf: Transform3D = frame.translated_local(Vector3(jitter_x, 0.0, -jitter_z))
+						var prop_y: float = maxf(edge_prop_height_offset, 0.0)
+						var jitter_z: float = 0.06 if prop_y > 0.0 else lerpf(0.10, 0.25, rz_norm)
+						var prop_xf: Transform3D = frame.translated_local(Vector3(jitter_x, prop_y, -jitter_z))
 						var prop_variant: int = seed_for(floor_id, p, i, 229) % safe_base_prop_variants
 						edge_props.append({
 							"p": p,
@@ -243,6 +287,7 @@ static func generate(
 		"trees": trees,
 		"outer_corners": outer_corners,
 		"edge_props": edge_props,
+		"vault_ribs": vault_ribs,
 		"counts": counts,
 		"reserved": reserved,
 		"edge_lookup": edge_lookup,

@@ -16,9 +16,11 @@ const EVENT_MARKER_COLOR: Color = Color(0.26, 0.64, 0.40)
 const GENERATED_NODE_NAMES: Array[String] = [
 	"FloorMesh",
 	"SwampFloorMesh",
+	"WaterFloorMesh",
 	"CeilingMesh",
 	"WallMesh",
 	"DoorMesh",
+	"DoorLintelMesh",
 	"StairsDownMesh",
 	"StairsUpMesh",
 	"EventMarkerMesh",
@@ -27,6 +29,8 @@ const GENERATED_NODE_NAMES: Array[String] = [
 	"GodRayMesh",
 	"OutdoorProps",
 	"EventProps",
+	"DecorProps",
+	"LanternLights",
 ]
 
 @export var game_state: GameState
@@ -41,6 +45,7 @@ var current_built_floor: int = MapData.START_FLOOR
 var current_biome_id: String = BiomeConfig.DEFAULT_BIOME_ID
 var last_default_floor_quad_count: int = 0
 var last_swamp_floor_quad_count: int = 0
+var last_water_floor_quad_count: int = 0
 var last_wall_quad_count: int = 0
 var last_door_height: float = 0.0
 var last_modular_plan: Dictionary = {}
@@ -53,15 +58,19 @@ var _modular_tree_mesh_overrides: Array[Mesh] = []
 var _modular_corner_mesh_overrides: Array[Mesh] = []
 var _modular_canopy_mesh_overrides: Array[Mesh] = []
 var _modular_base_prop_mesh_overrides: Array[Mesh] = []
+var _modular_vault_rib_mesh_overrides: Array[Mesh] = []
 var _event_prop_nodes: Dictionary = {}
 var _event_prop_meta: Dictionary = {}
+var _decor_prop_nodes: Dictionary = {}
 var _local_asset_registry: AssetRegistry = null
 
 var floor_mesh_instance: MeshInstance3D
 var swamp_floor_mesh_instance: MeshInstance3D
+var water_floor_mesh_instance: MeshInstance3D
 var ceiling_mesh_instance: MeshInstance3D
 var wall_mesh_instance: MeshInstance3D
 var door_mesh_instance: MeshInstance3D
+var door_lintel_mesh_instance: MeshInstance3D
 var stairs_down_mesh_instance: MeshInstance3D
 var stairs_up_mesh_instance: MeshInstance3D
 var event_marker_mesh_instance: MeshInstance3D
@@ -70,6 +79,8 @@ var foliage_multimesh_instance: MultiMeshInstance3D
 var god_ray_mesh_instance: MeshInstance3D
 var outdoor_props_root: Node3D
 var event_props_root: Node3D
+var decor_props_root: Node3D
+var lantern_lights_root: Node3D
 
 
 func _ready() -> void:
@@ -116,11 +127,20 @@ func clear_modular_mesh_overrides() -> void:
 	_modular_corner_mesh_overrides.clear()
 	_modular_canopy_mesh_overrides.clear()
 	_modular_base_prop_mesh_overrides.clear()
+	_modular_vault_rib_mesh_overrides.clear()
 
 
 func get_event_prop_node(event_id: String) -> Node3D:
 	if _event_prop_nodes.has(event_id):
 		var node: Variant = _event_prop_nodes[event_id]
+		if is_instance_valid(node) and node is Node3D:
+			return node as Node3D
+	return null
+
+
+func get_decor_prop_node(decor_id: String) -> Node3D:
+	if _decor_prop_nodes.has(decor_id):
+		var node: Variant = _decor_prop_nodes[decor_id]
 		if is_instance_valid(node) and node is Node3D:
 			return node as Node3D
 	return null
@@ -132,6 +152,19 @@ func set_event_prop_visible(event_id: String, is_visible: bool) -> void:
 		node.visible = is_visible
 
 
+func set_event_prop_state(event_id: String, state_name: String) -> void:
+	var holder: Node3D = get_event_prop_node(event_id)
+	if holder == null or not _event_prop_meta.has(event_id):
+		return
+	var meta: Dictionary = _event_prop_meta[event_id] as Dictionary
+	if not meta.has("state_scenes"):
+		return
+	var state_scenes: Dictionary = meta["state_scenes"] as Dictionary
+	var world_base: Vector3 = meta.get("world_base", holder.position) as Vector3
+	_apply_state_scene_to_holder(holder, state_scenes, state_name, world_base)
+	meta["current_state"] = state_name
+
+
 func sync_triggered_event_props(triggered_ids: Dictionary) -> void:
 	for ev_id_key: Variant in _event_prop_meta.keys():
 		var ev_id: String = String(ev_id_key)
@@ -140,6 +173,67 @@ func sync_triggered_event_props(triggered_ids: Dictionary) -> void:
 			continue
 		var is_triggered: bool = bool(triggered_ids.get(ev_id, false))
 		set_event_prop_visible(ev_id, not is_triggered)
+
+
+func sync_event_prop_states(triggered_ids: Dictionary, event_states: Dictionary) -> void:
+	for ev_id_key: Variant in _event_prop_meta.keys():
+		var ev_id: String = String(ev_id_key)
+		var meta: Dictionary = _event_prop_meta[ev_id_key] as Dictionary
+		if meta.has("state_scenes"):
+			var target_state: String = String(event_states.get(ev_id, "default")).strip_edges()
+			if target_state.is_empty():
+				target_state = "default"
+			set_event_prop_state(ev_id, target_state)
+	sync_triggered_event_props(triggered_ids)
+
+
+func clear_dungeon() -> void:
+	_clear_existing_meshes()
+
+
+## SPEC-29: 수동 장식(DecorProps) 9종 고정 앵커의 타일 로컬 Transform3D를 계산한다.
+## 로컬 -Z가 통로 정면을 향하는 프로젝트 3D 모듈 규약을 따른다.
+static func resolve_decor_anchor_transform(anchor: String, tile_sz: float = 2.0) -> Transform3D:
+	var half: float = tile_sz * 0.5
+	const WALL_MARGIN: float = 0.04
+	const CORNER_INSET: float = 0.25
+	var wall_d: float = half - WALL_MARGIN
+	var corner_d: float = half - CORNER_INSET
+
+	var clean: String = anchor.strip_edges().to_lower()
+	var offset: Vector3 = Vector3.ZERO
+	var rot_y_deg: float = 0.0
+
+	match clean:
+		"north_wall":
+			offset = Vector3(0.0, 0.0, -wall_d)
+			rot_y_deg = 180.0
+		"south_wall":
+			offset = Vector3(0.0, 0.0, wall_d)
+			rot_y_deg = 0.0
+		"east_wall":
+			offset = Vector3(wall_d, 0.0, 0.0)
+			rot_y_deg = 90.0
+		"west_wall":
+			offset = Vector3(-wall_d, 0.0, 0.0)
+			rot_y_deg = -90.0
+		"ne_corner":
+			offset = Vector3(corner_d, 0.0, -corner_d)
+			rot_y_deg = 135.0
+		"nw_corner":
+			offset = Vector3(-corner_d, 0.0, -corner_d)
+			rot_y_deg = -135.0
+		"se_corner":
+			offset = Vector3(corner_d, 0.0, corner_d)
+			rot_y_deg = 45.0
+		"sw_corner":
+			offset = Vector3(-corner_d, 0.0, corner_d)
+			rot_y_deg = -45.0
+		_:
+			offset = Vector3.ZERO
+			rot_y_deg = 0.0
+
+	return Transform3D(Basis(Vector3.UP, deg_to_rad(rot_y_deg)), offset)
 
 
 func build_dungeon() -> void:
@@ -167,6 +261,7 @@ func build_floor(floor_id: int) -> void:
 	var modular_corner_meshes: Array[Mesh] = []
 	var modular_canopy_meshes: Array[Mesh] = []
 	var modular_base_prop_meshes: Array[Mesh] = []
+	var modular_vault_rib_meshes: Array[Mesh] = []
 	var modular_plan: Dictionary = {}
 	var modular_edge_lookup: Dictionary = {}
 
@@ -181,6 +276,8 @@ func build_floor(floor_id: int) -> void:
 			modular_canopy_meshes = _resolve_module_meshes(modular_cfg.modular_canopy_paths, _modular_canopy_mesh_overrides)
 		if modular_cfg.enable_modular_edge_props:
 			modular_base_prop_meshes = _resolve_module_meshes(modular_cfg.modular_base_prop_paths, _modular_base_prop_mesh_overrides)
+		if modular_cfg.enable_modular_vault_ribs:
+			modular_vault_rib_meshes = _resolve_module_meshes(modular_cfg.modular_vault_rib_paths, _modular_vault_rib_mesh_overrides)
 		var extra_reserved: Array[Vector2i] = MapData.get_floor_extra_reserved_cells(floor_id)
 		modular_plan = DungeonEdgePlanner.generate(
 			floor_id,
@@ -193,7 +290,12 @@ func build_floor(floor_id: int) -> void:
 			maxi(modular_tree_meshes.size(), 1),
 			maxi(modular_corner_meshes.size(), 1),
 			modular_cfg.modular_base_prop_density_pct,
-			maxi(modular_base_prop_meshes.size(), 1)
+			maxi(modular_base_prop_meshes.size(), 1),
+			DungeonEdgePlanner.DEFAULT_MIN_EVENT_CLEARANCE,
+			modular_cfg.modular_edge_prop_height_offset,
+			modular_cfg.enable_modular_vault_ribs,
+			modular_cfg.vault_rib_stride,
+			maxi(modular_vault_rib_meshes.size(), 1)
 		)
 		last_modular_plan = modular_plan
 		if modular_cfg.enable_modular_walls and not modular_wall_meshes.is_empty():
@@ -201,34 +303,41 @@ func build_floor(floor_id: int) -> void:
 
 	var floor_st: SurfaceTool = SurfaceTool.new()
 	var swamp_floor_st: SurfaceTool = SurfaceTool.new()
+	var water_floor_st: SurfaceTool = SurfaceTool.new()
 	var ceiling_st: SurfaceTool = SurfaceTool.new()
 	var wall_st: SurfaceTool = SurfaceTool.new()
 	var door_st: SurfaceTool = SurfaceTool.new()
+	var door_lintel_st: SurfaceTool = SurfaceTool.new()
 	var stairs_down_st: SurfaceTool = SurfaceTool.new()
 	var stairs_up_st: SurfaceTool = SurfaceTool.new()
 	var event_marker_st: SurfaceTool = SurfaceTool.new()
 
 	floor_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	swamp_floor_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	water_floor_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	if not is_outdoor:
 		ceiling_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	wall_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	door_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	door_lintel_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	stairs_down_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	stairs_up_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	event_marker_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 	var half: float = tile_size * 0.5
 	var outdoor_wall_height: float = wall_height * outdoor_wall_height_scale
-	var wall_h: float = outdoor_wall_height if is_outdoor else wall_height
+	var indoor_wall_height: float = maxf(modular_cfg.indoor_ceiling_height, wall_height)
+	var wall_h: float = outdoor_wall_height if is_outdoor else indoor_wall_height
 	var door_height: float = wall_height * float(biome.get("wall_height_scale", 1.0)) if is_outdoor else wall_height
 	last_door_height = door_height
 	var floor_quads: int = 0
 	var swamp_floor_quads: int = 0
+	var water_floor_quads: int = 0
 	var swamp_cells: Array[Vector2i] = []
 	var ceiling_quads: int = 0
 	var wall_quads: int = 0
 	var door_quads: int = 0
+	var door_lintel_quads: int = 0
 	var stairs_down_quads: int = 0
 	var stairs_up_quads: int = 0
 	var event_marker_quads: int = 0
@@ -259,11 +368,15 @@ func build_floor(floor_id: int) -> void:
 			var se_c: Vector3 = Vector3(x1, wall_h, z1)
 			var sw_c: Vector3 = Vector3(x0, wall_h, z1)
 
-			# 1. 바닥 쿼드 (노멀 +Y) — surface_tag == "swamp"는 SwampFloorMesh로 완전 분리(동일 평면 중복 0개)
-			if MapData.get_surface_tag(pos, floor_id) == "swamp":
+			# 1. 바닥 쿼드 (노멀 +Y) — "swamp" / "water" 태그는 전용 바닥 메시로 완전 분리(동일 평면 중복 0개)
+			var surface_tag: String = MapData.get_surface_tag(pos, floor_id)
+			if surface_tag == "swamp":
 				_add_quad(swamp_floor_st, nw_f, ne_f, se_f, sw_f, Vector3.UP)
 				swamp_floor_quads += 1
 				swamp_cells.append(pos)
+			elif surface_tag == "water":
+				_add_quad(water_floor_st, nw_f, ne_f, se_f, sw_f, Vector3.UP)
+				water_floor_quads += 1
 			else:
 				_add_quad(floor_st, nw_f, ne_f, se_f, sw_f, Vector3.UP)
 				floor_quads += 1
@@ -293,9 +406,14 @@ func build_floor(floor_id: int) -> void:
 			# 4. 문(2) 타일인 경우 인접 벽 방향에 맞춰 타일 중앙에 양면 얇은 문짝 생성 (door_height 독립 유지)
 			if MapData.is_door(pos, floor_id):
 				door_quads += _add_door_geometry(door_st, pos, floor_id, cx, cz, x0, x1, z0, z1, door_height)
+				if not is_outdoor and wall_h > door_height + 0.001:
+					door_lintel_quads += _add_door_lintel_geometry(
+						door_lintel_st, pos, floor_id, cx, cz, x0, x1, z0, z1, door_height, wall_h
+					)
 
 	last_default_floor_quad_count = floor_quads
 	last_swamp_floor_quad_count = swamp_floor_quads
+	last_water_floor_quad_count = water_floor_quads
 	last_wall_quad_count = wall_quads
 
 	# 5. 층별 이벤트(계단 단차 / 상호작용 표식) 바닥 메시 생성
@@ -337,13 +455,31 @@ func build_floor(floor_id: int) -> void:
 		swamp_floor_mesh_instance = _finalize_mesh_node("SwampFloorMesh", swamp_floor_st, swamp_floor_quads, swamp_mat)
 	else:
 		swamp_floor_mesh_instance = null
+	if water_floor_quads > 0:
+		var water_mat: StandardMaterial3D = _create_water_floor_material(resolved_biome_id, modular_cfg)
+		water_floor_mesh_instance = _finalize_mesh_node("WaterFloorMesh", water_floor_st, water_floor_quads, water_mat)
+	else:
+		water_floor_mesh_instance = null
 	if not is_outdoor:
-		var ceiling_mat: StandardMaterial3D = _create_biome_material(resolved_biome_id, "ceiling")
+		var ceiling_mat: StandardMaterial3D = _resolve_pbr_ceiling_material(modular_cfg)
+		if ceiling_mat == null:
+			ceiling_mat = _resolve_pbr_wall_rock_material(modular_cfg)
+		if ceiling_mat == null:
+			ceiling_mat = _create_biome_material(resolved_biome_id, "ceiling")
 		ceiling_mesh_instance = _finalize_mesh_node("CeilingMesh", ceiling_st, ceiling_quads, ceiling_mat)
 	else:
 		ceiling_mesh_instance = null
 	wall_mesh_instance = _finalize_mesh_node("WallMesh", wall_st, wall_quads, wall_mat)
 	door_mesh_instance = _finalize_mesh_node("DoorMesh", door_st, door_quads, door_mat)
+	if door_lintel_quads > 0:
+		var lintel_mat: StandardMaterial3D = _resolve_pbr_trim_material(modular_cfg)
+		if lintel_mat == null:
+			lintel_mat = _resolve_pbr_wall_rock_material(modular_cfg)
+		if lintel_mat == null:
+			lintel_mat = wall_mat
+		door_lintel_mesh_instance = _finalize_mesh_node("DoorLintelMesh", door_lintel_st, door_lintel_quads, lintel_mat)
+	else:
+		door_lintel_mesh_instance = null
 	stairs_down_mesh_instance = _finalize_mesh_node("StairsDownMesh", stairs_down_st, stairs_down_quads, stairs_down_mat)
 	stairs_up_mesh_instance = _finalize_mesh_node("StairsUpMesh", stairs_up_st, stairs_up_quads, stairs_up_mat)
 	event_marker_mesh_instance = _finalize_mesh_node("EventMarkerMesh", event_marker_st, event_marker_quads, event_marker_mat)
@@ -362,6 +498,7 @@ func build_floor(floor_id: int) -> void:
 				modular_corner_meshes,
 				modular_canopy_meshes,
 				modular_base_prop_meshes,
+				modular_vault_rib_meshes,
 				swamp_cells
 			)
 		else:
@@ -375,15 +512,19 @@ func build_floor(floor_id: int) -> void:
 			modular_tree_meshes,
 			modular_corner_meshes,
 			modular_canopy_meshes,
-			modular_base_prop_meshes
+			modular_base_prop_meshes,
+			modular_vault_rib_meshes
 		)
+		if modular_cfg.lantern_lights_enabled and not modular_base_prop_meshes.is_empty():
+			_build_lantern_lights(modular_cfg, modular_plan)
 		if not swamp_cells.is_empty():
 			_build_swamp_surface_effects(swamp_cells, modular_cfg)
 
-	# 7. 실내·실외 공통 이벤트 3D 오브젝트(EventProps) 생성 및 1회성 완료 상태 복원
+	# 7. 실내·실외 공통 이벤트 3D 오브젝트(EventProps) 및 수동 장식(DecorProps) 생성 + 상태 복원
 	_build_event_props(floor_id)
+	_build_decor_props(floor_id)
 	if game_state != null:
-		sync_triggered_event_props(game_state.triggered_events)
+		sync_event_prop_states(game_state.triggered_events, game_state.event_states)
 
 	floor_built.emit(floor_id, resolved_biome_id)
 
@@ -397,9 +538,11 @@ func _clear_existing_meshes() -> void:
 
 	floor_mesh_instance = null
 	swamp_floor_mesh_instance = null
+	water_floor_mesh_instance = null
 	ceiling_mesh_instance = null
 	wall_mesh_instance = null
 	door_mesh_instance = null
+	door_lintel_mesh_instance = null
 	stairs_down_mesh_instance = null
 	stairs_up_mesh_instance = null
 	event_marker_mesh_instance = null
@@ -408,8 +551,11 @@ func _clear_existing_meshes() -> void:
 	god_ray_mesh_instance = null
 	outdoor_props_root = null
 	event_props_root = null
+	decor_props_root = null
+	lantern_lights_root = null
 	last_default_floor_quad_count = 0
 	last_swamp_floor_quad_count = 0
+	last_water_floor_quad_count = 0
 	last_wall_quad_count = 0
 	last_door_height = 0.0
 	last_modular_plan = {}
@@ -417,6 +563,7 @@ func _clear_existing_meshes() -> void:
 	last_event_marker_positions.clear()
 	_event_prop_nodes.clear()
 	_event_prop_meta.clear()
+	_decor_prop_nodes.clear()
 
 
 func _resolve_modular_edge_config(biome_id: String, biome: Dictionary) -> BiomeConfig:
@@ -454,9 +601,34 @@ func _resolve_pbr_wall_rock_material(modular_cfg: BiomeConfig) -> StandardMateri
 	return _get_asset_registry().load_pbr_material({
 		"base_path": modular_cfg.pbr_wall_rock_base_path,
 		"normal_scale": modular_cfg.pbr_normal_scale,
-		"triplanar": true,
-		"triplanar_scale": modular_cfg.pbr_rock_triplanar_scale,
+		"use_triplanar": modular_cfg.pbr_wall_use_triplanar,
+		"triplanar_scale": modular_cfg.pbr_wall_rock_scale,
 		"triplanar_sharpness": modular_cfg.pbr_rock_triplanar_sharpness,
+		"uv1_scale": Vector3.ONE,
+		"cull_mode": BaseMaterial3D.CULL_DISABLED,
+	})
+
+
+func _resolve_pbr_ceiling_material(modular_cfg: BiomeConfig) -> StandardMaterial3D:
+	if modular_cfg == null or modular_cfg.pbr_ceiling_base_path.is_empty():
+		return null
+	return _get_asset_registry().load_pbr_material({
+		"base_path": modular_cfg.pbr_ceiling_base_path,
+		"normal_scale": modular_cfg.pbr_normal_scale,
+		"use_triplanar": false,
+		"uv1_scale": Vector3.ONE,
+		"cull_mode": BaseMaterial3D.CULL_DISABLED,
+	})
+
+
+func _resolve_pbr_trim_material(modular_cfg: BiomeConfig) -> StandardMaterial3D:
+	if modular_cfg == null or modular_cfg.pbr_trim_base_path.is_empty():
+		return null
+	return _get_asset_registry().load_pbr_material({
+		"base_path": modular_cfg.pbr_trim_base_path,
+		"normal_scale": modular_cfg.pbr_normal_scale,
+		"use_triplanar": false,
+		"uv1_scale": Vector3.ONE,
 		"cull_mode": BaseMaterial3D.CULL_DISABLED,
 	})
 
@@ -512,6 +684,16 @@ func _ensure_event_props_root() -> Node3D:
 	return root
 
 
+func _ensure_decor_props_root() -> Node3D:
+	if decor_props_root != null and is_instance_valid(decor_props_root):
+		return decor_props_root
+	var root: Node3D = Node3D.new()
+	root.name = "DecorProps"
+	add_child(root)
+	decor_props_root = root
+	return root
+
+
 func _build_modular_outdoor_layer(
 	floor_id: int,
 	biome_id: String,
@@ -523,6 +705,7 @@ func _build_modular_outdoor_layer(
 	corner_meshes: Array[Mesh],
 	canopy_meshes: Array[Mesh],
 	base_prop_meshes: Array[Mesh],
+	vault_rib_meshes: Array[Mesh],
 	swamp_cells: Array[Vector2i]
 ) -> void:
 	_build_modular_props_container(
@@ -533,8 +716,11 @@ func _build_modular_outdoor_layer(
 		tree_meshes,
 		corner_meshes,
 		canopy_meshes,
-		base_prop_meshes
+		base_prop_meshes,
+		vault_rib_meshes
 	)
+	if modular_cfg.lantern_lights_enabled and not base_prop_meshes.is_empty():
+		_build_lantern_lights(modular_cfg, modular_plan)
 
 	var has_modular_trees: bool = modular_cfg.enable_modular_trees and (not tree_meshes.is_empty())
 	if not has_modular_trees:
@@ -564,20 +750,26 @@ func _build_modular_props_container(
 	tree_meshes: Array[Mesh],
 	corner_meshes: Array[Mesh],
 	canopy_meshes: Array[Mesh],
-	base_prop_meshes: Array[Mesh]
+	base_prop_meshes: Array[Mesh],
+	vault_rib_meshes: Array[Mesh] = []
 ) -> void:
 	var has_modular_canopy: bool = (not tree_meshes.is_empty()) and (not canopy_meshes.is_empty())
+	var vault_ribs: Array = modular_plan.get("vault_ribs", []) as Array
+	var has_vault_ribs: bool = (not vault_rib_meshes.is_empty()) and (not vault_ribs.is_empty())
 	if (
 		wall_meshes.is_empty()
 		and tree_meshes.is_empty()
 		and corner_meshes.is_empty()
 		and base_prop_meshes.is_empty()
 		and not has_modular_canopy
+		and not has_vault_ribs
 	):
 		return
 
 	var root: Node3D = _ensure_outdoor_props_root()
 	var rock_pbr_mat: StandardMaterial3D = _resolve_pbr_wall_rock_material(modular_cfg)
+	var trim_pbr_mat: StandardMaterial3D = _resolve_pbr_trim_material(modular_cfg)
+	var arch_trim_mat: StandardMaterial3D = trim_pbr_mat if trim_pbr_mat != null else rock_pbr_mat
 	var bark_pbr_mat: StandardMaterial3D = _resolve_pbr_tree_bark_material(modular_cfg)
 
 	if not wall_meshes.is_empty():
@@ -585,7 +777,7 @@ func _build_modular_props_container(
 		walls_root.name = "ModularWalls"
 		root.add_child(walls_root)
 		var edges: Array = modular_plan.get("edges", []) as Array
-		_populate_modular_multimeshes(walls_root, edges, wall_meshes, rock_pbr_mat)
+		_populate_modular_multimeshes(walls_root, edges, wall_meshes, rock_pbr_mat, trim_pbr_mat)
 
 	if not tree_meshes.is_empty():
 		var trees_root: Node3D = Node3D.new()
@@ -599,7 +791,7 @@ func _build_modular_props_container(
 		corners_root.name = "ModularCorners"
 		root.add_child(corners_root)
 		var corners: Array = modular_plan.get("outer_corners", []) as Array
-		_populate_modular_multimeshes(corners_root, corners, corner_meshes, rock_pbr_mat)
+		_populate_modular_multimeshes(corners_root, corners, corner_meshes, arch_trim_mat)
 
 	if has_modular_canopy:
 		var canopy_root: Node3D = Node3D.new()
@@ -615,6 +807,55 @@ func _build_modular_props_container(
 		root.add_child(props_root)
 		var edge_props: Array = modular_plan.get("edge_props", []) as Array
 		_populate_modular_multimeshes(props_root, edge_props, base_prop_meshes)
+
+	if has_vault_ribs:
+		var vault_root: Node3D = Node3D.new()
+		vault_root.name = "ModularVaultRibs"
+		root.add_child(vault_root)
+		_populate_modular_multimeshes(vault_root, vault_ribs, vault_rib_meshes, arch_trim_mat)
+
+
+func _build_lantern_lights(modular_cfg: BiomeConfig, modular_plan: Dictionary) -> void:
+	var max_count: int = clampi(modular_cfg.lantern_light_max_count, 0, 64)
+	if max_count <= 0:
+		return
+	var edge_props: Array = modular_plan.get("edge_props", []) as Array
+	if edge_props.is_empty():
+		return
+
+	var stride: int = maxi(modular_cfg.lantern_light_stride, 1)
+	var lights_root: Node3D = Node3D.new()
+	lights_root.name = "LanternLights"
+
+	var spawned: int = 0
+	for idx: int in range(edge_props.size()):
+		if idx % stride != 0:
+			continue
+		if spawned >= max_count:
+			break
+		var ep_raw: Variant = edge_props[idx]
+		if not (ep_raw is Dictionary):
+			continue
+		var ep_xf: Transform3D = (ep_raw as Dictionary).get("xf", Transform3D.IDENTITY) as Transform3D
+		var light_pos: Vector3 = ep_xf * Vector3(0.0, 0.02, -0.18)
+
+		var light: OmniLight3D = OmniLight3D.new()
+		light.name = "LanternLight_%02d" % spawned
+		light.position = light_pos
+		light.light_color = modular_cfg.lantern_light_color
+		light.light_energy = modular_cfg.lantern_light_energy
+		light.omni_range = modular_cfg.lantern_light_range
+		light.omni_attenuation = 1.35
+		light.shadow_enabled = false
+		lights_root.add_child(light)
+		spawned += 1
+
+	if spawned == 0:
+		lights_root.free()
+		return
+
+	add_child(lights_root)
+	lantern_lights_root = lights_root
 
 
 func _compute_canopy_y_for_tree(
@@ -636,8 +877,42 @@ func _is_multi_prop_event(ev: Dictionary) -> bool:
 	return raw_props is Array and not (raw_props as Array).is_empty()
 
 
+func _has_state_scenes(ev: Dictionary) -> bool:
+	var raw_ss: Variant = ev.get("state_scenes", null)
+	return raw_ss is Dictionary and not (raw_ss as Dictionary).is_empty()
+
+
+func _normalize_state_scene_entry(raw: Variant) -> Dictionary:
+	if raw == null:
+		return {}
+	if raw is String:
+		var path_str: String = (raw as String).strip_edges()
+		if path_str.is_empty():
+			return {}
+		return {"prop_scene": path_str}
+	if raw is Dictionary:
+		return raw as Dictionary
+	return {}
+
+
+func _resolve_state_scene_spec(state_scenes: Dictionary, state_name: String) -> Dictionary:
+	if state_scenes.has(state_name):
+		return _normalize_state_scene_entry(state_scenes[state_name])
+	if state_scenes.has("default"):
+		return _normalize_state_scene_entry(state_scenes["default"])
+	return {}
+
+
 func _collect_event_prop_entries(ev: Dictionary) -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
+	if _has_state_scenes(ev):
+		var ss: Dictionary = ev.get("state_scenes", {}) as Dictionary
+		var ev_id: String = String(ev.get("id", "")).strip_edges()
+		var cur_state: String = game_state.get_event_state(ev_id, "default") if (game_state != null and not ev_id.is_empty()) else "default"
+		var spec: Dictionary = _resolve_state_scene_spec(ss, cur_state)
+		if not spec.is_empty():
+			entries.append(spec)
+		return entries
 	if _is_multi_prop_event(ev):
 		var raw_arr: Array = ev.get("props", []) as Array
 		for item: Variant in raw_arr:
@@ -827,8 +1102,9 @@ func _build_event_props(floor_id: int) -> void:
 
 	for ev_pos: Vector2i in sorted_positions:
 		var ev: Dictionary = events[ev_pos] as Dictionary
+		var has_state_scenes: bool = _has_state_scenes(ev)
 		var entries: Array[Dictionary] = _collect_event_prop_entries(ev)
-		if entries.is_empty():
+		if not has_state_scenes and entries.is_empty():
 			continue
 
 		var ev_id: String = String(ev.get("id", "event_%d_%d" % [ev_pos.x, ev_pos.y])).strip_edges()
@@ -839,6 +1115,21 @@ func _build_event_props(floor_id: int) -> void:
 		var holder: Node3D = Node3D.new()
 		holder.name = ev_id
 		var spawned_any: bool = false
+
+		if has_state_scenes:
+			var ss: Dictionary = (ev.get("state_scenes", {}) as Dictionary).duplicate(true)
+			var init_state: String = game_state.get_event_state(ev_id, "default") if game_state != null else "default"
+			var root: Node3D = _ensure_event_props_root()
+			root.add_child(holder)
+			_event_prop_nodes[ev_id] = holder
+			_event_prop_meta[ev_id] = {
+				"hide_when_triggered": bool(ev.get("hide_when_triggered", false)),
+				"state_scenes": ss,
+				"world_base": world_base,
+				"current_state": init_state,
+			}
+			_apply_state_scene_to_holder(holder, ss, init_state, world_base)
+			continue
 
 		if _is_multi_prop_event(ev):
 			holder.position = world_base
@@ -878,7 +1169,112 @@ func _build_event_props(floor_id: int) -> void:
 		_event_prop_nodes[ev_id] = holder
 		_event_prop_meta[ev_id] = {
 			"hide_when_triggered": bool(ev.get("hide_when_triggered", false)),
+			"world_base": world_base,
 		}
+
+
+func _clear_node_children_immediate(node: Node) -> void:
+	while node.get_child_count() > 0:
+		var ch: Node = node.get_child(node.get_child_count() - 1)
+		node.remove_child(ch)
+		ch.free()
+
+
+func _apply_state_scene_to_holder(
+	holder: Node3D,
+	state_scenes: Dictionary,
+	state_name: String,
+	world_base: Vector3
+) -> void:
+	_clear_node_children_immediate(holder)
+	holder.position = world_base
+	holder.rotation_degrees = Vector3.ZERO
+	holder.scale = Vector3.ONE
+
+	var entry: Dictionary = _resolve_state_scene_spec(state_scenes, state_name)
+	if entry.is_empty():
+		holder.visible = false
+		return
+
+	var prop_scene_path: String = String(entry.get("prop_scene", "")).strip_edges()
+	var prop_fallback: String = String(entry.get("prop_fallback", "")).strip_edges()
+	var registry: AssetRegistry = _get_asset_registry()
+	var packed: PackedScene = registry.load_prop_scene(prop_scene_path) if not prop_scene_path.is_empty() else null
+	if packed == null and prop_fallback != "glow_flower":
+		holder.visible = false
+		return
+
+	_apply_event_prop_transform(holder, entry, world_base)
+	_populate_event_prop_holder(holder, entry, packed)
+	holder.visible = true
+
+
+func _build_decor_props(floor_id: int) -> void:
+	var decor_list: Array[Dictionary] = MapData.get_floor_decor_props(floor_id)
+	if decor_list.is_empty():
+		return
+
+	var registry: AssetRegistry = _get_asset_registry()
+	for idx: int in range(decor_list.size()):
+		var entry: Dictionary = decor_list[idx]
+		var raw_pos: Variant = entry.get("pos", null)
+		if not (raw_pos is Vector2i):
+			continue
+		var grid_pos: Vector2i = raw_pos as Vector2i
+
+		var prop_scene_path: String = String(entry.get("prop_scene", "")).strip_edges()
+		var prop_fallback: String = String(entry.get("prop_fallback", "")).strip_edges()
+		var packed: PackedScene = registry.load_prop_scene(prop_scene_path) if not prop_scene_path.is_empty() else null
+		if packed == null and prop_fallback != "glow_flower":
+			continue
+
+		var decor_id: String = String(entry.get("id", "")).strip_edges()
+		if decor_id.is_empty():
+			decor_id = "decor_%d_%d_%d" % [grid_pos.x, grid_pos.y, idx]
+
+		var anchor_name: String = String(entry.get("anchor", "center"))
+		var anchor_xf: Transform3D = resolve_decor_anchor_transform(anchor_name, tile_size)
+		var world_base: Vector3 = MapData.grid_to_world(grid_pos, tile_size, 0.0)
+
+		var raw_offset: Variant = entry.get("prop_offset", Vector3.ZERO)
+		var local_offset: Vector3 = raw_offset as Vector3 if raw_offset is Vector3 else Vector3.ZERO
+		var raw_rot: Variant = entry.get("prop_rotation_degrees", Vector3.ZERO)
+		var extra_rot: Vector3 = raw_rot as Vector3 if raw_rot is Vector3 else Vector3.ZERO
+		var anchor_yaw_deg: float = rad_to_deg(anchor_xf.basis.get_euler().y)
+
+		var holder: Node3D = Node3D.new()
+		holder.name = decor_id
+		holder.position = world_base + (anchor_xf * local_offset)
+		holder.rotation_degrees = Vector3(extra_rot.x, anchor_yaw_deg + extra_rot.y, extra_rot.z)
+
+		var raw_scale: Variant = entry.get("prop_scale", Vector3.ONE)
+		if raw_scale is Vector3:
+			holder.scale = raw_scale as Vector3
+		elif raw_scale is float or raw_scale is int:
+			holder.scale = Vector3.ONE * float(raw_scale)
+
+		if packed != null:
+			var inst: Node = packed.instantiate()
+			if inst != null:
+				holder.add_child(inst)
+			var light_energy: float = float(entry.get("prop_light_energy", 0.0))
+			if light_energy > 0.0:
+				var raw_col: Variant = entry.get("prop_light_color", Color(1.0, 0.85, 0.6, 1.0))
+				var glow_col: Color = raw_col as Color if raw_col is Color else Color(1.0, 0.85, 0.6, 1.0)
+				var glow_light: OmniLight3D = OmniLight3D.new()
+				glow_light.name = "DecorPropLight"
+				glow_light.position = Vector3(0.0, 0.5, -0.10)
+				glow_light.light_color = glow_col
+				glow_light.light_energy = light_energy
+				glow_light.omni_range = float(entry.get("prop_light_range", 3.0))
+				glow_light.shadow_enabled = false
+				holder.add_child(glow_light)
+		else:
+			_build_glow_flower_fallback(holder, entry)
+
+		var root: Node3D = _ensure_decor_props_root()
+		root.add_child(holder)
+		_decor_prop_nodes[decor_id] = holder
 
 
 func _apply_event_prop_transform(target: Node3D, entry: Dictionary, base_pos: Vector3) -> void:
@@ -1062,11 +1458,24 @@ func _create_swamp_floor_material(biome_id: String, modular_cfg: BiomeConfig) ->
 	return mat
 
 
+func _create_water_floor_material(biome_id: String, modular_cfg: BiomeConfig) -> StandardMaterial3D:
+	var mat: StandardMaterial3D = _create_biome_material(biome_id, "floor")
+	mat.albedo_color = modular_cfg.water_floor_color
+	mat.roughness = modular_cfg.water_floor_roughness
+	mat.metallic = 0.08
+	if modular_cfg.water_floor_emission_energy > 0.0:
+		mat.emission_enabled = true
+		mat.emission = modular_cfg.water_floor_emission_color
+		mat.emission_energy_multiplier = modular_cfg.water_floor_emission_energy
+	return mat
+
+
 func _populate_modular_multimeshes(
 	parent: Node3D,
 	items: Array,
 	meshes: Array[Mesh],
-	material_override: Material = null
+	material_override: Material = null,
+	secondary_material_override: Material = null
 ) -> void:
 	if items.is_empty() or meshes.is_empty():
 		return
@@ -1091,6 +1500,7 @@ func _populate_modular_multimeshes(
 			sorted_keys.append(k as Vector3i)
 	sorted_keys.sort_custom(_compare_region_variant_key)
 
+	var styled_mesh_cache: Dictionary = {}
 	for key: Vector3i in sorted_keys:
 		var rx: int = key.x
 		var ry: int = key.y
@@ -1103,12 +1513,27 @@ func _populate_modular_multimeshes(
 		if mesh == null:
 			continue
 
+		var target_mesh: Mesh = mesh
+		var apply_override: Material = material_override
+		if material_override != null and secondary_material_override != null and mesh.get_surface_count() > 1:
+			if not styled_mesh_cache.has(variant):
+				var dup_mesh: Mesh = mesh.duplicate() as Mesh
+				if dup_mesh != null:
+					dup_mesh.surface_set_material(0, material_override)
+					for s_idx: int in range(1, dup_mesh.get_surface_count()):
+						dup_mesh.surface_set_material(s_idx, secondary_material_override)
+					styled_mesh_cache[variant] = dup_mesh
+				else:
+					styled_mesh_cache[variant] = mesh
+			target_mesh = styled_mesh_cache[variant] as Mesh
+			apply_override = null
+
 		var mm: MultiMesh = MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = mesh
+		mm.mesh = target_mesh
 		mm.instance_count = transforms.size()
 
-		var mesh_aabb: AABB = mesh.get_aabb()
+		var mesh_aabb: AABB = target_mesh.get_aabb()
 		var has_bounds: bool = false
 		var bounds: AABB = AABB()
 		for i: int in range(transforms.size()):
@@ -1124,8 +1549,8 @@ func _populate_modular_multimeshes(
 		var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
 		mmi.name = "Area_%d_%d_V%d" % [rx, ry, variant]
 		mmi.multimesh = mm
-		if material_override != null:
-			mmi.material_override = material_override
+		if apply_override != null:
+			mmi.material_override = apply_override
 		if has_bounds:
 			var padded: AABB = bounds.grow(0.01)
 			mm.custom_aabb = padded
@@ -1652,6 +2077,54 @@ func _add_door_geometry(
 	return 2
 
 
+func _add_door_lintel_geometry(
+	st: SurfaceTool,
+	pos: Vector2i,
+	floor_id: int,
+	cx: float,
+	cz: float,
+	x0: float,
+	x1: float,
+	z0: float,
+	z1: float,
+	door_h: float,
+	ceil_h: float
+) -> int:
+	# 실내 천장 높이(2.55m) > 문 높이(2.20m)일 때 문 상단(2.20~2.55m) 인방 석재 마감 (틈새 0건)
+	var ns_walls: int = (
+		int(MapData.is_wall(Vector2i(pos.x, pos.y - 1), floor_id))
+		+ int(MapData.is_wall(Vector2i(pos.x, pos.y + 1), floor_id))
+	)
+	var ew_walls: int = (
+		int(MapData.is_wall(Vector2i(pos.x - 1, pos.y), floor_id))
+		+ int(MapData.is_wall(Vector2i(pos.x + 1, pos.y), floor_id))
+	)
+	var half_thick: float = 0.14
+	const TRIM_UV_SCALE: float = 0.625
+	var face_uv: Vector2 = Vector2(tile_size * TRIM_UV_SCALE, (ceil_h - door_h) * TRIM_UV_SCALE)
+	var soffit_uv: Vector2 = Vector2(half_thick * 2.0 * TRIM_UV_SCALE, tile_size * TRIM_UV_SCALE)
+
+	if ns_walls >= ew_walls:
+		var xl: float = cx - half_thick
+		var xr: float = cx + half_thick
+		# 서쪽(-X) 면
+		_add_quad(st, Vector3(xl, ceil_h, z0), Vector3(xl, ceil_h, z1), Vector3(xl, door_h, z1), Vector3(xl, door_h, z0), Vector3.LEFT, face_uv)
+		# 동쪽(+X) 면
+		_add_quad(st, Vector3(xr, ceil_h, z1), Vector3(xr, ceil_h, z0), Vector3(xr, door_h, z0), Vector3(xr, door_h, z1), Vector3.RIGHT, face_uv)
+		# 하단 밑면(-Y)
+		_add_quad(st, Vector3(xl, door_h, z1), Vector3(xr, door_h, z1), Vector3(xr, door_h, z0), Vector3(xl, door_h, z0), Vector3.DOWN, soffit_uv)
+	else:
+		var zn: float = cz - half_thick
+		var zs: float = cz + half_thick
+		# 북쪽(-Z) 면
+		_add_quad(st, Vector3(x1, ceil_h, zn), Vector3(x0, ceil_h, zn), Vector3(x0, door_h, zn), Vector3(x1, door_h, zn), Vector3.FORWARD, face_uv)
+		# 남쪽(+Z) 면
+		_add_quad(st, Vector3(x0, ceil_h, zs), Vector3(x1, ceil_h, zs), Vector3(x1, door_h, zs), Vector3(x0, door_h, zs), Vector3.BACK, face_uv)
+		# 하단 밑면(-Y)
+		_add_quad(st, Vector3(x0, door_h, zs), Vector3(x1, door_h, zs), Vector3(x1, door_h, zn), Vector3(x0, door_h, zn), Vector3.DOWN, Vector2(tile_size * TRIM_UV_SCALE, half_thick * 2.0 * TRIM_UV_SCALE))
+	return 3
+
+
 func _add_stairs_marker(st: SurfaceTool, cx: float, cz: float) -> int:
 	# 3단 계단 단차 표식을 타일 바닥 중앙에 배치 (카메라 클리핑 방지용 낮은 높이)
 	var quads: int = 0
@@ -1713,38 +2186,39 @@ func _add_quad(
 	tr: Vector3,
 	br: Vector3,
 	bl: Vector3,
-	normal: Vector3
+	normal: Vector3,
+	uv_extent: Vector2 = Vector2.ONE
 ) -> void:
 	# Godot 4 front-face winding: 시계 방향(CW) (tl -> tr -> br, tl -> br -> bl)
-	const UV_TL: Vector2 = Vector2(0.0, 0.0)
-	const UV_TR: Vector2 = Vector2(1.0, 0.0)
-	const UV_BR: Vector2 = Vector2(1.0, 1.0)
-	const UV_BL: Vector2 = Vector2(0.0, 1.0)
+	var uv_tl: Vector2 = Vector2(0.0, 0.0)
+	var uv_tr: Vector2 = Vector2(uv_extent.x, 0.0)
+	var uv_br: Vector2 = Vector2(uv_extent.x, uv_extent.y)
+	var uv_bl: Vector2 = Vector2(0.0, uv_extent.y)
 
 	# Triangle 1: tl -> tr -> br
 	st.set_normal(normal)
-	st.set_uv(UV_TL)
+	st.set_uv(uv_tl)
 	st.add_vertex(tl)
 
 	st.set_normal(normal)
-	st.set_uv(UV_TR)
+	st.set_uv(uv_tr)
 	st.add_vertex(tr)
 
 	st.set_normal(normal)
-	st.set_uv(UV_BR)
+	st.set_uv(uv_br)
 	st.add_vertex(br)
 
 	# Triangle 2: tl -> br -> bl
 	st.set_normal(normal)
-	st.set_uv(UV_TL)
+	st.set_uv(uv_tl)
 	st.add_vertex(tl)
 
 	st.set_normal(normal)
-	st.set_uv(UV_BR)
+	st.set_uv(uv_br)
 	st.add_vertex(br)
 
 	st.set_normal(normal)
-	st.set_uv(UV_BL)
+	st.set_uv(uv_bl)
 	st.add_vertex(bl)
 
 

@@ -113,9 +113,10 @@ shadow_bias = 0.05
 omni_range = 7.0
 omni_attenuation = 1.4
 
-[node name="EventManager" type="Node" parent="." unique_id=1087770757 node_paths=PackedStringArray("game_state", "message_log", "dungeon_builder", "player_controller", "combat_manager", "screen_transition", "dialog_manager")]
+[node name="EventManager" type="Node" parent="." unique_id=1087770757 node_paths=PackedStringArray("game_state", "party_manager", "message_log", "dungeon_builder", "player_controller", "combat_manager", "screen_transition", "dialog_manager")]
 script = ExtResource("4_event")
 game_state = NodePath("../GameState")
+party_manager = NodePath("../PartyManager")
 message_log = NodePath("../DebugHUD/MessageLogUI")
 dungeon_builder = NodePath("../DungeonBuilder")
 player_controller = NodePath("../PlayerController")

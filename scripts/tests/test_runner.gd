@@ -25,7 +25,7 @@ func _assert(condition: bool, label: String) -> void:
 
 
 func _run_all_tests() -> void:
-	print("=== SPEC-08 ~ SPEC-25 Headless Unit & Integration Test Runner ===")
+	print("=== SPEC-08 ~ SPEC-29 Headless Unit & Integration Test Runner ===")
 
 	# SPEC-08 suite
 	test_data_db_load_and_validate()
@@ -173,6 +173,31 @@ func _run_all_tests() -> void:
 	await test_spec25_unified_indoor_outdoor_event_props()
 	await test_spec25_event_prop_triggered_visibility_and_cleanup()
 	await test_spec25_extra_reserved_cells_and_forest_regression()
+
+	# SPEC-26 suite
+	test_spec26_dungeon_5_modules_load_uv_and_materials()
+	await test_spec26_dungeon_floor1_modular_build_and_zero_forest_leak()
+	await test_spec26_dungeon_water_floor_partition_and_2k_pbr()
+	await test_spec26_dungeon_forest_roundtrip_and_environment_contrast()
+
+	# SPEC-27 suite
+	test_spec27_dungeon_vault_rib_module_and_6_module_validation()
+	await test_spec27_dungeon_vault_ribs_plan_and_ceiling_255_build()
+	await test_spec27_dungeon_lantern_lights_budget_and_roundtrip_zero_leak()
+	await test_spec27_dungeon_cool_teal_fog_and_forest_regression_guard()
+
+	# SPEC-28 suite
+	await test_spec28_biome_material_strategy_config_and_fallback()
+	test_spec28_pbr_triplanar_toggle_and_12_dungeon_maps_load()
+	await test_spec28_dungeon_3_material_split_wall_ceiling_trim()
+	await test_spec28_dungeon_forest_roundtrip_and_zero_regression()
+
+	# SPEC-29 suite
+	test_spec29_event_condition_evaluator()
+	test_spec29_game_state_and_save_manager_event_states_compat()
+	await test_spec29_state_scenes_and_decor_props_anchors()
+	await test_spec29_basic_gimmicks_chest_locked_door_healing_spring()
+	test_spec29_map_data_surface_tags_multi_compat()
 
 	# Standalone Windows Release Build Pipeline suite
 	await test_windows_release_build_pipeline()
@@ -8608,15 +8633,14 @@ func test_spec20_dungeon_builder_modular_toggle_and_fallbacks() -> void:
 
 	builder.build_floor(MapData.START_FLOOR)
 	_assert(
-		builder.outdoor_props_root == null
-		and builder.get_node_or_null("OutdoorProps") == null
-		and builder.trunk_multimesh_instance == null
+		builder.trunk_multimesh_instance == null
 		and builder.foliage_multimesh_instance == null
+		and (builder.outdoor_props_root == null or builder.outdoor_props_root.get_node_or_null("ModularTrees") == null)
+		and (builder.outdoor_props_root == null or builder.outdoor_props_root.get_node_or_null("ModularBankFoliage") == null)
 		and builder.ceiling_mesh_instance != null
 		and builder.ceiling_mesh_instance.mesh != null
-		and builder.last_wall_quad_count > 0
 		and is_equal_approx(builder.door_mesh_instance.mesh.get_aabb().size.y, builder.wall_height),
-		"[20/Builder] Switching floor 3 -> 1 completely removes OutdoorProps and restores indoor dungeon ceiling/walls/2.2m doors"
+		"[20/Builder] Switching floor 3 -> 1 removes all forest trees/foliage and restores indoor dungeon ceiling/2.2m doors"
 	)
 
 	builder.build_floor(MapData.FOREST_FLOOR)
@@ -9107,12 +9131,12 @@ func test_spec21_roundtrip_cleanup_and_optional_fallbacks() -> void:
 	_assert(
 		builder.swamp_floor_mesh_instance == null
 		and builder.get_node_or_null("SwampFloorMesh") == null
-		and builder.outdoor_props_root == null
-		and builder.get_node_or_null("OutdoorProps") == null
+		and (builder.outdoor_props_root == null or builder.outdoor_props_root.get_node_or_null("ModularTrees") == null)
+		and (builder.outdoor_props_root == null or builder.outdoor_props_root.get_node_or_null("SurfaceEffects") == null)
 		and builder.get_event_prop_node("f1_plaque_01") == null
 		and builder.last_swamp_floor_quad_count == 0
 		and is_equal_approx(builder.door_mesh_instance.mesh.get_aabb().size.y, builder.wall_height),
-		"[21/Cleanup] Floor 3 -> 1 completely removes SwampFloorMesh, ModularCorners, ModularEdgeProps, EventProps, and SurfaceEffects"
+		"[21/Cleanup] Floor 3 -> 1 completely removes SwampFloorMesh, forest EventProps, ModularTrees, and SurfaceEffects"
 	)
 
 	builder.build_floor(MapData.FOREST_FLOOR)
@@ -9292,11 +9316,11 @@ func test_spec22_event_flower_glb_replaces_fallback_and_cleanup() -> void:
 
 	builder.build_floor(MapData.START_FLOOR)
 	_assert(
-		builder.outdoor_props_root == null
-		and builder.get_node_or_null("OutdoorProps") == null
+		(builder.outdoor_props_root == null or builder.outdoor_props_root.get_node_or_null("ModularTrees") == null)
+		and (builder.outdoor_props_root == null or builder.outdoor_props_root.get_node_or_null("ModularBankFoliage") == null)
 		and builder.get_event_prop_node("f1_plaque_01") == null
 		and builder.swamp_floor_mesh_instance == null,
-		"[22/Cleanup] Switching Floor 3 -> 1 removes event_flower.glb and all 8-module forest batches cleanly"
+		"[22/Cleanup] Switching Floor 3 -> 1 removes event_flower.glb and all forest-only batches cleanly"
 	)
 
 	builder.build_floor(MapData.FOREST_FLOOR)
@@ -9467,8 +9491,8 @@ func test_spec23_environment_ssao_and_glow_layer_preserved() -> void:
 	_assert(
 		combat_layer_ok
 		and env.ssao_enabled
-		and is_equal_approx(env.ssao_radius, 0.70)
-		and is_equal_approx(env.ssao_intensity, 1.2)
+		and is_equal_approx(env.ssao_radius, 0.72)
+		and is_equal_approx(env.ssao_intensity, 1.35)
 		and env.background_canvas_max_layer == 2
 		and _count_nodes_of_type(main, "WorldEnvironment") == 1,
 		"[23/Env] Combat canvas toggle and Dungeon return preserve single WorldEnvironment, SSAO, and background_canvas_max_layer==2"
@@ -9864,15 +9888,15 @@ func test_spec24_roundtrip_pbr_cleanup_and_zero_leaks() -> void:
 	var wall_mat_first: Material = (builder.outdoor_props_root.get_node("ModularWalls").get_child(0) as MultiMeshInstance3D).material_override
 	var tree_mat_first: Material = (builder.outdoor_props_root.get_node("ModularTrees").get_child(0) as MultiMeshInstance3D).material_override
 
-	# Floor 3 -> 1 전환: 실내 바닥 복원 및 야외 노드 완전 정리
+	# Floor 3 -> 1 전환: 실내 던전 바닥 전환 및 숲 전용 노드 완전 정리
 	builder.build_floor(MapData.START_FLOOR)
 	var indoor_floor_mat: StandardMaterial3D = builder.floor_mesh_instance.material_override as StandardMaterial3D
 	var indoor_clean: bool = (
-		builder.outdoor_props_root == null
+		(builder.outdoor_props_root == null or builder.outdoor_props_root.get_node_or_null("ModularTrees") == null)
+		and (builder.outdoor_props_root == null or builder.outdoor_props_root.get_node_or_null("ModularBankFoliage") == null)
 		and builder.swamp_floor_mesh_instance == null
 		and indoor_floor_mat != null
 		and indoor_floor_mat != floor_mat_first
-		and indoor_floor_mat.roughness_texture == null
 	)
 
 	# Floor 1 -> 3 복귀: 캐시된 2K PBR 재질 동일 인스턴스 재사용 및 노드/고아 0 누수
@@ -10044,6 +10068,10 @@ func test_spec25_unified_indoor_outdoor_event_props() -> void:
 	var builder: DungeonBuilder = DungeonBuilder.new()
 	root.add_child(builder)
 	await process_frame
+	# SPEC-25: use_modular_edges=false 실내 바이옴에서도 공통 EventProps가 동작함을 명시 검증
+	var non_modular_indoor_cfg: BiomeConfig = BiomeConfig.get_modular_config("dungeon")
+	non_modular_indoor_cfg.use_modular_edges = false
+	builder.set_biome_modular_override("dungeon", non_modular_indoor_cfg)
 	builder.build_floor(MapData.START_FLOOR)
 
 	var single_node: Node3D = builder.get_event_prop_node("b1f_plaque_01")
@@ -10265,6 +10293,1543 @@ func test_spec25_extra_reserved_cells_and_forest_regression() -> void:
 
 	builder.queue_free()
 	await process_frame
+
+
+## =========================================================
+## SPEC-26 자동화 테스트 스위트 (103 ~ 106)
+## =========================================================
+
+## 103. SPEC-26 지하 저수조 5종 GLB 모듈 로드, UV(ARRAY_TEX_UV), 재질 슬롯 및 2.2m 치수 계약 검증
+func test_spec26_dungeon_5_modules_load_uv_and_materials() -> void:
+	print("-- test_spec26_dungeon_5_modules_load_uv_and_materials --")
+	var orphan_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var reg: AssetRegistry = AssetRegistry.new()
+
+	var dungeon_paths: Array[String] = [
+		"res://assets/models/dungeon/bank_a.glb",
+		"res://assets/models/dungeon/bank_b.glb",
+		"res://assets/models/dungeon/bank_c.glb",
+		"res://assets/models/dungeon/corner_outer.glb",
+		"res://assets/models/dungeon/prop_lantern_a.glb",
+	]
+
+	var loaded_ok: int = 0
+	var uv_mat_ok: int = 0
+	var bounds_ok: bool = true
+	var lantern_emissive_ok: bool = false
+
+	for path: String in dungeon_paths:
+		var mesh: Mesh = reg.load_static_module_mesh(path)
+		if mesh != null and mesh.get_aabb().has_volume():
+			loaded_ok += 1
+			if _mesh_has_complete_uv_and_materials(mesh):
+				uv_mat_ok += 1
+			var box: AABB = mesh.get_aabb()
+			var fname: String = path.get_file().to_lower()
+			if fname.begins_with("bank"):
+				if absf(box.size.x - 2.0) >= 0.002 or not (box.position.y < 0.0) or not is_equal_approx(box.end.y, 2.55):
+					bounds_ok = false
+			elif fname.begins_with("corner"):
+				if box.size.x > 0.85 or box.size.z > 0.85 or not is_equal_approx(box.end.y, 2.55):
+					bounds_ok = false
+			elif fname.begins_with("prop_lantern"):
+				if box.size.x > 0.45 or box.size.y > 0.65 or box.size.z > 0.32:
+					bounds_ok = false
+				for s: int in range(mesh.get_surface_count()):
+					var m: Material = mesh.surface_get_material(s)
+					if m is BaseMaterial3D and (m as BaseMaterial3D).emission_enabled:
+						lantern_emissive_ok = true
+
+	reg.clear_cache()
+	var orphan_after: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	_assert(
+		loaded_ok == 5
+		and uv_mat_ok == 5
+		and bounds_ok
+		and lantern_emissive_ok
+		and orphan_after == orphan_before,
+		"[26/Assets] All 5 dungeon cistern GLBs load cleanly with complete UVs/materials, 2.55m ceiling fit, emissive lantern, and 0 leaks (%d/5)" % loaded_ok
+	)
+
+
+## 104. SPEC-26 Floor 1(dungeon) 모듈 빌드(Walls/Corners/벽걸이 Lantern Y>1.0m), 천장·문 보존 및 숲 요소 0 누출 검증
+func test_spec26_dungeon_floor1_modular_build_and_zero_forest_leak() -> void:
+	print("-- test_spec26_dungeon_floor1_modular_build_and_zero_forest_leak --")
+	var cfg: BiomeConfig = BiomeConfig.get_modular_config("dungeon")
+	_assert(
+		cfg.use_modular_edges
+		and cfg.enable_modular_walls
+		and cfg.enable_modular_corners
+		and cfg.enable_modular_edge_props
+		and not cfg.enable_modular_trees
+		and not cfg.enable_procedural_tree_fallback
+		and not cfg.enable_procedural_canopy
+		and not cfg.modular_bank_foliage_enabled
+		and is_equal_approx(cfg.modular_edge_prop_height_offset, 1.42),
+		"[26/Config] Dungeon BiomeConfig enables cistern modular walls/corners/lanterns (Y=1.42m) while keeping all forest layers OFF"
+	)
+
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+	builder.build_floor(MapData.START_FLOOR)
+
+	var walls_node: Node = builder.outdoor_props_root.get_node_or_null("ModularWalls") if builder.outdoor_props_root != null else null
+	var corners_node: Node = builder.outdoor_props_root.get_node_or_null("ModularCorners") if builder.outdoor_props_root != null else null
+	var props_node: Node = builder.outdoor_props_root.get_node_or_null("ModularEdgeProps") if builder.outdoor_props_root != null else null
+
+	var w_stats: Dictionary = _inspect_modular_multimesh_group(walls_node)
+	var c_stats: Dictionary = _inspect_modular_multimesh_group(corners_node)
+	var p_stats: Dictionary = _inspect_modular_multimesh_group(props_node)
+	var w_variants: Dictionary = _collect_multimesh_variant_tags(walls_node)
+
+	var exp_edges: int = (builder.last_modular_plan.get("edges", []) as Array).size()
+	var exp_corners: int = (builder.last_modular_plan.get("outer_corners", []) as Array).size()
+	var exp_props: int = (builder.last_modular_plan.get("edge_props", []) as Array).size()
+
+	# 모든 벽걸이 랜턴의 배치 Transform(Y=1.42m) 및 구역별 MultiMesh custom_aabb.position.y(> 1.0m) 전수 검사
+	# (--headless 더미 렌더러는 MultiMesh.get_instance_transform()이 항등 변환을 반환하므로 CPU 계획 + custom_aabb를 검증)
+	var planned_edge_props: Array = builder.last_modular_plan.get("edge_props", []) as Array
+	var all_lanterns_elevated: bool = (not planned_edge_props.is_empty()) and int(p_stats["total_instances"]) == planned_edge_props.size()
+	var min_lantern_y: float = INF
+	for ep_raw: Variant in planned_edge_props:
+		var ly: float = ((ep_raw as Dictionary).get("xf", Transform3D.IDENTITY) as Transform3D).origin.y
+		min_lantern_y = minf(min_lantern_y, ly)
+		if ly <= 1.0:
+			all_lanterns_elevated = false
+	if props_node != null:
+		for ch: Node in props_node.get_children():
+			var mmi: MultiMeshInstance3D = ch as MultiMeshInstance3D
+			if mmi == null or mmi.custom_aabb.position.y <= 1.0:
+				all_lanterns_elevated = false
+
+	_assert(
+		builder.last_wall_quad_count == 0
+		and int(w_stats["total_instances"]) == exp_edges and exp_edges > 0 and w_variants.size() == 3 and bool(w_stats["all_custom_aabb_valid"])
+		and int(c_stats["total_instances"]) == exp_corners and exp_corners > 0 and bool(c_stats["all_custom_aabb_valid"])
+		and int(p_stats["total_instances"]) == exp_props and exp_props > 0 and bool(p_stats["all_custom_aabb_valid"])
+		and all_lanterns_elevated and is_equal_approx(min_lantern_y, 1.42),
+		"[26/Builder] Floor 1 builds %d walls (3 variants), %d corners, and %d elevated wall lanterns (min_y=%.2fm > 1.0m)" % [exp_edges, exp_corners, exp_props, min_lantern_y]
+	)
+
+	_assert(
+		builder.trunk_multimesh_instance == null
+		and builder.foliage_multimesh_instance == null
+		and builder.swamp_floor_mesh_instance == null
+		and builder.outdoor_props_root.get_node_or_null("ModularTrees") == null
+		and builder.outdoor_props_root.get_node_or_null("ModularCanopy") == null
+		and builder.outdoor_props_root.get_node_or_null("ModularBankFoliage") == null
+		and builder.outdoor_props_root.get_node_or_null("SurfaceEffects") == null
+		and builder.ceiling_mesh_instance != null and builder.ceiling_mesh_instance.mesh != null
+		and builder.door_mesh_instance != null and is_equal_approx(builder.door_mesh_instance.mesh.get_aabb().size.y, 2.2),
+		"[26/Builder] Floor 1 emits 0 forest elements while preserving indoor CeilingMesh and 2.2m DoorMesh"
+	)
+
+	builder.queue_free()
+	await process_frame
+
+
+## 105. SPEC-26 Floor 1 WaterFloorMesh 비중복 분할(중복 0건) 및 dungeon 2K PBR 비파괴 적용 검증
+func test_spec26_dungeon_water_floor_partition_and_2k_pbr() -> void:
+	print("-- test_spec26_dungeon_water_floor_partition_and_2k_pbr --")
+	var pre_reg: AssetRegistry = AssetRegistry.new()
+	var bank_mesh: Mesh = pre_reg.load_static_module_mesh("res://assets/models/dungeon/bank_a.glb")
+	var corner_mesh: Mesh = pre_reg.load_static_module_mesh("res://assets/models/dungeon/corner_outer.glb")
+	var bank_orig_mat: Material = bank_mesh.surface_get_material(0) if bank_mesh != null else null
+	var corner_orig_mat: Material = corner_mesh.surface_get_material(0) if corner_mesh != null else null
+
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+	builder.build_floor(MapData.START_FLOOR)
+
+	var total_walkable: int = (builder.last_modular_plan.get("ground", []) as Array).size()
+	var floor_tiles: Dictionary = _collect_horizontal_mesh_tile_coords(builder.floor_mesh_instance.mesh, builder.tile_size)
+	var water_tiles: Dictionary = _collect_horizontal_mesh_tile_coords(
+		builder.water_floor_mesh_instance.mesh if builder.water_floor_mesh_instance != null else null,
+		builder.tile_size
+	)
+	var overlap_count: int = 0
+	for k: Variant in water_tiles.keys():
+		if floor_tiles.has(k):
+			overlap_count += 1
+
+	var water_mat: StandardMaterial3D = builder.water_floor_mesh_instance.material_override as StandardMaterial3D if builder.water_floor_mesh_instance != null else null
+	var cfg: BiomeConfig = BiomeConfig.get_modular_config("dungeon")
+	_assert(
+		builder.water_floor_mesh_instance != null
+		and builder.last_water_floor_quad_count == 4
+		and builder.last_default_floor_quad_count + builder.last_water_floor_quad_count == total_walkable
+		and overlap_count == 0
+		and water_mat != null
+		and is_equal_approx(water_mat.roughness, cfg.water_floor_roughness)
+		and water_mat.albedo_color.is_equal_approx(cfg.water_floor_color),
+		"[26/Water] Floor 1 partitions FloorMesh (%d) + WaterFloorMesh (%d) == %d walkable tiles with 0 overlap and teal low-roughness (%.2f)" % [builder.last_default_floor_quad_count, builder.last_water_floor_quad_count, total_walkable, cfg.water_floor_roughness]
+	)
+
+	var floor_mat: StandardMaterial3D = builder.floor_mesh_instance.material_override as StandardMaterial3D
+	var ceiling_mat: StandardMaterial3D = builder.ceiling_mesh_instance.material_override as StandardMaterial3D
+	var wall_mmi: MultiMeshInstance3D = builder.outdoor_props_root.get_node("ModularWalls").get_child(0) as MultiMeshInstance3D
+	var corner_mmi: MultiMeshInstance3D = builder.outdoor_props_root.get_node("ModularCorners").get_child(0) as MultiMeshInstance3D
+	var lantern_mmi: MultiMeshInstance3D = builder.outdoor_props_root.get_node("ModularEdgeProps").get_child(0) as MultiMeshInstance3D
+	var wall_mat: StandardMaterial3D = _get_mmi_surface_material(wall_mmi, 0) as StandardMaterial3D
+	var corner_mat: StandardMaterial3D = _get_mmi_surface_material(corner_mmi, 0) as StandardMaterial3D
+
+	var pbr_ok: bool = (
+		floor_mat != null
+		and floor_mat.albedo_texture != null and floor_mat.albedo_texture.get_size() == Vector2(2048.0, 2048.0)
+		and floor_mat.normal_enabled and floor_mat.roughness_texture != null
+		and floor_mat != water_mat
+		and wall_mat != null
+		and not wall_mat.uv1_triplanar
+		and wall_mat.albedo_texture != null and wall_mat.albedo_texture.get_size() == Vector2(2048.0, 2048.0)
+		and wall_mat.normal_enabled and wall_mat.roughness_texture != null
+		and corner_mat != null
+		and corner_mat.albedo_texture != null and corner_mat.albedo_texture.get_size() == Vector2(2048.0, 2048.0)
+		and corner_mat.normal_enabled and corner_mat.roughness_texture != null
+		and ceiling_mat != null
+		and ceiling_mat.albedo_texture != null and ceiling_mat.albedo_texture.get_size() == Vector2(2048.0, 2048.0)
+		and ceiling_mat.normal_enabled and ceiling_mat.roughness_texture != null
+		and lantern_mmi.material_override == null
+	)
+	var glb_untouched: bool = (
+		bank_mesh != null and bank_mesh.surface_get_material(0) == bank_orig_mat and bank_orig_mat != wall_mat
+		and corner_mesh != null and corner_mesh.surface_get_material(0) == corner_orig_mat and corner_orig_mat != corner_mat
+	)
+
+	_assert(
+		pbr_ok and glb_untouched,
+		"[26/PBR] Dungeon 2K PBR applies non-destructively to FloorMesh & Walls/Corners/Ceiling while preserving lantern materials and source GLBs"
+	)
+
+	pre_reg.clear_cache()
+	builder.queue_free()
+	await process_frame
+
+
+## 106. SPEC-26 Floor 1(dungeon) <-> Floor 3(forest) 왕복 누수 0, 숲 1867 회귀 및 청록 안개/호박색 횃불 대비 검증
+func test_spec26_dungeon_forest_roundtrip_and_environment_contrast() -> void:
+	print("-- test_spec26_dungeon_forest_roundtrip_and_environment_contrast --")
+	var main_scene: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	var main: Node = main_scene.instantiate()
+	root.add_child(main)
+	await process_frame
+
+	var env_ctrl: Node = main.get_node_or_null("EnvironmentController")
+	var world_env: WorldEnvironment = main.get_node_or_null("WorldEnvironment") as WorldEnvironment
+	var sun: DirectionalLight3D = main.get_node_or_null("DirectionalLight3D") as DirectionalLight3D
+	var torch: OmniLight3D = main.get_node_or_null("PlayerController/TorchLight") as OmniLight3D
+	var env: Environment = world_env.environment if world_env != null else null
+
+	env_ctrl.call("apply_floor", MapData.START_FLOOR)
+	var dungeon_env_ok: bool = (
+		env != null
+		and env.background_mode == Environment.BG_COLOR
+		and env.fog_enabled
+		and env.fog_light_color.is_equal_approx(Color(0.176471, 0.388235, 0.458824, 1.0))
+		and is_equal_approx(env.fog_depth_begin, 3.5)
+		and is_equal_approx(env.fog_depth_end, 15.0)
+		and env.ambient_light_color.is_equal_approx(Color(0.274510, 0.431373, 0.521569, 1.0))
+		and is_equal_approx(env.ambient_light_energy, 0.62)
+		and env.ssao_enabled
+		and is_equal_approx(env.ssao_radius, 0.72)
+		and is_equal_approx(env.ssao_intensity, 1.35)
+		and torch != null and torch.visible
+		and torch.light_color.is_equal_approx(Color(1.0, 0.886275, 0.768627, 1.0))
+		and is_equal_approx(torch.light_energy, 0.62)
+		and is_equal_approx(torch.omni_range, 5.5)
+		and not sun.visible
+		and env.background_canvas_max_layer == 2
+		and _count_nodes_of_type(main, "WorldEnvironment") == 1
+	)
+
+	env_ctrl.call("apply_floor", MapData.FOREST_FLOOR)
+	var forest_env_ok: bool = (
+		sun.visible
+		and sun.rotation_degrees.is_equal_approx(Vector3(-60.0, -32.0, 0.0))
+		and not torch.visible
+		and env.background_mode == Environment.BG_SKY
+		and env.background_canvas_max_layer == 2
+		and _count_nodes_of_type(main, "WorldEnvironment") == 1
+	)
+
+	env_ctrl.call("apply_floor", MapData.START_FLOOR)
+	var dungeon_return_ok: bool = (
+		not sun.visible
+		and torch.visible
+		and env.background_mode == Environment.BG_COLOR
+		and env.background_canvas_max_layer == 2
+	)
+
+	_assert(
+		dungeon_env_ok and forest_env_ok and dungeon_return_ok,
+		"[26/Env] Dungeon applies teal fog (#2d6375, 3.5..15.0m), cool ambient (#466e85, 0.62), neutral fill torch (#ffe2c4, 0.62, 5.5m), SSAO (0.72/1.35) and toggles cleanly with Forest"
+	)
+
+	main.queue_free()
+	await process_frame
+
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+	builder.build_floor(MapData.FOREST_FLOOR)
+
+	var orphan_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var f3_children_before: int = builder.get_child_count()
+	var f3_outdoor_before: int = _count_subtree_nodes(builder.outdoor_props_root)
+
+	for _k: int in range(2):
+		builder.build_floor(MapData.START_FLOOR)
+		builder.build_floor(MapData.FOREST_FLOOR)
+
+	var f3_children_after: int = builder.get_child_count()
+	var f3_outdoor_after: int = _count_subtree_nodes(builder.outdoor_props_root)
+	var w_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularWalls"))["total_instances"])
+	var c_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularCorners"))["total_instances"])
+	var t_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularTrees"))["total_instances"])
+	var p_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularEdgeProps"))["total_instances"])
+	var bf_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularBankFoliage"))["total_instances"])
+	var can_cnt: int = builder.foliage_multimesh_instance.multimesh.instance_count if builder.foliage_multimesh_instance != null and builder.foliage_multimesh_instance.multimesh != null else 0
+	var forest_total: int = w_cnt + c_cnt + t_cnt + p_cnt + bf_cnt + can_cnt
+	var no_water_on_forest: bool = (builder.water_floor_mesh_instance == null)
+	var orphan_after_rt: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+	builder.queue_free()
+	await process_frame
+	var orphan_after_free: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+	_assert(
+		f3_children_after == f3_children_before
+		and f3_outdoor_after == f3_outdoor_before
+		and no_water_on_forest
+		and forest_total == 1867
+		and orphan_after_rt == orphan_before
+		and orphan_after_free == orphan_before,
+		"[26/RoundTrip] Dungeon <-> Forest round-trips preserve exact 1867 forest instances, node counts (%d/%d), and 0 ObjectDB leaks" % [f3_children_after, f3_outdoor_after]
+	)
+
+
+## =========================================================
+## SPEC-27 자동화 테스트 스위트 (107 ~ 110)
+## =========================================================
+
+## 107. SPEC-27 지하 저수조 6종 GLB(vault_rib.glb 포함) 로드, 치수/헤드룸, UV/재질 및 랜턴 발광 강화 검증
+func test_spec27_dungeon_vault_rib_module_and_6_module_validation() -> void:
+	print("-- test_spec27_dungeon_vault_rib_module_and_6_module_validation --")
+	var orphan_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var reg: AssetRegistry = AssetRegistry.new()
+
+	var dungeon_6_paths: Array[String] = [
+		"res://assets/models/dungeon/bank_a.glb",
+		"res://assets/models/dungeon/bank_b.glb",
+		"res://assets/models/dungeon/bank_c.glb",
+		"res://assets/models/dungeon/corner_outer.glb",
+		"res://assets/models/dungeon/prop_lantern_a.glb",
+		"res://assets/models/dungeon/vault_rib.glb",
+	]
+
+	var loaded_ok: int = 0
+	var uv_mat_ok: int = 0
+	var bank_corner_255_ok: bool = true
+	var lantern_emissive_energy: float = 0.0
+
+	for path: String in dungeon_6_paths:
+		var mesh: Mesh = reg.load_static_module_mesh(path)
+		if mesh != null and mesh.get_aabb().has_volume():
+			loaded_ok += 1
+			if _mesh_has_complete_uv_and_materials(mesh):
+				uv_mat_ok += 1
+			var fname: String = path.get_file().to_lower()
+			var box: AABB = mesh.get_aabb()
+			if fname.begins_with("bank") or fname.begins_with("corner"):
+				if not is_equal_approx(box.end.y, 2.55):
+					bank_corner_255_ok = false
+			elif fname.begins_with("prop_lantern"):
+				for s: int in range(mesh.get_surface_count()):
+					var m: Material = mesh.surface_get_material(s)
+					if m is BaseMaterial3D and (m as BaseMaterial3D).emission_enabled:
+						lantern_emissive_energy = maxf(lantern_emissive_energy, (m as BaseMaterial3D).emission_energy_multiplier)
+
+	var vault_mesh: Mesh = reg.load_static_module_mesh("res://assets/models/dungeon/vault_rib.glb")
+	var vault_box: AABB = vault_mesh.get_aabb() if vault_mesh != null else AABB()
+	var min_center_y: float = INF
+	if vault_mesh != null:
+		var faces: PackedVector3Array = vault_mesh.get_faces()
+		for v: Vector3 in faces:
+			if absf(v.x) <= 0.25:
+				min_center_y = minf(min_center_y, v.y)
+
+	reg.clear_cache()
+	var orphan_after: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+	_assert(
+		loaded_ok == 6
+		and uv_mat_ok == 6
+		and bank_corner_255_ok
+		and lantern_emissive_energy >= 2.0
+		and orphan_after == orphan_before,
+		"[27/Assets] All 6 dungeon GLBs load with UV+materials, 2.55m walls/corners, boosted lantern emission (%.2f >= 2.0), and 0 leaks" % lantern_emissive_energy
+	)
+	_assert(
+		vault_mesh != null
+		and absf(vault_box.size.x - 2.0) <= 0.02
+		and vault_box.position.y >= 1.80
+		and vault_box.end.y <= 2.58
+		and vault_box.size.z > 0.05 and vault_box.size.z <= 0.60
+		and min_center_y >= 2.30,
+		"[27/VaultRib] vault_rib.glb matches contract (width=%.3fm, y=[%.3f..%.3f], z=%.3fm, center_clearance=%.3fm >= 2.30m)" % [vault_box.size.x, vault_box.position.y, vault_box.end.y, vault_box.size.z, min_center_y]
+	)
+
+
+## 108. SPEC-27 Floor 1 ModularVaultRibs 배치, 2.55m 천장 + 문 상단 인방 마감, pbr_wall_rock_scale=1.4 및 수로 약발광 검증
+func test_spec27_dungeon_vault_ribs_plan_and_ceiling_255_build() -> void:
+	print("-- test_spec27_dungeon_vault_ribs_plan_and_ceiling_255_build --")
+	var cfg: BiomeConfig = BiomeConfig.get_modular_config("dungeon")
+	_assert(
+		is_equal_approx(cfg.indoor_ceiling_height, 2.55)
+		and cfg.enable_modular_vault_ribs
+		and cfg.vault_rib_stride == 2
+		and cfg.modular_vault_rib_paths.size() == 1
+		and cfg.modular_vault_rib_paths[0] == "res://assets/models/dungeon/vault_rib.glb"
+		and is_equal_approx(cfg.pbr_wall_rock_scale, 1.4)
+		and is_equal_approx(cfg.pbr_rock_triplanar_scale, 1.4),
+		"[27/Config] Dungeon BiomeConfig enables 2.55m ceiling, vault_ribs (stride=2), and pbr_wall_rock_scale=1.4"
+	)
+
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+	builder.build_floor(MapData.START_FLOOR)
+
+	var planned_ribs: Array = builder.last_modular_plan.get("vault_ribs", []) as Array
+	var ribs_node: Node = builder.outdoor_props_root.get_node_or_null("ModularVaultRibs") if builder.outdoor_props_root != null else null
+	var ribs_stats: Dictionary = _inspect_modular_multimesh_group(ribs_node)
+	var wall_mmi: MultiMeshInstance3D = builder.outdoor_props_root.get_node("ModularWalls").get_child(0) as MultiMeshInstance3D
+	var rib_mmi: MultiMeshInstance3D = ribs_node.get_child(0) as MultiMeshInstance3D if ribs_node != null and ribs_node.get_child_count() > 0 else null
+	var corner_mmi: MultiMeshInstance3D = builder.outdoor_props_root.get_node("ModularCorners").get_child(0) as MultiMeshInstance3D
+	var wall_mat: StandardMaterial3D = _get_mmi_surface_material(wall_mmi, 0) as StandardMaterial3D
+	var rib_mat: StandardMaterial3D = _get_mmi_surface_material(rib_mmi, 0) as StandardMaterial3D
+	var corner_mat: StandardMaterial3D = _get_mmi_surface_material(corner_mmi, 0) as StandardMaterial3D
+
+	var all_ribs_valid_corridors: bool = not planned_ribs.is_empty()
+	for rib_raw: Variant in planned_ribs:
+		var rib: Dictionary = rib_raw as Dictionary
+		var p: Vector2i = rib.get("p", Vector2i(-1, -1)) as Vector2i
+		if MapData.is_door(p, MapData.START_FLOOR) or ((p.x + p.y) % 2 != 0):
+			all_ribs_valid_corridors = false
+			break
+		var ns_walls: bool = MapData.is_wall(Vector2i(p.x, p.y - 1), MapData.START_FLOOR) and MapData.is_wall(Vector2i(p.x, p.y + 1), MapData.START_FLOOR)
+		var ew_walls: bool = MapData.is_wall(Vector2i(p.x - 1, p.y), MapData.START_FLOOR) and MapData.is_wall(Vector2i(p.x + 1, p.y), MapData.START_FLOOR)
+		if ns_walls == ew_walls:
+			all_ribs_valid_corridors = false
+			break
+
+	_assert(
+		ribs_node != null
+		and int(ribs_stats["total_instances"]) == planned_ribs.size()
+		and planned_ribs.size() >= 1
+		and bool(ribs_stats["all_custom_aabb_valid"])
+		and all_ribs_valid_corridors
+		and wall_mat != null
+		and rib_mat != null
+		and rib_mat == corner_mat
+		and rib_mat.albedo_texture != null and rib_mat.albedo_texture.get_size() == Vector2(2048.0, 2048.0),
+		"[27/VaultRibs] Floor 1 builds %d ModularVaultRibs on valid stride-2 corridors sharing 2K trim PBR with ModularCorners" % planned_ribs.size()
+	)
+
+	var ceil_box: AABB = builder.ceiling_mesh_instance.mesh.get_aabb() if builder.ceiling_mesh_instance != null and builder.ceiling_mesh_instance.mesh != null else AABB()
+	var door_box: AABB = builder.door_mesh_instance.mesh.get_aabb() if builder.door_mesh_instance != null and builder.door_mesh_instance.mesh != null else AABB()
+	var lintel_box: AABB = builder.door_lintel_mesh_instance.mesh.get_aabb() if builder.door_lintel_mesh_instance != null and builder.door_lintel_mesh_instance.mesh != null else AABB()
+	var lintel_mat: StandardMaterial3D = builder.door_lintel_mesh_instance.material_override as StandardMaterial3D if builder.door_lintel_mesh_instance != null else null
+	var water_mat: StandardMaterial3D = builder.water_floor_mesh_instance.material_override as StandardMaterial3D if builder.water_floor_mesh_instance != null else null
+
+	_assert(
+		is_equal_approx(ceil_box.position.y, 2.55)
+		and is_equal_approx(ceil_box.end.y, 2.55)
+		and is_equal_approx(door_box.size.y, 2.2)
+		and builder.door_lintel_mesh_instance != null
+		and is_equal_approx(lintel_box.position.y, 2.2)
+		and is_equal_approx(lintel_box.end.y, 2.55)
+		and lintel_mat == rib_mat
+		and builder.last_wall_quad_count == 0,
+		"[27/Ceiling] CeilingMesh sits at Y=2.55m, DoorMesh stays 2.20m, and DoorLintelMesh seals 2.20..2.55m with shared 2K trim PBR"
+	)
+	_assert(
+		water_mat != null
+		and water_mat.albedo_color.is_equal_approx(Color(0.121569, 0.619608, 0.619608, 1.0))
+		and is_equal_approx(water_mat.roughness, 0.06)
+		and is_equal_approx(water_mat.metallic, 0.08)
+		and water_mat.emission_enabled
+		and water_mat.emission.is_equal_approx(Color(0.086275, 0.478431, 0.509804, 1.0))
+		and is_equal_approx(water_mat.emission_energy_multiplier, 0.35),
+		"[27/Water] WaterFloorMesh enables glossy teal reflection (rough=0.06, metallic=0.08) and subtle cyan emission (#167a82, 0.35)"
+	)
+
+	builder.queue_free()
+	await process_frame
+
+
+## 109. SPEC-27 Floor 1 LanternLights 경량 OmniLight3D 상한(1..24, shadowless) 및 1 <-> 3 3회 왕복 누수 0 검증
+func test_spec27_dungeon_lantern_lights_budget_and_roundtrip_zero_leak() -> void:
+	print("-- test_spec27_dungeon_lantern_lights_budget_and_roundtrip_zero_leak --")
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+	builder.build_floor(MapData.START_FLOOR)
+
+	var lights_root: Node3D = builder.lantern_lights_root
+	var light_count: int = lights_root.get_child_count() if lights_root != null else 0
+	var all_lights_valid: bool = (lights_root != null and lights_root == builder.get_node_or_null("LanternLights") and light_count >= 1 and light_count <= 24)
+	if lights_root != null:
+		for ch: Node in lights_root.get_children():
+			var omni: OmniLight3D = ch as OmniLight3D
+			if (
+				omni == null
+				or omni.shadow_enabled
+				or not omni.light_color.is_equal_approx(Color(1.0, 0.580392, 0.188235, 1.0))
+				or not is_equal_approx(omni.light_energy, 1.15)
+				or not is_equal_approx(omni.omni_range, 3.2)
+				or omni.position.y <= 1.0
+			):
+				all_lights_valid = false
+				break
+
+	_assert(
+		all_lights_valid,
+		"[27/LanternLights] Floor 1 spawns %d shadowless amber OmniLight3D nodes (1..24, #ff9430, energy=1.15, range=3.2m)" % light_count
+	)
+
+	var orphan_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var f1_children_before: int = builder.get_child_count()
+	var f1_outdoor_before: int = _count_subtree_nodes(builder.outdoor_props_root)
+	var f3_clean_all_passes: bool = true
+
+	for _k: int in range(3):
+		builder.build_floor(MapData.FOREST_FLOOR)
+		if (
+			builder.lantern_lights_root != null
+			or builder.get_node_or_null("LanternLights") != null
+			or builder.door_lintel_mesh_instance != null
+			or (builder.outdoor_props_root != null and builder.outdoor_props_root.get_node_or_null("ModularVaultRibs") != null)
+		):
+			f3_clean_all_passes = false
+		builder.build_floor(MapData.START_FLOOR)
+
+	var f1_children_after: int = builder.get_child_count()
+	var f1_outdoor_after: int = _count_subtree_nodes(builder.outdoor_props_root)
+	var f1_lights_after: int = builder.lantern_lights_root.get_child_count() if builder.lantern_lights_root != null else 0
+	var orphan_after_rt: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+	builder.queue_free()
+	await process_frame
+	var orphan_after_free: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+	_assert(
+		f3_clean_all_passes
+		and f1_lights_after == light_count
+		and f1_children_after == f1_children_before
+		and f1_outdoor_after == f1_outdoor_before
+		and orphan_after_rt == orphan_before
+		and orphan_after_free == orphan_before,
+		"[27/RoundTrip] 3x Floor 1 <-> 3 round-trips remove LanternLights/VaultRibs on Floor 3 and restore exact counts (%d lights, 0 leaks)" % f1_lights_after
+	)
+
+
+## 110. SPEC-27 던전 근거리 청록 안개(3.5~15.0m)·중성 횃불 및 숲(Floor 3) 1867 회귀 100% 보존 검증
+func test_spec27_dungeon_cool_teal_fog_and_forest_regression_guard() -> void:
+	print("-- test_spec27_dungeon_cool_teal_fog_and_forest_regression_guard --")
+	var main_scene: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	var main: Node = main_scene.instantiate()
+	root.add_child(main)
+	await process_frame
+
+	var env_ctrl: Node = main.get_node_or_null("EnvironmentController")
+	var world_env: WorldEnvironment = main.get_node_or_null("WorldEnvironment") as WorldEnvironment
+	var torch: OmniLight3D = main.get_node_or_null("PlayerController/TorchLight") as OmniLight3D
+	var env: Environment = world_env.environment if world_env != null else null
+
+	env_ctrl.call("apply_floor", MapData.START_FLOOR)
+	_assert(
+		env != null
+		and env.fog_enabled
+		and env.fog_light_color.is_equal_approx(Color(0.176471, 0.388235, 0.458824, 1.0))
+		and is_equal_approx(env.fog_depth_begin, 3.5)
+		and is_equal_approx(env.fog_depth_end, 15.0)
+		and env.ambient_light_color.is_equal_approx(Color(0.274510, 0.431373, 0.521569, 1.0))
+		and is_equal_approx(env.ambient_light_energy, 0.62)
+		and env.ssao_enabled
+		and is_equal_approx(env.ssao_radius, 0.72)
+		and is_equal_approx(env.ssao_intensity, 1.35)
+		and torch != null and torch.visible
+		and torch.light_color.is_equal_approx(Color(1.0, 0.886275, 0.768627, 1.0))
+		and is_equal_approx(torch.light_energy, 0.62)
+		and is_equal_approx(torch.omni_range, 5.5)
+		and env.background_canvas_max_layer == 2
+		and _count_nodes_of_type(main, "WorldEnvironment") == 1,
+		"[27/Env] Dungeon applies close-range teal fog (#2d6375, 3.5..15.0m), cool ambient (#466e85), soft torch (0.62, 5.5m) & max_layer==2"
+	)
+
+	main.queue_free()
+	await process_frame
+
+	var forest_cfg: BiomeConfig = BiomeConfig.get_modular_config("forest")
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+	builder.build_floor(MapData.FOREST_FLOOR)
+
+	var w_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularWalls"))["total_instances"])
+	var c_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularCorners"))["total_instances"])
+	var t_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularTrees"))["total_instances"])
+	var p_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularEdgeProps"))["total_instances"])
+	var bf_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularBankFoliage"))["total_instances"])
+	var can_cnt: int = builder.foliage_multimesh_instance.multimesh.instance_count if builder.foliage_multimesh_instance != null and builder.foliage_multimesh_instance.multimesh != null else 0
+	var forest_total: int = w_cnt + c_cnt + t_cnt + p_cnt + bf_cnt + can_cnt
+	var forest_wall_mmi: MultiMeshInstance3D = builder.outdoor_props_root.get_node("ModularWalls").get_child(0) as MultiMeshInstance3D
+	var forest_wall_mat: StandardMaterial3D = forest_wall_mmi.material_override as StandardMaterial3D if forest_wall_mmi != null else null
+
+	_assert(
+		is_equal_approx(forest_cfg.pbr_wall_rock_scale, 1.8)
+		and is_equal_approx(forest_cfg.pbr_rock_triplanar_scale, 1.8)
+		and not forest_cfg.enable_modular_vault_ribs
+		and not forest_cfg.lantern_lights_enabled
+		and forest_cfg.sun_rotation_degrees.is_equal_approx(Vector3(-60.0, -32.0, 0.0))
+		and forest_total == 1867
+		and forest_wall_mat != null and forest_wall_mat.uv1_scale.is_equal_approx(Vector3.ONE / 1.8)
+		and builder.outdoor_props_root.get_node_or_null("ModularVaultRibs") == null
+		and builder.lantern_lights_root == null
+		and builder.swamp_floor_mesh_instance != null
+		and builder.water_floor_mesh_instance == null,
+		"[27/Regression] Forest Floor 3 preserves 100% regression baseline (1867 instances, rock_scale=1.8, no vault_ribs/lantern_lights)"
+	)
+
+	builder.queue_free()
+	await process_frame
+
+
+## =========================================================
+## SPEC-28 자동화 테스트 스위트 (111 ~ 114)
+## =========================================================
+
+## 111. SPEC-28 바이옴별 재질 매핑 전략 설정(dungeon UV+ceiling+trim vs forest triplanar) 및 빈 경로 안전 폴백 검증
+func test_spec28_biome_material_strategy_config_and_fallback() -> void:
+	print("-- test_spec28_biome_material_strategy_config_and_fallback --")
+	var default_cfg: BiomeConfig = BiomeConfig.new()
+	var dungeon_cfg: BiomeConfig = BiomeConfig.get_modular_config("dungeon")
+	var forest_cfg: BiomeConfig = BiomeConfig.get_modular_config("forest")
+
+	_assert(
+		default_cfg.pbr_wall_use_triplanar
+		and default_cfg.pbr_ceiling_base_path.is_empty()
+		and default_cfg.pbr_trim_base_path.is_empty()
+		and not dungeon_cfg.pbr_wall_use_triplanar
+		and dungeon_cfg.pbr_wall_rock_base_path == "res://assets/textures/dungeon/pbr_2k/rock"
+		and dungeon_cfg.pbr_ceiling_base_path == "res://assets/textures/dungeon/pbr_2k/ceiling"
+		and dungeon_cfg.pbr_trim_base_path == "res://assets/textures/dungeon/pbr_2k/trim"
+		and forest_cfg.pbr_wall_use_triplanar
+		and forest_cfg.pbr_ceiling_base_path.is_empty()
+		and forest_cfg.pbr_trim_base_path.is_empty(),
+		"[28/Config] BiomeConfig cleanly separates dungeon architectural UV/ceiling/trim strategy from forest organic triplanar defaults"
+	)
+
+	# 빈 ceiling/trim 경로 설정 시 기존 wall PBR로 안전 폴백 검증
+	var fb_cfg: BiomeConfig = BiomeConfig.get_modular_config("dungeon")
+	fb_cfg.pbr_ceiling_base_path = ""
+	fb_cfg.pbr_trim_base_path = ""
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+	builder.set_biome_modular_override("dungeon", fb_cfg)
+	builder.build_floor(MapData.START_FLOOR)
+
+	var fb_wall_mmi: MultiMeshInstance3D = builder.outdoor_props_root.get_node("ModularWalls").get_child(0) as MultiMeshInstance3D
+	var fb_corner_mmi: MultiMeshInstance3D = builder.outdoor_props_root.get_node("ModularCorners").get_child(0) as MultiMeshInstance3D
+	var fb_rib_mmi: MultiMeshInstance3D = builder.outdoor_props_root.get_node("ModularVaultRibs").get_child(0) as MultiMeshInstance3D
+	var fb_wall_mat: Material = _get_mmi_surface_material(fb_wall_mmi, 0)
+	var fb_corner_mat: Material = _get_mmi_surface_material(fb_corner_mmi, 0)
+	var fb_rib_mat: Material = _get_mmi_surface_material(fb_rib_mmi, 0)
+	var fb_ceil_mat: Material = builder.ceiling_mesh_instance.material_override
+	var fb_lintel_mat: Material = builder.door_lintel_mesh_instance.material_override
+
+	_assert(
+		fb_wall_mat != null
+		and fb_ceil_mat == fb_wall_mat
+		and fb_corner_mat == fb_wall_mat
+		and fb_rib_mat == fb_wall_mat
+		and fb_lintel_mat == fb_wall_mat,
+		"[28/Fallback] Empty pbr_ceiling_base_path / pbr_trim_base_path cleanly falls back to wall PBR across ceiling/corners/ribs/lintel"
+	)
+
+	builder.clear_biome_modular_overrides()
+	builder.queue_free()
+	await process_frame
+
+
+## 112. SPEC-28 AssetRegistry.load_pbr_material() use_triplanar 토글 및 던전 2K PBR 4세트(12장) 밉맵 로드 검증
+func test_spec28_pbr_triplanar_toggle_and_12_dungeon_maps_load() -> void:
+	print("-- test_spec28_pbr_triplanar_toggle_and_12_dungeon_maps_load --")
+	var reg: AssetRegistry = AssetRegistry.new()
+
+	var uv_wall_mat: StandardMaterial3D = reg.load_pbr_material({
+		"base_path": "res://assets/textures/dungeon/pbr_2k/rock",
+		"normal_scale": 0.80,
+		"use_triplanar": false,
+	})
+	var tp_wall_mat: StandardMaterial3D = reg.load_pbr_material({
+		"base_path": "res://assets/textures/dungeon/pbr_2k/rock",
+		"normal_scale": 0.80,
+		"use_triplanar": true,
+		"triplanar_scale": 1.4,
+	})
+	var default_tp_mat: StandardMaterial3D = reg.load_pbr_material({
+		"base_path": "res://assets/textures/dungeon/pbr_2k/rock",
+		"normal_scale": 0.80,
+		"triplanar_scale": 1.4,
+	})
+
+	_assert(
+		uv_wall_mat != null
+		and not uv_wall_mat.uv1_triplanar
+		and not uv_wall_mat.uv1_world_triplanar
+		and uv_wall_mat.uv1_scale.is_equal_approx(Vector3.ONE)
+		and tp_wall_mat != null
+		and tp_wall_mat.uv1_triplanar
+		and tp_wall_mat.uv1_world_triplanar
+		and tp_wall_mat.uv1_scale.is_equal_approx(Vector3.ONE / 1.4)
+		and default_tp_mat == tp_wall_mat
+		and uv_wall_mat != tp_wall_mat,
+		"[28/PBR] load_pbr_material() toggles use_triplanar=false (UV 1:1) vs true/default (World Triplanar) with isolated cache entries"
+	)
+
+	var slots: Array[String] = ["rock", "floor", "ceiling", "trim"]
+	var loaded_sets: int = 0
+	var all_12_2k_mipmaps: bool = true
+	for slot: String in slots:
+		var mat: StandardMaterial3D = reg.load_pbr_material({
+			"base_path": "res://assets/textures/dungeon/pbr_2k/%s" % slot,
+			"normal_scale": 0.80,
+			"use_triplanar": false,
+		})
+		if mat == null:
+			all_12_2k_mipmaps = false
+			continue
+		var set_ok: bool = (
+			mat.albedo_texture != null and mat.albedo_texture.get_size() == Vector2(2048.0, 2048.0)
+			and mat.normal_enabled and mat.normal_texture != null and mat.normal_texture.get_size() == Vector2(2048.0, 2048.0)
+			and mat.roughness_texture != null and mat.roughness_texture.get_size() == Vector2(2048.0, 2048.0)
+			and mat.roughness_texture_channel == BaseMaterial3D.TEXTURE_CHANNEL_RED
+			and is_equal_approx(mat.metallic, 0.0)
+		)
+		for tex: Texture2D in [mat.albedo_texture, mat.normal_texture, mat.roughness_texture]:
+			if tex == null:
+				set_ok = false
+			else:
+				var img: Image = tex.get_image()
+				if img == null or not img.has_mipmaps():
+					set_ok = false
+		if set_ok:
+			loaded_sets += 1
+		else:
+			all_12_2k_mipmaps = false
+
+	reg.clear_cache()
+	_assert(
+		loaded_sets == 4 and all_12_2k_mipmaps,
+		"[28/Maps] All 4 dungeon 2K PBR sets (rock/floor/ceiling/trim = 12 maps, 2048x2048, mipmaps+normal+rough RED) load cleanly (%d/4)" % loaded_sets
+	)
+
+
+## 113. SPEC-28 Floor 1 3-재질 분리(wall/ceiling/trim), 수직 0..1 UV 방향 및 bank_b 2서페이스 비파괴 적용 검증
+func test_spec28_dungeon_3_material_split_wall_ceiling_trim() -> void:
+	print("-- test_spec28_dungeon_3_material_split_wall_ceiling_trim --")
+	var pre_reg: AssetRegistry = AssetRegistry.new()
+	var orig_bank_a: Mesh = pre_reg.load_static_module_mesh("res://assets/models/dungeon/bank_a.glb")
+	var orig_bank_b: Mesh = pre_reg.load_static_module_mesh("res://assets/models/dungeon/bank_b.glb")
+	var orig_b_mat0: Material = orig_bank_b.surface_get_material(0) if orig_bank_b != null and orig_bank_b.get_surface_count() >= 1 else null
+
+	# bank_a Surface 0 수직 UV 정렬 수치 검증 (Godot UV: Y<=0 하단 이끼 uv.y≈1.0, Y>=2.54 상단 코니스 uv.y≈0.0)
+	var bottom_uv_ok: bool = false
+	var top_uv_ok: bool = false
+	var u_min: float = INF
+	var u_max: float = -INF
+	if orig_bank_a != null and orig_bank_a.get_surface_count() >= 1:
+		var arr: Array = orig_bank_a.surface_get_arrays(0)
+		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX] as PackedVector3Array
+		var uvs: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV] as PackedVector2Array
+		var bot_checked: int = 0
+		var bot_valid: int = 0
+		var top_checked: int = 0
+		var top_valid: int = 0
+		for i: int in range(verts.size()):
+			var v: Vector3 = verts[i]
+			var uv: Vector2 = uvs[i]
+			u_min = minf(u_min, uv.x)
+			u_max = maxf(u_max, uv.x)
+			if v.y <= 0.01:
+				bot_checked += 1
+				if absf(uv.y - 1.0) <= 0.02:
+					bot_valid += 1
+			elif v.y >= 2.54:
+				top_checked += 1
+				if absf(uv.y - 0.0) <= 0.02:
+					top_valid += 1
+		bottom_uv_ok = bot_checked > 0 and bot_valid == bot_checked
+		top_uv_ok = top_checked > 0 and top_valid == top_checked
+
+	_assert(
+		bottom_uv_ok
+		and top_uv_ok
+		and is_equal_approx(u_min, 0.0)
+		and is_equal_approx(u_max, 1.0)
+		and orig_bank_b != null
+		and orig_bank_b.get_surface_count() == 1
+		and orig_b_mat0 != null,
+		"[28/UV] bank_a maps U=[%.2f..%.2f], floor Y=0 -> uv.y=1.0 & ceiling Y=2.55 -> uv.y=0.0, and bank_b exposes 1 wall surface" % [u_min, u_max]
+	)
+
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+	builder.build_floor(MapData.START_FLOOR)
+
+	var ceiling_mat: StandardMaterial3D = builder.ceiling_mesh_instance.material_override as StandardMaterial3D
+	var lintel_mat: StandardMaterial3D = builder.door_lintel_mesh_instance.material_override as StandardMaterial3D
+	var corner_mmi: MultiMeshInstance3D = builder.outdoor_props_root.get_node("ModularCorners").get_child(0) as MultiMeshInstance3D
+	var rib_mmi: MultiMeshInstance3D = builder.outdoor_props_root.get_node("ModularVaultRibs").get_child(0) as MultiMeshInstance3D
+	var corner_mat: StandardMaterial3D = _get_mmi_surface_material(corner_mmi, 0) as StandardMaterial3D
+	var rib_mat: StandardMaterial3D = _get_mmi_surface_material(rib_mmi, 0) as StandardMaterial3D
+
+	var walls_node: Node = builder.outdoor_props_root.get_node("ModularWalls")
+	var bank_a_mmi: MultiMeshInstance3D = null
+	var bank_b_mmi: MultiMeshInstance3D = null
+	for ch: Node in walls_node.get_children():
+		if ch is MultiMeshInstance3D:
+			if ch.name.ends_with("_V0") and bank_a_mmi == null:
+				bank_a_mmi = ch as MultiMeshInstance3D
+			elif ch.name.ends_with("_V1") and bank_b_mmi == null:
+				bank_b_mmi = ch as MultiMeshInstance3D
+
+	var wall_mat: StandardMaterial3D = _get_mmi_surface_material(bank_a_mmi, 0) as StandardMaterial3D if bank_a_mmi != null else null
+	var bank_b_s0: StandardMaterial3D = _get_mmi_surface_material(bank_b_mmi, 0) as StandardMaterial3D if bank_b_mmi != null else null
+
+	_assert(
+		wall_mat != null and not wall_mat.uv1_triplanar and wall_mat.uv1_scale.is_equal_approx(Vector3.ONE)
+		and ceiling_mat != null and not ceiling_mat.uv1_triplanar and ceiling_mat.uv1_scale.is_equal_approx(Vector3.ONE)
+		and corner_mat != null and not corner_mat.uv1_triplanar
+		and ceiling_mat != wall_mat
+		and corner_mat != wall_mat
+		and corner_mat != ceiling_mat
+		and rib_mat == corner_mat
+		and lintel_mat == corner_mat,
+		"[28/Split] Floor 1 cleanly separates 3 distinct 2K PBR materials: wall (UV 1:1), ceiling (CeilingMesh), and trim (Corners/VaultRibs/DoorLintel)"
+	)
+	_assert(
+		bank_b_mmi != null
+		and bank_b_mmi.multimesh != null
+		and bank_b_mmi.multimesh.mesh != null
+		and bank_b_mmi.multimesh.mesh.get_surface_count() == 1
+		and bank_b_s0 == wall_mat
+		and orig_bank_b.surface_get_material(0) == orig_b_mat0,
+		"[28/BankB] bank_b MultiMesh applies 1-surface wall PBR non-destructively without mutating source GLB"
+	)
+
+	pre_reg.clear_cache()
+	builder.queue_free()
+	await process_frame
+
+
+## 114. SPEC-28 Floor 1 <-> Floor 3 3회 왕복 0 누수 및 숲(1867 인스턴스·triplanar=true·max_layer=2) 100% 회귀 검증
+func test_spec28_dungeon_forest_roundtrip_and_zero_regression() -> void:
+	print("-- test_spec28_dungeon_forest_roundtrip_and_zero_regression --")
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+	builder.build_floor(MapData.FOREST_FLOOR)
+
+	var orphan_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var f3_children_before: int = builder.get_child_count()
+	var f3_outdoor_before: int = _count_subtree_nodes(builder.outdoor_props_root)
+
+	for _k: int in range(3):
+		builder.build_floor(MapData.START_FLOOR)
+		builder.build_floor(MapData.FOREST_FLOOR)
+
+	var f3_children_after: int = builder.get_child_count()
+	var f3_outdoor_after: int = _count_subtree_nodes(builder.outdoor_props_root)
+	var w_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularWalls"))["total_instances"])
+	var c_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularCorners"))["total_instances"])
+	var t_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularTrees"))["total_instances"])
+	var p_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularEdgeProps"))["total_instances"])
+	var bf_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularBankFoliage"))["total_instances"])
+	var can_cnt: int = builder.foliage_multimesh_instance.multimesh.instance_count if builder.foliage_multimesh_instance != null and builder.foliage_multimesh_instance.multimesh != null else 0
+	var forest_total: int = w_cnt + c_cnt + t_cnt + p_cnt + bf_cnt + can_cnt
+
+	var f3_wall_mmi: MultiMeshInstance3D = builder.outdoor_props_root.get_node("ModularWalls").get_child(0) as MultiMeshInstance3D
+	var f3_corner_mmi: MultiMeshInstance3D = builder.outdoor_props_root.get_node("ModularCorners").get_child(0) as MultiMeshInstance3D
+	var f3_wall_mat: StandardMaterial3D = _get_mmi_surface_material(f3_wall_mmi, 0) as StandardMaterial3D
+	var f3_corner_mat: StandardMaterial3D = _get_mmi_surface_material(f3_corner_mmi, 0) as StandardMaterial3D
+	var orphan_after_rt: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+	builder.queue_free()
+	await process_frame
+	var orphan_after_free: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+	var forest_cfg: BiomeConfig = BiomeConfig.get_modular_config("forest")
+	_assert(
+		f3_children_after == f3_children_before
+		and f3_outdoor_after == f3_outdoor_before
+		and forest_total == 1867
+		and forest_cfg.pbr_wall_use_triplanar
+		and f3_wall_mat != null
+		and f3_wall_mat.uv1_triplanar
+		and f3_wall_mat.uv1_world_triplanar
+		and f3_wall_mat.uv1_scale.is_equal_approx(Vector3.ONE / 1.8)
+		and f3_corner_mat == f3_wall_mat
+		and orphan_after_rt == orphan_before
+		and orphan_after_free == orphan_before,
+		"[28/RoundTrip] 3x Floor 1 <-> 3 round-trips leak 0 ObjectDB nodes and keep Forest 1867 instances + triplanar 1.8m intact"
+	)
+
+	var main_scene: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	var main: Node = main_scene.instantiate()
+	root.add_child(main)
+	await process_frame
+	var env_ctrl: Node = main.get_node_or_null("EnvironmentController")
+	var world_env: WorldEnvironment = main.get_node_or_null("WorldEnvironment") as WorldEnvironment
+	env_ctrl.call("apply_floor", MapData.START_FLOOR)
+	var b1_layer_ok: bool = world_env != null and world_env.environment != null and world_env.environment.background_canvas_max_layer == 2
+	env_ctrl.call("apply_floor", MapData.FOREST_FLOOR)
+	var f3_layer_ok: bool = world_env != null and world_env.environment != null and world_env.environment.background_canvas_max_layer == 2
+	var env_count: int = _count_nodes_of_type(main, "WorldEnvironment")
+	main.queue_free()
+	await process_frame
+
+	_assert(
+		b1_layer_ok and f3_layer_ok and env_count == 1,
+		"[28/EnvGuard] Single WorldEnvironment & background_canvas_max_layer==2 remain invariant across Dungeon <-> Forest switches"
+	)
+
+
+## =========================================================
+## SPEC-29 자동화 테스트 스위트 (115 ~ 119)
+## =========================================================
+
+## 115. SPEC-29 EventConditionEvaluator 단위 테스트 및 item_rusty_key 마스터 데이터 검증
+func test_spec29_event_condition_evaluator() -> void:
+	print("-- test_spec29_event_condition_evaluator --")
+	var db: DataDB = DataDB.new()
+	var load_err: Error = db.load_all()
+	var val_errs: Array[String] = db.validate_all()
+	var key_def: Dictionary = db.get_item("item_rusty_key")
+	var key_tags: Array = key_def.get("tags", []) as Array
+	_assert(
+		load_err == OK
+		and val_errs.is_empty()
+		and not key_def.is_empty()
+		and String(key_def.get("category", "")) == "key_item"
+		and bool(key_def.get("stackable", false))
+		and String(key_def.get("slot_type", "x")).is_empty()
+		and key_tags.has("key"),
+		"[29/DataDB] item_rusty_key exists as stackable key_item with tag 'key' and DataDB validates with 0 errors"
+	)
+
+	var gs: GameState = GameState.new()
+	var inv: PartyInventory = PartyInventory.new()
+
+	var empty_res: Dictionary = EventConditionEvaluator.evaluate({}, gs, inv)
+	_assert(
+		bool(empty_res.get("passed", false)) and String(empty_res.get("reason", "x")).is_empty(),
+		"[29/Cond] Empty conditions always pass"
+	)
+
+	var miss_item_res: Dictionary = EventConditionEvaluator.evaluate({"required_item_id": "item_rusty_key"}, gs, inv)
+	_assert(
+		not bool(miss_item_res.get("passed", true))
+		and String(miss_item_res.get("reason", "")) == "missing_item"
+		and String(miss_item_res.get("fail_text_key", "")) == "EVENT_CONDITION_MISSING_ITEM"
+		and String(miss_item_res.get("missing_item_id", "")) == "item_rusty_key",
+		"[29/Cond] Missing required_item_id fails with missing_item and default EVENT_CONDITION_MISSING_ITEM"
+	)
+
+	inv.add_item_instance("item_rusty_key", db, 1, true)
+	var have1_res: Dictionary = EventConditionEvaluator.evaluate({"required_item_id": "item_rusty_key"}, gs, inv)
+	var need2_fail: Dictionary = EventConditionEvaluator.evaluate({"required_item_id": "item_rusty_key", "required_item_qty": 2}, gs, inv)
+	inv.add_item_instance("item_rusty_key", db, 1, true)
+	var need2_pass: Dictionary = EventConditionEvaluator.evaluate({"required_item_id": "item_rusty_key", "required_item_qty": 2}, gs, inv)
+	_assert(
+		bool(have1_res.get("passed", false))
+		and not bool(need2_fail.get("passed", true))
+		and String(need2_fail.get("reason", "")) == "missing_item"
+		and bool(need2_pass.get("passed", false)),
+		"[29/Cond] required_item_id + required_item_qty checks exact stacked quantity"
+	)
+
+	var req_ev_fail: Dictionary = EventConditionEvaluator.evaluate({"required_event_id": "spec29_lever_01"}, gs, inv)
+	gs.mark_event_triggered("spec29_lever_01")
+	var req_ev_pass: Dictionary = EventConditionEvaluator.evaluate({"required_event_id": "spec29_lever_01"}, gs, inv)
+	_assert(
+		not bool(req_ev_fail.get("passed", true))
+		and String(req_ev_fail.get("reason", "")) == "missing_event"
+		and String(req_ev_fail.get("fail_text_key", "")) == "EVENT_CONDITION_LOCKED"
+		and bool(req_ev_pass.get("passed", false)),
+		"[29/Cond] required_event_id fails until GameState.mark_event_triggered() is recorded"
+	)
+
+	var state_cond: Dictionary = {
+		"required_event_state": {"event_id": "spec29_gate_01", "state": "unlocked"},
+		"fail_text_key": "EVENT_DOOR_LOCKED",
+	}
+	var state_fail: Dictionary = EventConditionEvaluator.evaluate(state_cond, gs, inv)
+	gs.set_event_state("spec29_gate_01", "unlocked")
+	var state_pass: Dictionary = EventConditionEvaluator.evaluate(state_cond, gs, inv)
+	_assert(
+		not bool(state_fail.get("passed", true))
+		and String(state_fail.get("reason", "")) == "wrong_state"
+		and String(state_fail.get("fail_text_key", "")) == "EVENT_DOOR_LOCKED"
+		and bool(state_pass.get("passed", false)),
+		"[29/Cond] required_event_state verifies state match and honors custom fail_text_key"
+	)
+
+	var forb_pass: Dictionary = EventConditionEvaluator.evaluate({"forbidden_event_id": "spec29_collapse_01"}, gs, inv)
+	gs.mark_event_triggered("spec29_collapse_01")
+	var forb_fail: Dictionary = EventConditionEvaluator.evaluate({"forbidden_event_id": "spec29_collapse_01"}, gs, inv)
+	_assert(
+		bool(forb_pass.get("passed", false))
+		and not bool(forb_fail.get("passed", true))
+		and String(forb_fail.get("reason", "")) == "forbidden_event",
+		"[29/Cond] forbidden_event_id blocks execution once the forbidden event is triggered"
+	)
+
+	gs.free()
+
+
+## 116. SPEC-29 GameState event_states/event_counters 및 SaveManager v1/v2 하위 호환 검증
+func test_spec29_game_state_and_save_manager_event_states_compat() -> void:
+	print("-- test_spec29_game_state_and_save_manager_event_states_compat --")
+	var gs: GameState = GameState.new()
+	var pm: PartyManager = PartyManager.new()
+	var sm: SaveManager = SaveManager.new()
+	sm.game_state = gs
+	sm.party_manager = pm
+	pm.init_default_party()
+
+	_assert(
+		gs.get_event_state("spec29_chest_a") == "default"
+		and not gs.has_event_state("spec29_chest_a")
+		and gs.get_event_counter("spec29_spring_a") == 0,
+		"[29/State] Unset event_state defaults to 'default' and unset event_counter defaults to 0"
+	)
+
+	gs.set_event_state("spec29_chest_a", "opened")
+	gs.set_event_state("spec29_door_a", "unlocked")
+	var c1: int = gs.increment_event_counter("spec29_spring_a")
+	var c2: int = gs.increment_event_counter("spec29_spring_a", 2)
+	_assert(
+		gs.has_event_state("spec29_chest_a")
+		and gs.get_event_state("spec29_chest_a") == "opened"
+		and gs.get_event_state("spec29_door_a") == "unlocked"
+		and c1 == 1 and c2 == 3 and gs.get_event_counter("spec29_spring_a") == 3,
+		"[29/State] GameState event_states and event_counters CRUD works accurately"
+	)
+
+	var payload: Dictionary = sm.to_dict()
+	_assert(
+		int(payload.get("version", 0)) == SaveManager.SAVE_VERSION
+		and SaveManager.SAVE_VERSION == 2
+		and payload.has("event_states")
+		and payload.has("event_counters"),
+		"[29/Save] SaveManager keeps SAVE_VERSION==2 and serializes event_states & event_counters"
+	)
+
+	gs.reset_progress()
+	_assert(
+		gs.event_states.is_empty() and gs.event_counters.is_empty() and gs.triggered_events.is_empty(),
+		"[29/State] reset_progress() clears triggered_events, event_states, and event_counters"
+	)
+
+	_assert(
+		sm.from_dict(payload)
+		and gs.get_event_state("spec29_chest_a") == "opened"
+		and gs.get_event_state("spec29_door_a") == "unlocked"
+		and gs.get_event_counter("spec29_spring_a") == 3,
+		"[29/Save] SaveManager round-trip restores event_states and event_counters accurately"
+	)
+
+	# 구버전 v1/v2 세이브(event_states/event_counters 누락) 및 오염 타입 안전 복원 검증
+	var legacy_v1: Dictionary = {
+		"version": 1,
+		"gold": 120,
+		"party": [
+			{"id": "fighter_1", "display_name": "전사1", "level": 1, "exp": 0, "mhp": 42, "chp": 42, "atk": 10, "dex": 9},
+		],
+		"explored_tiles": {"1": [[1, 1]]},
+		"triggered_events": ["legacy_ev_01"],
+	}
+	var loaded_v1: bool = sm.from_dict(legacy_v1)
+	var v1_ok: bool = (
+		loaded_v1
+		and gs.has_triggered_event("legacy_ev_01")
+		and gs.event_states.is_empty()
+		and gs.event_counters.is_empty()
+	)
+
+	var malformed_v2: Dictionary = legacy_v1.duplicate(true)
+	malformed_v2["version"] = 2
+	malformed_v2["event_states"] = "corrupted_not_dict"
+	malformed_v2["event_counters"] = [1, 2, 3]
+	var loaded_mal: bool = sm.from_dict(malformed_v2)
+	_assert(
+		v1_ok and loaded_mal and gs.event_states.is_empty() and gs.event_counters.is_empty(),
+		"[29/SaveCompat] Legacy v1/v2 saves missing or mistyping event_states/event_counters load without crash and default to {}"
+	)
+
+	sm.free()
+	pm.free()
+	gs.free()
+
+
+## 117. SPEC-29 DungeonBuilder 9종 DecorProps 앵커 계산, DecorProps 독립 정리 및 state_scenes 상태 교체 검증
+func test_spec29_state_scenes_and_decor_props_anchors() -> void:
+	print("-- test_spec29_state_scenes_and_decor_props_anchors --")
+	# 1. 9종 고정 앵커 위치 및 로컬 -Z(정면) 회전 검증
+	var expected_anchors: Dictionary = {
+		"center": {"pos": Vector3(0.0, 0.0, 0.0), "yaw": 0.0},
+		"north_wall": {"pos": Vector3(0.0, 0.0, -0.96), "yaw": 180.0},
+		"south_wall": {"pos": Vector3(0.0, 0.0, 0.96), "yaw": 0.0},
+		"east_wall": {"pos": Vector3(0.96, 0.0, 0.0), "yaw": 90.0},
+		"west_wall": {"pos": Vector3(-0.96, 0.0, 0.0), "yaw": -90.0},
+		"ne_corner": {"pos": Vector3(0.75, 0.0, -0.75), "yaw": 135.0},
+		"nw_corner": {"pos": Vector3(-0.75, 0.0, -0.75), "yaw": -135.0},
+		"se_corner": {"pos": Vector3(0.75, 0.0, 0.75), "yaw": 45.0},
+		"sw_corner": {"pos": Vector3(-0.75, 0.0, 0.75), "yaw": -45.0},
+	}
+	var anchor_pass_count: int = 0
+	for anchor_key: String in expected_anchors.keys():
+		var spec: Dictionary = expected_anchors[anchor_key] as Dictionary
+		var exp_pos: Vector3 = spec["pos"] as Vector3
+		var exp_yaw_rad: float = deg_to_rad(float(spec["yaw"]))
+		var exp_fwd: Vector3 = Basis(Vector3.UP, exp_yaw_rad) * Vector3.FORWARD
+		var xf: Transform3D = DungeonBuilder.resolve_decor_anchor_transform(anchor_key, 2.0)
+		var got_fwd: Vector3 = xf.basis * Vector3.FORWARD
+		if xf.origin.distance_to(exp_pos) <= 0.001 and got_fwd.distance_to(exp_fwd) <= 0.001:
+			anchor_pass_count += 1
+
+	_assert(
+		anchor_pass_count == 9,
+		"[29/Anchors] All 9 DecorProps fixed anchors match exact position and -Z hallway-facing rotation (%d/9)" % anchor_pass_count
+	)
+
+	# 2. DecorProps 독립 빌드·정리 및 state_scenes 교체·숨김·미존재 GLB 스킵·0 누수 검증
+	MapData.set_floor_decor_props_override(MapData.START_FLOOR, [
+		{
+			"id": "spec29_decor_east",
+			"pos": Vector2i(2, 1),
+			"anchor": "east_wall",
+			"prop_scene": "res://assets/models/forest/event_flower.glb",
+			"prop_offset": Vector3(0.0, 1.35, 0.0),
+			"prop_rotation_degrees": Vector3(0.0, 0.0, 0.0),
+			"prop_scale": Vector3.ONE,
+			"prop_light_color": Color(1.0, 0.85, 0.6, 1.0),
+			"prop_light_energy": 0.65,
+			"prop_light_range": 3.0,
+		},
+		{
+			"id": "spec29_decor_missing",
+			"pos": Vector2i(3, 1),
+			"anchor": "north_wall",
+			"prop_scene": "res://assets/models/dungeon/does_not_exist_decor_spec29.glb",
+		},
+	])
+	MapData.set_floor_events_override(MapData.START_FLOOR, {
+		Vector2i(4, 1): {
+			"id": "spec29_state_chest",
+			"type": "chest",
+			"trigger": "on_interact",
+			"once": false,
+			"state_scenes": {
+				"default": "res://assets/models/forest/event_flower.glb",
+				"opened": {
+					"prop_scene": "res://assets/models/dungeon/prop_lantern_a.glb",
+					"prop_offset": Vector3(0.0, 0.25, 0.0),
+					"prop_rotation_degrees": Vector3(0.0, 90.0, 0.0),
+				},
+				"hidden": "",
+				"missing_glb": "res://assets/models/dungeon/does_not_exist_state_spec29.glb",
+			},
+			"data": {"gold": 10},
+		},
+	})
+
+	var gs: GameState = GameState.new()
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	builder.game_state = gs
+	root.add_child(gs)
+	root.add_child(builder)
+	await process_frame
+
+	var orphan_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	builder.build_floor(MapData.START_FLOOR)
+
+	var decor_root: Node3D = builder.decor_props_root
+	var decor_east: Node3D = builder.get_decor_prop_node("spec29_decor_east")
+	var decor_missing: Node3D = builder.get_decor_prop_node("spec29_decor_missing")
+	var expected_east_pos: Vector3 = MapData.grid_to_world(Vector2i(2, 1), builder.tile_size, 0.0) + Vector3(0.96, 1.35, 0.0)
+	var decor_has_light: bool = decor_east != null and decor_east.get_node_or_null("DecorPropLight") is OmniLight3D
+	_assert(
+		decor_root != null
+		and decor_root.name == "DecorProps"
+		and decor_east != null
+		and decor_east.position.distance_to(expected_east_pos) <= 0.002
+		and decor_has_light
+		and decor_missing == null,
+		"[29/DecorProps] DecorProps builds independently with east_wall anchor + OmniLight3D and safely skips missing GLB"
+	)
+
+	var state_holder: Node3D = builder.get_event_prop_node("spec29_state_chest")
+	var default_ok: bool = state_holder != null and state_holder.visible and state_holder.get_child_count() > 0
+
+	builder.set_event_prop_state("spec29_state_chest", "opened")
+	var opened_base: Vector3 = MapData.grid_to_world(Vector2i(4, 1), builder.tile_size, 0.0)
+	var opened_ok: bool = (
+		state_holder != null
+		and state_holder.visible
+		and state_holder.get_child_count() > 0
+		and state_holder.position.distance_to(opened_base + Vector3(0.0, 0.25, 0.0)) <= 0.002
+		and is_equal_approx(state_holder.rotation_degrees.y, 90.0)
+	)
+
+	builder.set_event_prop_state("spec29_state_chest", "hidden")
+	var hidden_ok: bool = state_holder != null and not state_holder.visible and state_holder.get_child_count() == 0
+
+	builder.set_event_prop_state("spec29_state_chest", "missing_glb")
+	var missing_ok: bool = state_holder != null and not state_holder.visible and state_holder.get_child_count() == 0
+
+	builder.set_event_prop_state("spec29_state_chest", "unregistered_fallback")
+	var fallback_ok: bool = state_holder != null and state_holder.visible and state_holder.get_child_count() > 0
+
+	# GameState.event_states 기반 build_floor() 자동 sync_event_prop_states() 복원 검증
+	gs.set_event_state("spec29_state_chest", "opened")
+	builder.build_floor(MapData.START_FLOOR)
+	var synced_holder: Node3D = builder.get_event_prop_node("spec29_state_chest")
+	var auto_sync_ok: bool = (
+		synced_holder != null
+		and synced_holder.visible
+		and synced_holder.position.distance_to(opened_base + Vector3(0.0, 0.25, 0.0)) <= 0.002
+		and is_equal_approx(synced_holder.rotation_degrees.y, 90.0)
+	)
+
+	_assert(
+		default_ok and opened_ok and hidden_ok and missing_ok and fallback_ok and auto_sync_ok,
+		"[29/StateScenes] state_scenes swaps models, hides empty state, skips missing GLB, falls back to default, and auto-syncs on build_floor()"
+	)
+
+	# 층 전환(Floor 3) 및 clear_dungeon() 후 ObjectDB 고아 노드 누수 0 검증
+	builder.build_floor(MapData.FOREST_FLOOR)
+	var f3_no_decor: bool = builder.decor_props_root == null and builder.get_decor_prop_node("spec29_decor_east") == null
+	builder.clear_dungeon()
+	var orphan_after_clear: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+	MapData.clear_floor_decor_props_overrides()
+	MapData.clear_floor_events_overrides()
+	builder.queue_free()
+	gs.queue_free()
+	await process_frame
+	var orphan_after_free: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+	_assert(
+		f3_no_decor and orphan_after_clear == orphan_before and orphan_after_free == orphan_before,
+		"[29/Cleanup] DecorProps and state_scenes clear cleanly across floor switch and clear_dungeon() with 0 ObjectDB leaks"
+	)
+
+
+## 118. SPEC-29 기본 던전 기믹 3종(chest, locked_door, healing_spring) 및 main.tscn 참조 연결 통합 검증
+func test_spec29_basic_gimmicks_chest_locked_door_healing_spring() -> void:
+	print("-- test_spec29_basic_gimmicks_chest_locked_door_healing_spring --")
+	MapData.set_floor_events_override(MapData.START_FLOOR, {
+		Vector2i(3, 1): {
+			"id": "spec29_chest_01",
+			"type": "chest",
+			"trigger": "on_interact",
+			"once": false,
+			"state_scenes": {
+				"default": "res://assets/models/forest/event_flower.glb",
+				"opened": "",
+			},
+			"data": {
+				"gold": 75,
+				"items": [
+					{"item_id": "item_rusty_key", "quantity": 1, "identified": true},
+				],
+			},
+		},
+		Vector2i(4, 1): {
+			"id": "spec29_door_keep",
+			"type": "locked_door",
+			"trigger": "on_interact",
+			"once": false,
+			"conditions": {
+				"required_item_id": "item_rusty_key",
+			},
+			"data": {
+				"consume_key": false,
+			},
+		},
+		Vector2i(5, 1): {
+			"id": "spec29_door_consume",
+			"type": "locked_door",
+			"trigger": "on_interact",
+			"once": false,
+			"conditions": {
+				"required_item_id": "item_rusty_key",
+			},
+			"data": {
+				"consume_key": true,
+			},
+		},
+		Vector2i(6, 1): {
+			"id": "spec29_spring_unlimited",
+			"type": "healing_spring",
+			"trigger": "on_interact",
+			"once": false,
+			"data": {
+				"heal_mode": "alive_full",
+				"max_uses": 0,
+			},
+		},
+		Vector2i(7, 1): {
+			"id": "spec29_spring_limited",
+			"type": "healing_spring",
+			"trigger": "on_interact",
+			"once": false,
+			"data": {
+				"heal_mode": "hp_only",
+				"max_uses": 2,
+			},
+		},
+		Vector2i(8, 1): {
+			"id": "spec29_spring_revive",
+			"type": "healing_spring",
+			"trigger": "on_interact",
+			"once": false,
+			"data": {
+				"heal_mode": "all_with_revive",
+				"max_uses": 1,
+			},
+		},
+	})
+
+	var gs: GameState = GameState.new()
+	var pm: PartyManager = PartyManager.new()
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	builder.game_state = gs
+	var ev_mgr_script: Script = load("res://scripts/event_manager.gd") as Script
+	var ev_mgr: Node = ev_mgr_script.new() as Node
+	ev_mgr.set("game_state", gs)
+	ev_mgr.set("party_manager", pm)
+	ev_mgr.set("dungeon_builder", builder)
+
+	root.add_child(gs)
+	root.add_child(pm)
+	root.add_child(builder)
+	root.add_child(ev_mgr)
+	await process_frame
+
+	builder.build_floor(MapData.START_FLOOR)
+
+	# 1. Chest: 인벤토리 가득 참 -> 개봉 보류("default" 유지) -> 공간 확보 -> 지급 & "opened" -> 재상호작용 중복 방지
+	pm.party_inventory.clear()
+	pm.party_inventory.max_capacity = 2
+	pm.party_inventory.add_item("dummy_a", 1)
+	pm.party_inventory.add_item("dummy_b", 1)
+	var gold_initial: int = pm.gold
+	var chest_node: Node3D = builder.get_event_prop_node("spec29_chest_01")
+
+	ev_mgr.call("try_trigger", MapData.START_FLOOR, Vector2i(3, 1), "on_interact")
+	var chest_deferred_ok: bool = (
+		gs.get_event_state("spec29_chest_01") == "default"
+		and not gs.has_triggered_event("spec29_chest_01")
+		and pm.gold == gold_initial
+		and pm.party_inventory.find_items_by_id("item_rusty_key").is_empty()
+		and chest_node != null and chest_node.visible
+	)
+
+	pm.party_inventory.max_capacity = 20
+	ev_mgr.call("try_trigger", MapData.START_FLOOR, Vector2i(3, 1), "on_interact")
+	var chest_opened_ok: bool = (
+		gs.get_event_state("spec29_chest_01") == "opened"
+		and gs.has_triggered_event("spec29_chest_01")
+		and pm.gold == gold_initial + 75
+		and pm.party_inventory.find_items_by_id("item_rusty_key").size() == 1
+		and chest_node != null and not chest_node.visible
+	)
+
+	ev_mgr.call("try_trigger", MapData.START_FLOOR, Vector2i(3, 1), "on_interact")
+	var chest_no_dup_ok: bool = (
+		pm.gold == gold_initial + 75
+		and pm.party_inventory.find_items_by_id("item_rusty_key").size() == 1
+		and int(pm.party_inventory.find_items_by_id("item_rusty_key")[0].get("quantity", 0)) == 1
+	)
+	_assert(
+		chest_deferred_ok and chest_opened_ok and chest_no_dup_ok,
+		"[29/Chest] Chest defers when full, grants gold+item & swaps prop to opened, and prevents duplicate rewards"
+	)
+
+	# 2. Locked Door: 잠금 차단 -> 키 없음 유지 -> 키 소지 후 consume_key=false/true 해금 및 통행 허용
+	pm.party_inventory.consume_stackable("item_rusty_key", 1)
+	var locked_initially: bool = not bool(ev_mgr.call("can_enter_tile", MapData.START_FLOOR, Vector2i(4, 1)))
+	ev_mgr.call("try_trigger", MapData.START_FLOOR, Vector2i(4, 1), "on_bump")
+	var still_locked_no_key: bool = (
+		gs.get_event_state("spec29_door_keep") == "default"
+		and not bool(ev_mgr.call("can_enter_tile", MapData.START_FLOOR, Vector2i(4, 1)))
+	)
+
+	pm.party_inventory.add_item_instance("item_rusty_key", gs.data_db, 1, true)
+	ev_mgr.call("try_trigger", MapData.START_FLOOR, Vector2i(4, 1), "on_bump")
+	var unlocked_keep_ok: bool = (
+		gs.get_event_state("spec29_door_keep") == "unlocked"
+		and bool(ev_mgr.call("can_enter_tile", MapData.START_FLOOR, Vector2i(4, 1)))
+		and pm.party_inventory.find_items_by_id("item_rusty_key").size() == 1
+	)
+	var already_unlocked_skip: bool = not bool(ev_mgr.call("try_trigger", MapData.START_FLOOR, Vector2i(4, 1), "on_interact"))
+
+	ev_mgr.call("try_trigger", MapData.START_FLOOR, Vector2i(5, 1), "on_interact")
+	var unlocked_consume_ok: bool = (
+		gs.get_event_state("spec29_door_consume") == "unlocked"
+		and bool(ev_mgr.call("can_enter_tile", MapData.START_FLOOR, Vector2i(5, 1)))
+		and pm.party_inventory.find_items_by_id("item_rusty_key").is_empty()
+	)
+	_assert(
+		locked_initially and still_locked_no_key and unlocked_keep_ok and already_unlocked_skip and unlocked_consume_ok,
+		"[29/LockedDoor] locked_door blocks entry until unlocked with key (verified consume_key=false & true)"
+	)
+
+	# 3. Healing Spring: 무제한형(alive_full) + 2회 한정(hp_only -> depleted 차단) + 부활형(all_with_revive)
+	var fighter: CharacterData = pm.get_member_at(0)
+	var dead_ally: CharacterData = pm.get_member_at(1)
+	var mage: CharacterData = pm.get_member_at(4)
+	fighter.chp = 5
+	dead_ally.set_dead()
+	mage.set_spell_slot("school_a", 1, 3, 0)
+
+	ev_mgr.call("try_trigger", MapData.START_FLOOR, Vector2i(6, 1), "on_interact")
+	var unlim_1_ok: bool = (
+		fighter.chp == fighter.mhp
+		and int(mage.get_spell_slot("school_a", 1).get("current", -1)) == 3
+		and not dead_ally.is_alive()
+		and gs.get_event_state("spec29_spring_unlimited") == "default"
+	)
+	fighter.chp = 8
+	ev_mgr.call("try_trigger", MapData.START_FLOOR, Vector2i(6, 1), "on_interact")
+	var unlim_2_ok: bool = fighter.chp == fighter.mhp and gs.get_event_counter("spec29_spring_unlimited") == 0
+
+	fighter.chp = 10
+	mage.set_spell_slot("school_a", 1, 3, 0)
+	ev_mgr.call("try_trigger", MapData.START_FLOOR, Vector2i(7, 1), "on_interact")
+	var lim_1_ok: bool = (
+		fighter.chp == fighter.mhp
+		and int(mage.get_spell_slot("school_a", 1).get("current", -1)) == 0
+		and gs.get_event_counter("spec29_spring_limited") == 1
+		and gs.get_event_state("spec29_spring_limited") == "default"
+	)
+	fighter.chp = 12
+	ev_mgr.call("try_trigger", MapData.START_FLOOR, Vector2i(7, 1), "on_interact")
+	var lim_2_ok: bool = (
+		fighter.chp == fighter.mhp
+		and gs.get_event_counter("spec29_spring_limited") == 2
+		and gs.get_event_state("spec29_spring_limited") == "depleted"
+	)
+	fighter.chp = 14
+	ev_mgr.call("try_trigger", MapData.START_FLOOR, Vector2i(7, 1), "on_interact")
+	var lim_3_blocked: bool = (
+		fighter.chp == 14
+		and gs.get_event_counter("spec29_spring_limited") == 2
+		and gs.get_event_state("spec29_spring_limited") == "depleted"
+	)
+
+	ev_mgr.call("try_trigger", MapData.START_FLOOR, Vector2i(8, 1), "on_interact")
+	var revive_ok: bool = (
+		dead_ally.chp == dead_ally.mhp
+		and fighter.chp == fighter.mhp
+		and gs.get_event_state("spec29_spring_revive") == "depleted"
+	)
+	_assert(
+		unlim_1_ok and unlim_2_ok and lim_1_ok and lim_2_ok and lim_3_blocked and revive_ok,
+		"[29/Spring] healing_spring supports unlimited alive_full, max_uses=2 hp_only->depleted block, and all_with_revive"
+	)
+
+	MapData.clear_floor_events_overrides()
+	ev_mgr.queue_free()
+	builder.queue_free()
+	pm.queue_free()
+	gs.queue_free()
+	await process_frame
+
+	# main.tscn의 EventManager.party_manager 참조 연결 검증
+	var main_packed: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	var main: Node = main_packed.instantiate()
+	root.add_child(main)
+	await process_frame
+	var scene_ev_mgr: Node = main.get_node_or_null("EventManager")
+	var scene_pm: Node = main.get_node_or_null("PartyManager")
+	_assert(
+		scene_ev_mgr != null and scene_pm != null and scene_ev_mgr.get("party_manager") == scene_pm,
+		"[29/SceneWiring] main.tscn connects EventManager.party_manager -> PartyManager"
+	)
+	main.queue_free()
+	await process_frame
+
+
+## 119. SPEC-29 MapData.get_surface_tags_at() 단일 문자열·다중 배열 호환 정규화 검증
+func test_spec29_map_data_surface_tags_multi_compat() -> void:
+	print("-- test_spec29_map_data_surface_tags_multi_compat --")
+	# 기존 Floor 3 단일 문자열("swamp") 타일 조회 호환 검증
+	var f3_swamp_pos: Vector2i = Vector2i(4, 11)
+	var found_real_swamp: bool = false
+	for gy: int in range(MapData.MAP_HEIGHT):
+		for gx: int in range(MapData.MAP_WIDTH):
+			var p: Vector2i = Vector2i(gx, gy)
+			if MapData.get_surface_tag(p, MapData.FOREST_FLOOR) == "swamp":
+				f3_swamp_pos = p
+				found_real_swamp = true
+				break
+		if found_real_swamp:
+			break
+
+	var real_swamp_tags: Array[String] = MapData.get_surface_tags_at(f3_swamp_pos, MapData.FOREST_FLOOR)
+	_assert(
+		found_real_swamp and real_swamp_tags == ["swamp"] and MapData.get_surface_tag(f3_swamp_pos, MapData.FOREST_FLOOR) == "swamp",
+		"[29/SurfaceTags] Existing Floor 3 single-string 'swamp' tile normalizes to ['swamp'] without altering get_surface_tag()"
+	)
+
+	MapData.set_floor_surface_tags_override(MapData.START_FLOOR, {
+		Vector2i(1, 1): "swamp",
+		Vector2i(2, 1): ["swamp", "dark"],
+	})
+	var single_tags: Array[String] = MapData.get_surface_tags_at(Vector2i(1, 1), MapData.START_FLOOR)
+	var multi_tags: Array[String] = MapData.get_surface_tags_at(Vector2i(2, 1), MapData.START_FLOOR)
+	var empty_tags: Array[String] = MapData.get_surface_tags_at(Vector2i(3, 1), MapData.START_FLOOR)
+	var primary_multi: String = MapData.get_surface_tag(Vector2i(2, 1), MapData.START_FLOOR)
+	var primary_empty: String = MapData.get_surface_tag(Vector2i(3, 1), MapData.START_FLOOR)
+	MapData.clear_floor_surface_tags_overrides()
+
+	_assert(
+		single_tags == ["swamp"]
+		and multi_tags == ["swamp", "dark"]
+		and empty_tags.is_empty()
+		and primary_multi == "swamp"
+		and primary_empty == "default",
+		"[29/SurfaceTags] get_surface_tags_at() normalizes single String, multi Array ['swamp','dark'], and untagged tiles cleanly"
+	)
+
+
+func _get_mmi_surface_material(mmi: MultiMeshInstance3D, surface_idx: int) -> Material:
+	if mmi == null:
+		return null
+	if mmi.material_override != null:
+		return mmi.material_override
+	if mmi.multimesh != null and mmi.multimesh.mesh != null and surface_idx < mmi.multimesh.mesh.get_surface_count():
+		return mmi.multimesh.mesh.surface_get_material(surface_idx)
+	return null
 
 
 func _count_nodes_of_type(node: Node, target_class: String) -> int:

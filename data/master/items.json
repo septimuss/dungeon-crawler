@@ -897,6 +897,34 @@
       "consume_on_use": false,
       "break_chance_pct": 0.0,
       "max_ap": 6
+    },
+    {
+      "id": "item_rusty_key",
+      "name_key": "ITEM_RUSTY_KEY_NAME",
+      "unidentified_name_key": "",
+      "desc_key": "ITEM_RUSTY_KEY_DESC",
+      "category": "key_item",
+      "stackable": true,
+      "slot_type": "",
+      "is_two_handed": false,
+      "is_cursed": false,
+      "tags": ["key"],
+      "equip_requirements": {
+        "allowed_classes": [],
+        "allowed_races": [],
+        "allowed_alignments": [],
+        "allowed_genders": [],
+        "required_tags": [],
+        "forbidden_tags": [],
+        "requires_innocent": false
+      },
+      "combat_stats": {},
+      "granted_skill_ids": [],
+      "use_spell_id": "",
+      "usable_in": [],
+      "consume_on_use": false,
+      "break_chance_pct": 0.0,
+      "max_ap": 0
     }
   ]
 }

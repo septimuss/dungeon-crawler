@@ -12,6 +12,16 @@ extends Resource
 @export var enable_procedural_tree_fallback: bool = false
 @export var enable_procedural_canopy: bool = false
 @export var enable_modular_edge_props: bool = true
+@export var indoor_ceiling_height: float = 2.2
+@export var enable_modular_vault_ribs: bool = false
+@export var modular_vault_rib_paths: PackedStringArray = PackedStringArray()
+@export_range(1, 8) var vault_rib_stride: int = 2
+@export var lantern_lights_enabled: bool = false
+@export var lantern_light_color: Color = Color(1.0, 0.580392, 0.188235, 1.0)
+@export var lantern_light_energy: float = 1.15
+@export var lantern_light_range: float = 3.2
+@export_range(1, 8) var lantern_light_stride: int = 2
+@export_range(0, 64) var lantern_light_max_count: int = 24
 @export var modular_wall_paths: PackedStringArray = PackedStringArray()
 @export var modular_tree_paths: PackedStringArray = PackedStringArray()
 @export_range(0, 100) var modular_tree_density_pct: int = 52
@@ -27,15 +37,24 @@ extends Resource
 @export_range(0, 100) var modular_bank_foliage_density_pct: int = 65
 @export var modular_base_prop_paths: PackedStringArray = PackedStringArray()
 @export_range(0, 100) var modular_base_prop_density_pct: int = 38
+@export var modular_edge_prop_height_offset: float = 0.0
 @export var swamp_floor_color: Color = Color(0.301961, 0.419608, 0.321569, 1.0)
 @export_range(0.0, 1.0, 0.01) var swamp_floor_roughness: float = 0.22
+@export var water_floor_color: Color = Color(0.121569, 0.619608, 0.619608, 1.0)
+@export_range(0.0, 1.0, 0.01) var water_floor_roughness: float = 0.06
+@export var water_floor_emission_color: Color = Color(0.086275, 0.478431, 0.509804, 1.0)
+@export_range(0.0, 4.0, 0.01) var water_floor_emission_energy: float = 0.35
 @export var ssao_enabled: bool = true
 @export var ssao_radius: float = 0.85
 @export var ssao_intensity: float = 1.6
 @export var pbr_floor_base_path: String = ""
 @export var pbr_wall_rock_base_path: String = ""
+@export var pbr_wall_use_triplanar: bool = true
+@export var pbr_ceiling_base_path: String = ""
+@export var pbr_trim_base_path: String = ""
 @export var pbr_tree_bark_base_path: String = ""
 @export var pbr_normal_scale: float = 0.80
+@export var pbr_wall_rock_scale: float = 1.8
 @export var pbr_rock_triplanar_scale: float = 1.8
 @export var pbr_rock_triplanar_sharpness: float = 4.0
 @export var pbr_bark_uv_scale: Vector2 = Vector2(1.0, 2.2)
@@ -63,16 +82,16 @@ const BIOMES: Dictionary = {
 			"ceiling": Color(0.14, 0.14, 0.17, 1.0),
 			"door": Color(0.32, 0.22, 0.14, 1.0),
 		},
-		"background_color": Color(0.02, 0.02, 0.03, 1.0),
-		"ambient_light_color": Color(0.28, 0.30, 0.36, 1.0),
-		"ambient_light_energy": 0.25,
+		"background_color": Color(0.11, 0.24, 0.29, 1.0),
+		"ambient_light_color": Color(0.274510, 0.431373, 0.521569, 1.0),
+		"ambient_light_energy": 0.62,
 		"ambient_sky_contribution": 0.0,
 		"fog_enabled": true,
-		"fog_color": Color(0.03, 0.03, 0.045, 1.0),
+		"fog_color": Color(0.176471, 0.388235, 0.458824, 1.0),
 		"fog_light_energy": 1.0,
 		"fog_density": 1.0,
-		"fog_depth_begin": 3.0,
-		"fog_depth_end": 13.0,
+		"fog_depth_begin": 3.5,
+		"fog_depth_end": 15.0,
 		"fog_sky_affect": 1.0,
 		"sun_enabled": false,
 		"sun_color": Color(1.0, 0.95, 0.85, 1.0),
@@ -81,9 +100,11 @@ const BIOMES: Dictionary = {
 		"sun_shadow_max_distance": 0.0,
 		"sun_shadow_enabled": false,
 		"torch_enabled": true,
-		"torch_energy": 1.8,
+		"torch_color": Color(1.0, 0.886275, 0.768627, 1.0),
+		"torch_energy": 0.62,
+		"torch_range": 5.5,
 		"god_ray_color": Color(1.0, 0.94, 0.72, 0.12),
-		"use_modular_edges": false,
+		"use_modular_edges": true,
 		"edge_region_size": 5,
 		"enable_modular_walls": true,
 		"enable_modular_corners": true,
@@ -91,12 +112,30 @@ const BIOMES: Dictionary = {
 		"enable_procedural_tree_fallback": false,
 		"enable_procedural_canopy": false,
 		"enable_modular_edge_props": true,
-		"modular_wall_paths": [],
+		"indoor_ceiling_height": 2.55,
+		"enable_modular_vault_ribs": true,
+		"modular_vault_rib_paths": [
+			"res://assets/models/dungeon/vault_rib.glb",
+		],
+		"vault_rib_stride": 2,
+		"lantern_lights_enabled": true,
+		"lantern_light_color": Color(1.0, 0.580392, 0.188235, 1.0),
+		"lantern_light_energy": 1.15,
+		"lantern_light_range": 3.2,
+		"lantern_light_stride": 2,
+		"lantern_light_max_count": 24,
+		"modular_wall_paths": [
+			"res://assets/models/dungeon/bank_a.glb",
+			"res://assets/models/dungeon/bank_b.glb",
+			"res://assets/models/dungeon/bank_c.glb",
+		],
 		"modular_tree_paths": [],
 		"modular_tree_density_pct": 52,
 		"modular_tree_min_spacing": 1.2,
 		"keep_procedural_canopy_with_modular_trees": true,
-		"modular_outer_corner_paths": [],
+		"modular_outer_corner_paths": [
+			"res://assets/models/dungeon/corner_outer.glb",
+		],
 		"modular_canopy_paths": [],
 		"modular_canopy_height_offset": 2.85,
 		"modular_canopy_cards_per_tree": 8,
@@ -104,21 +143,32 @@ const BIOMES: Dictionary = {
 		"modular_canopy_corridor_inward_offset": 0.45,
 		"modular_bank_foliage_enabled": false,
 		"modular_bank_foliage_density_pct": 65,
-		"modular_base_prop_paths": [],
-		"modular_base_prop_density_pct": 38,
+		"modular_base_prop_paths": [
+			"res://assets/models/dungeon/prop_lantern_a.glb",
+		],
+		"modular_base_prop_density_pct": 26,
+		"modular_edge_prop_height_offset": 1.42,
 		"swamp_floor_color": Color(0.301961, 0.419608, 0.321569, 1.0),
 		"swamp_floor_roughness": 0.22,
+		"water_floor_color": Color(0.121569, 0.619608, 0.619608, 1.0),
+		"water_floor_roughness": 0.06,
+		"water_floor_emission_color": Color(0.086275, 0.478431, 0.509804, 1.0),
+		"water_floor_emission_energy": 0.35,
 		"ssao_enabled": true,
-		"ssao_radius": 0.70,
-		"ssao_intensity": 1.2,
+		"ssao_radius": 0.72,
+		"ssao_intensity": 1.35,
 		"ssao_power": 1.4,
 		"ssao_detail": 0.35,
 		"ssao_horizon": 0.06,
-		"pbr_floor_base_path": "",
-		"pbr_wall_rock_base_path": "",
+		"pbr_floor_base_path": "res://assets/textures/dungeon/pbr_2k/floor",
+		"pbr_wall_rock_base_path": "res://assets/textures/dungeon/pbr_2k/rock",
+		"pbr_wall_use_triplanar": false,
+		"pbr_ceiling_base_path": "res://assets/textures/dungeon/pbr_2k/ceiling",
+		"pbr_trim_base_path": "res://assets/textures/dungeon/pbr_2k/trim",
 		"pbr_tree_bark_base_path": "",
 		"pbr_normal_scale": 0.80,
-		"pbr_rock_triplanar_scale": 1.8,
+		"pbr_wall_rock_scale": 1.4,
+		"pbr_rock_triplanar_scale": 1.4,
 		"pbr_rock_triplanar_sharpness": 4.0,
 		"pbr_bark_uv_scale": Vector2(1.0, 2.2),
 	},
@@ -176,6 +226,11 @@ const BIOMES: Dictionary = {
 		"enable_procedural_tree_fallback": true,
 		"enable_procedural_canopy": true,
 		"enable_modular_edge_props": true,
+		"indoor_ceiling_height": 2.2,
+		"enable_modular_vault_ribs": false,
+		"modular_vault_rib_paths": [],
+		"vault_rib_stride": 2,
+		"lantern_lights_enabled": false,
 		"modular_wall_paths": [
 			"res://assets/models/forest/bank_a.glb",
 			"res://assets/models/forest/bank_b.glb",
@@ -198,8 +253,11 @@ const BIOMES: Dictionary = {
 		"modular_bank_foliage_density_pct": 65,
 		"modular_base_prop_paths": ["res://assets/models/forest/prop_tuft_a.glb"],
 		"modular_base_prop_density_pct": 38,
+		"modular_edge_prop_height_offset": 0.0,
 		"swamp_floor_color": Color(0.301961, 0.419608, 0.321569, 1.0),
 		"swamp_floor_roughness": 0.22,
+		"water_floor_color": Color(0.168627, 0.541176, 0.556863, 1.0),
+		"water_floor_roughness": 0.12,
 		"ssao_enabled": true,
 		"ssao_radius": 0.85,
 		"ssao_intensity": 1.6,
@@ -208,8 +266,12 @@ const BIOMES: Dictionary = {
 		"ssao_horizon": 0.06,
 		"pbr_floor_base_path": "res://assets/textures/forest/pbr_2k/floor",
 		"pbr_wall_rock_base_path": "res://assets/textures/forest/pbr_2k/rock",
+		"pbr_wall_use_triplanar": true,
+		"pbr_ceiling_base_path": "",
+		"pbr_trim_base_path": "",
 		"pbr_tree_bark_base_path": "res://assets/textures/forest/pbr_2k/bark",
 		"pbr_normal_scale": 0.80,
+		"pbr_wall_rock_scale": 1.8,
 		"pbr_rock_triplanar_scale": 1.8,
 		"pbr_rock_triplanar_sharpness": 4.0,
 		"pbr_bark_uv_scale": Vector2(1.0, 2.2),
@@ -281,6 +343,17 @@ static func from_biome_dict(biome: Dictionary) -> BiomeConfig:
 	cfg.enable_procedural_tree_fallback = bool(biome.get("enable_procedural_tree_fallback", false))
 	cfg.enable_procedural_canopy = bool(biome.get("enable_procedural_canopy", false))
 	cfg.enable_modular_edge_props = bool(biome.get("enable_modular_edge_props", true))
+	cfg.indoor_ceiling_height = maxf(float(biome.get("indoor_ceiling_height", 2.2)), 1.0)
+	cfg.enable_modular_vault_ribs = bool(biome.get("enable_modular_vault_ribs", false))
+	cfg.modular_vault_rib_paths = _to_packed_string_array(biome.get("modular_vault_rib_paths", PackedStringArray()))
+	cfg.vault_rib_stride = clampi(int(biome.get("vault_rib_stride", 2)), 1, 8)
+	cfg.lantern_lights_enabled = bool(biome.get("lantern_lights_enabled", false))
+	var raw_lantern_col: Variant = biome.get("lantern_light_color", Color(1.0, 0.580392, 0.188235, 1.0))
+	cfg.lantern_light_color = raw_lantern_col as Color if raw_lantern_col is Color else Color(1.0, 0.580392, 0.188235, 1.0)
+	cfg.lantern_light_energy = maxf(float(biome.get("lantern_light_energy", 1.15)), 0.0)
+	cfg.lantern_light_range = maxf(float(biome.get("lantern_light_range", 3.2)), 0.1)
+	cfg.lantern_light_stride = clampi(int(biome.get("lantern_light_stride", 2)), 1, 8)
+	cfg.lantern_light_max_count = clampi(int(biome.get("lantern_light_max_count", 24)), 0, 64)
 	cfg.modular_wall_paths = _to_packed_string_array(biome.get("modular_wall_paths", PackedStringArray()))
 	cfg.modular_tree_paths = _to_packed_string_array(biome.get("modular_tree_paths", PackedStringArray()))
 	cfg.modular_tree_density_pct = clampi(int(biome.get("modular_tree_density_pct", DungeonEdgePlanner.DEFAULT_TREE_DENSITY_PCT)), 0, 100)
@@ -296,17 +369,31 @@ static func from_biome_dict(biome: Dictionary) -> BiomeConfig:
 	cfg.modular_bank_foliage_density_pct = clampi(int(biome.get("modular_bank_foliage_density_pct", 65)), 0, 100)
 	cfg.modular_base_prop_paths = _to_packed_string_array(biome.get("modular_base_prop_paths", PackedStringArray()))
 	cfg.modular_base_prop_density_pct = clampi(int(biome.get("modular_base_prop_density_pct", DungeonEdgePlanner.DEFAULT_BASE_PROP_DENSITY_PCT)), 0, 100)
+	cfg.modular_edge_prop_height_offset = maxf(float(biome.get("modular_edge_prop_height_offset", 0.0)), 0.0)
 	var raw_swamp_col: Variant = biome.get("swamp_floor_color", Color(0.301961, 0.419608, 0.321569, 1.0))
 	cfg.swamp_floor_color = raw_swamp_col as Color if raw_swamp_col is Color else Color(0.301961, 0.419608, 0.321569, 1.0)
 	cfg.swamp_floor_roughness = clampf(float(biome.get("swamp_floor_roughness", 0.22)), 0.0, 1.0)
+	var raw_water_col: Variant = biome.get("water_floor_color", Color(0.121569, 0.619608, 0.619608, 1.0))
+	cfg.water_floor_color = raw_water_col as Color if raw_water_col is Color else Color(0.121569, 0.619608, 0.619608, 1.0)
+	cfg.water_floor_roughness = clampf(float(biome.get("water_floor_roughness", 0.06)), 0.0, 1.0)
+	var raw_water_emit: Variant = biome.get("water_floor_emission_color", Color(0.086275, 0.478431, 0.509804, 1.0))
+	cfg.water_floor_emission_color = raw_water_emit as Color if raw_water_emit is Color else Color(0.086275, 0.478431, 0.509804, 1.0)
+	cfg.water_floor_emission_energy = maxf(float(biome.get("water_floor_emission_energy", 0.0)), 0.0)
 	cfg.ssao_enabled = bool(biome.get("ssao_enabled", true))
 	cfg.ssao_radius = maxf(float(biome.get("ssao_radius", 0.85)), 0.05)
 	cfg.ssao_intensity = maxf(float(biome.get("ssao_intensity", 1.6)), 0.0)
 	cfg.pbr_floor_base_path = String(biome.get("pbr_floor_base_path", "")).strip_edges()
 	cfg.pbr_wall_rock_base_path = String(biome.get("pbr_wall_rock_base_path", "")).strip_edges()
+	cfg.pbr_wall_use_triplanar = bool(biome.get("pbr_wall_use_triplanar", true))
+	cfg.pbr_ceiling_base_path = String(biome.get("pbr_ceiling_base_path", "")).strip_edges()
+	cfg.pbr_trim_base_path = String(biome.get("pbr_trim_base_path", "")).strip_edges()
 	cfg.pbr_tree_bark_base_path = String(biome.get("pbr_tree_bark_base_path", "")).strip_edges()
 	cfg.pbr_normal_scale = float(biome.get("pbr_normal_scale", 0.80))
-	cfg.pbr_rock_triplanar_scale = maxf(float(biome.get("pbr_rock_triplanar_scale", 1.8)), 0.05)
+	var wall_rock_scale_raw: float = float(
+		biome.get("pbr_wall_rock_scale", biome.get("pbr_rock_triplanar_scale", 1.8))
+	)
+	cfg.pbr_wall_rock_scale = maxf(wall_rock_scale_raw, 0.05)
+	cfg.pbr_rock_triplanar_scale = maxf(float(biome.get("pbr_rock_triplanar_scale", cfg.pbr_wall_rock_scale)), 0.05)
 	cfg.pbr_rock_triplanar_sharpness = maxf(float(biome.get("pbr_rock_triplanar_sharpness", 4.0)), 0.01)
 	var raw_bark_uv: Variant = biome.get("pbr_bark_uv_scale", Vector2(1.0, 2.2))
 	cfg.pbr_bark_uv_scale = raw_bark_uv as Vector2 if raw_bark_uv is Vector2 else Vector2(1.0, 2.2)

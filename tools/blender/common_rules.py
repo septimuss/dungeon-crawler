@@ -21,6 +21,8 @@ from mathutils import Vector
 PROJECT_ROOT: Path = Path(__file__).resolve().parents[2]
 FOREST_TEX_DIR: Path = PROJECT_ROOT / "assets" / "textures" / "forest"
 FOREST_MODEL_DIR: Path = PROJECT_ROOT / "assets" / "models" / "forest"
+DUNGEON_TEX_DIR: Path = PROJECT_ROOT / "assets" / "textures"
+DUNGEON_MODEL_DIR: Path = PROJECT_ROOT / "assets" / "models" / "dungeon"
 
 HEADROOM_CUT_Y: float = 2.10
 BRANCH_PROTRUSION_THRESHOLD: float = 0.40
@@ -52,14 +54,16 @@ def blender_to_godot(v: Vector) -> tuple[float, float, float]:
 def _load_texture_image(
     filename: str | None,
     max_size: int = 1024,
+    texture_dir: Path | None = None,
 ) -> bpy.types.Image | None:
     if not filename:
         return None
-    tex_path: Path = FOREST_TEX_DIR / filename
+    base_dir: Path = texture_dir if texture_dir is not None else FOREST_TEX_DIR
+    tex_path: Path = Path(filename) if Path(filename).is_absolute() else (base_dir / filename)
     if not tex_path.is_file():
         return None
 
-    img_name = f"tex_{tex_path.stem}_{max_size}"
+    img_name = f"tex_{tex_path.parent.name}_{tex_path.stem}_{max_size}"
     existing = bpy.data.images.get(img_name)
     if existing is not None:
         return existing
@@ -98,6 +102,7 @@ def create_pbr_material(
     emission_color: tuple[float, float, float, float] | None = None,
     emission_strength: float = 0.0,
     max_tex_size: int = 1024,
+    texture_dir: Path | None = None,
 ) -> bpy.types.Material:
     """기존 숲 2D 텍스처(없을 시 폴백 색상)를 바인딩한 Principled BSDF 머티리얼을 생성한다."""
     mat = bpy.data.materials.new(name=name)
@@ -126,7 +131,7 @@ def create_pbr_material(
         if "Emission Strength" in bsdf.inputs:
             bsdf.inputs["Emission Strength"].default_value = emission_strength
 
-    img = _load_texture_image(texture_filename, max_size=max_tex_size)
+    img = _load_texture_image(texture_filename, max_size=max_tex_size, texture_dir=texture_dir)
     if img is not None:
         tex_node = nodes.new("ShaderNodeTexImage")
         tex_node.image = img

@@ -1,0 +1,5 @@
+# Place custom JRPG hand-painted diffuse artwork here:
+#   rock_diff.png   (or .jpg)
+#   floor_diff.png  (or .jpg)
+# Then run:
+#   python tools/generate_pbr_maps.py --input tools/pbr_source/dungeon --output assets/textures/dungeon/pbr_2k

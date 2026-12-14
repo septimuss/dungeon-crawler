@@ -63,3 +63,5 @@ ITEM_EQ_ARM_250_DESC,움직임을 크게 방해하지 않으면서 방어력을 
 ITEM_EQ_ARM_233_NAME,로브,Robe
 ITEM_EQ_ARM_233_DESC,마법사와 승려가 착용하는 가벼운 천 로브.,A light cloth robe worn by mages and priests.
 ITEM_UNID_ROBE_NAME,?로브,?Robe
+ITEM_RUSTY_KEY_NAME,녹슨 열쇠,Rusty Key
+ITEM_RUSTY_KEY_DESC,낡은 자물쇠를 여는 데 쓰는 철제 열쇠.,An iron key used to open an old lock.

@@ -207,6 +207,13 @@ func _try_move(step_sign: int, action_name: StringName) -> void:
 			_play_wall_bump(step_sign)
 		return
 
+	if event_manager != null and not event_manager.can_enter_tile(floor_id, target_grid):
+		if _blocked_action != action_name:
+			_blocked_action = action_name
+			_play_wall_bump(step_sign)
+			event_manager.try_trigger(floor_id, target_grid, "on_bump")
+		return
+
 	_blocked_action = &""
 	is_moving = true
 	grid_pos = target_grid

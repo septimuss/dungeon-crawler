@@ -8,3 +8,14 @@ DUNGEON_EMERALD_FOREST_F1_NAME,에메랄드 숲 외곽 (F1),Emerald Forest Outsk
 EVENT_CRYPT_B1F_NOTICE,[알림] B1F 입구 복도에 진입했습니다.,[Notice] Entered the B1F entrance corridor.
 EVENT_CRYPT_B1F_PLAQUE,[석판] 앞의 문을 지나 남쪽으로 내려가면 B2F로 이어지는 계단이 있습니다.,[Plaque] Pass through the door ahead and head south to find the stairs to B2F.
 EVENT_EMERALD_FOREST_F1_PLAQUE,[숲의 이정표] 동쪽 나무문을 지나면 햇살이 내리쬐는 에메랄드 숲의 빈터로 이어집니다.,[Forest Signpost] Pass through the eastern wooden door to reach the sunlit clearing of the Emerald Forest.
+EVENT_CONDITION_MISSING_ITEM,필요한 열쇠나 아이템이 부족하다.,You are missing the required key or item.
+EVENT_CONDITION_LOCKED,아직 작동시킬 수 없다.,Nothing happens yet.
+EVENT_CHEST_OPENED_GOLD,상자를 열었다! {gold}G를 얻었다.,Opened the chest! Found {gold}G.
+EVENT_CHEST_OPENED_ITEM,상자를 열었다! {item}을(를) 얻었다.,Opened the chest! Obtained {item}.
+EVENT_CHEST_OPENED_EMPTY,상자를 열었지만 비어 있었다.,"Opened the chest, but it was empty."
+EVENT_CHEST_ALREADY_OPENED,이미 열려 있는 상자다.,This chest has already been opened.
+EVENT_CHEST_INVENTORY_FULL,소지품이 가득 차서 상자를 비울 수 없다.,Your inventory is full.
+EVENT_DOOR_LOCKED,단단히 잠겨 있다. 열쇠가 필요하다.,It is locked tight. A key is required.
+EVENT_DOOR_UNLOCKED,열쇠로 잠긴 문을 열었다!,Unlocked the door with the key!
+EVENT_SPRING_HEALED,맑은 샘물을 마셔 파티의 기력이 회복되었다.,The clear spring restores the party's vitality.
+EVENT_SPRING_DEPLETED,샘물이 말라 더 이상 마실 수 없다.,The spring has run dry.

@@ -44,6 +44,8 @@ func to_dict() -> Dictionary:
 		"camp_auto_heal_rule": party_data.get("camp_auto_heal_rule", {}),
 		"explored_tiles": state_data.get("explored_tiles", {}),
 		"triggered_events": state_data.get("triggered_events", []),
+		"event_states": state_data.get("event_states", {}),
+		"event_counters": state_data.get("event_counters", {}),
 		"audio_settings": audio_data,
 	}
 

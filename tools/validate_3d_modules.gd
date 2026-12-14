@@ -1,11 +1,11 @@
 extends SceneTree
 
-## SPEC-20 / SPEC-21 / SPEC-22 / SPEC-25 헤드리스 3D 모듈(.glb) 다중 바이옴 규격 검수 러너.
+## SPEC-20 / SPEC-21 / SPEC-22 / SPEC-25 / SPEC-27 헤드리스 3D 모듈(.glb) 다중 바이옴 규격 검수 러너.
 ## 실행:
 ##   godot --headless --path . --script res://tools/validate_3d_modules.gd
 ##   godot --headless --path . --script res://tools/validate_3d_modules.gd -- --biome dungeon
 ## - 기본 바이옴은 "forest"이며 res://assets/models/<biome>/ 하위 폴더 또는 .glb가 없으면 SKIP 메시지와 함께 exit code 0 종료.
-## - 파일명 접두사별(bank*, tree*, corner*, canopy*, prop*, event*) Model Contract +
+## - 파일명 접두사별(bank*, tree*, corner*, canopy*, prop*, vault*, event*) Model Contract +
 ##   모든 서페이스의 UV(ARRAY_TEX_UV) 및 재질 슬롯(surface_get_material != null)을 엄격 검증한다.
 
 const DEFAULT_BIOME: String = "forest"
@@ -24,6 +24,16 @@ const CANOPY_MIN_POS_Y: float = -0.5
 const PROP_MAX_SIZE_Y: float = 1.2
 const PROP_MAX_SIZE_X: float = 1.0
 const PROP_MAX_SIZE_Z: float = 0.6
+const PROP_LANTERN_MAX_SIZE_X: float = 0.45
+const PROP_LANTERN_MAX_SIZE_Y: float = 0.65
+const PROP_LANTERN_MAX_SIZE_Z: float = 0.32
+const PROP_LANTERN_MAX_PROTRUSION: float = 0.28
+const VAULT_TARGET_WIDTH: float = 2.0
+const VAULT_WIDTH_EPS: float = 0.02
+const VAULT_MIN_POS_Y: float = 1.80
+const VAULT_MAX_END_Y: float = 2.60
+const VAULT_MIN_SIZE_Z: float = 0.05
+const VAULT_MAX_SIZE_Z: float = 0.60
 const EVENT_MAX_SIZE_XZ: float = 1.2
 const EVENT_MAX_SIZE_Y: float = 2.2
 
@@ -35,7 +45,7 @@ func _initialize() -> void:
 func _run() -> void:
 	var biome_name: String = _parse_biome_arg()
 	var target_dir: String = "%s/%s" % [TARGET_ROOT_DIR, biome_name]
-	print("=== SPEC-20 / SPEC-21 / SPEC-22 / SPEC-25 3D Module Contract Validator (biome=%s) ===" % biome_name)
+	print("=== SPEC-20 / SPEC-21 / SPEC-22 / SPEC-25 / SPEC-27 3D Module Contract Validator (biome=%s) ===" % biome_name)
 
 	var glb_paths: Array[String] = []
 	_collect_glb_files(target_dir, glb_paths)
@@ -116,6 +126,8 @@ func _validate_module(path: String, registry: AssetRegistry) -> Array[String]:
 		return _validate_canopy_module(path, registry)
 	if file_name.begins_with("prop"):
 		return _validate_prop_module(path, registry)
+	if file_name.begins_with("vault"):
+		return _validate_vault_module(path, registry)
 
 	return _validate_bank_or_tree_module(path, registry, file_name.begins_with("bank"))
 
@@ -303,17 +315,71 @@ func _validate_prop_module(path: String, registry: AssetRegistry) -> Array[Strin
 	errors.append_array(_validate_mesh_uv_and_materials(path, mesh))
 
 	var box: AABB = mesh.get_aabb()
+	var file_name: String = path.get_file().to_lower()
 	if box.size.y > PROP_MAX_SIZE_Y:
 		errors.append("%s: prop box.size.y=%.4fm exceeds %.2fm" % [path, box.size.y, PROP_MAX_SIZE_Y])
 	if box.size.x > PROP_MAX_SIZE_X:
 		errors.append("%s: prop box.size.x=%.4fm exceeds %.2fm" % [path, box.size.x, PROP_MAX_SIZE_X])
 	if box.size.z > PROP_MAX_SIZE_Z:
 		errors.append("%s: prop box.size.z=%.4fm exceeds %.2fm" % [path, box.size.z, PROP_MAX_SIZE_Z])
+	if file_name.begins_with("prop_lantern"):
+		if box.size.x > PROP_LANTERN_MAX_SIZE_X:
+			errors.append("%s: wall lantern box.size.x=%.4fm exceeds %.2fm" % [path, box.size.x, PROP_LANTERN_MAX_SIZE_X])
+		if box.size.y > PROP_LANTERN_MAX_SIZE_Y:
+			errors.append("%s: wall lantern box.size.y=%.4fm exceeds %.2fm" % [path, box.size.y, PROP_LANTERN_MAX_SIZE_Y])
+		if box.size.z > PROP_LANTERN_MAX_SIZE_Z:
+			errors.append("%s: wall lantern box.size.z=%.4fm exceeds %.2fm" % [path, box.size.z, PROP_LANTERN_MAX_SIZE_Z])
+		var lantern_protrusion: float = -box.position.z
+		if lantern_protrusion > PROP_LANTERN_MAX_PROTRUSION:
+			errors.append("%s: wall lantern protrusion -min_z=%.4fm exceeds %.2fm" % [path, lantern_protrusion, PROP_LANTERN_MAX_PROTRUSION])
 
 	if errors.is_empty():
 		print(
 			"[OK] %s [prop] | size=(%.4f, %.4f, %.4f) min_y=%.4f | tris=%d | surfs=%d uv+mat=OK"
 			% [path, box.size.x, box.size.y, box.size.z, box.position.y, mesh.get_faces().size() / 3, mesh.get_surface_count()]
+		)
+	return errors
+
+
+func _validate_vault_module(path: String, registry: AssetRegistry) -> Array[String]:
+	var errors: Array[String] = []
+	var mesh: Mesh = registry.load_static_module_mesh(path)
+	if mesh == null:
+		errors.append("%s: vault module failed AssetRegistry.load_static_module_mesh()" % path)
+		return errors
+
+	errors.append_array(_validate_mesh_uv_and_materials(path, mesh))
+
+	var box: AABB = mesh.get_aabb()
+	var faces: PackedVector3Array = mesh.get_faces()
+	if faces.size() < 3 or faces.size() % 3 != 0:
+		errors.append("%s: vault mesh is empty or invalid (vertex_count=%d)" % [path, faces.size()])
+	var width_err: float = absf(box.size.x - VAULT_TARGET_WIDTH)
+	if width_err > VAULT_WIDTH_EPS:
+		errors.append(
+			"%s: vault width %.5fm violates |size.x - %.1f| <= %.3f (delta=%.5f)"
+			% [path, box.size.x, VAULT_TARGET_WIDTH, VAULT_WIDTH_EPS, width_err]
+		)
+	if box.position.y < VAULT_MIN_POS_Y:
+		errors.append(
+			"%s: vault aabb.position.y=%.4fm must be >= %.2fm (headroom clearance)"
+			% [path, box.position.y, VAULT_MIN_POS_Y]
+		)
+	if box.end.y > VAULT_MAX_END_Y:
+		errors.append(
+			"%s: vault aabb.end.y=%.4fm exceeds %.2fm"
+			% [path, box.end.y, VAULT_MAX_END_Y]
+		)
+	if box.size.z <= VAULT_MIN_SIZE_Z or box.size.z > VAULT_MAX_SIZE_Z:
+		errors.append(
+			"%s: vault box.size.z=%.4fm out of range (%.2f, %.2f]"
+			% [path, box.size.z, VAULT_MIN_SIZE_Z, VAULT_MAX_SIZE_Z]
+		)
+
+	if errors.is_empty():
+		print(
+			"[OK] %s [vault] | size=(%.4f, %.4f, %.4f) y=[%.4f..%.4f] | tris=%d | surfs=%d uv+mat=OK"
+			% [path, box.size.x, box.size.y, box.size.z, box.position.y, box.end.y, faces.size() / 3, mesh.get_surface_count()]
 		)
 	return errors
 

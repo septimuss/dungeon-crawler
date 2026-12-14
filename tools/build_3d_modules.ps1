@@ -10,12 +10,13 @@
       4. validate_localization.py (localization & master data integrity)
 
     Pass -Biome <name> (default: "forest") to target res://assets/models/<name>/.
-    Pass -RebuildBase to explicitly regenerate the 8 base procedural forest GLB modules via Blender 5.3.
+    Pass -RebuildBase to explicitly regenerate base procedural GLB modules via Blender 5.3 (forest: 8 modules, dungeon: 5 modules).
     Pass -NormalizeRaw to normalize raw GLB assets from tools/blender/raw into assets/models/<Biome>.
     When both -RebuildBase and -NormalizeRaw are specified, RebuildBase runs first so raw/ assets win.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File tools/build_3d_modules.ps1
+    powershell -ExecutionPolicy Bypass -File tools/build_3d_modules.ps1 -Biome dungeon -RebuildBase
     powershell -ExecutionPolicy Bypass -File tools/build_3d_modules.ps1 -Biome dungeon
     powershell -ExecutionPolicy Bypass -File tools/build_3d_modules.ps1 -RebuildBase
     powershell -ExecutionPolicy Bypass -File tools/build_3d_modules.ps1 -Biome forest -NormalizeRaw -SkipTests
@@ -119,7 +120,7 @@ if ($NeedsBlender) {
 }
 $ResolvedGodot = Resolve-GodotExecutable -CliPath $GodotExe
 
-Write-Host "=== SPEC-24/25 3D Module Verification & Build Pipeline ===" -ForegroundColor Cyan
+Write-Host "=== SPEC-24/25/26 3D Module Verification & Build Pipeline ===" -ForegroundColor Cyan
 Write-Host "Project Root : $ProjectRoot"
 Write-Host "Biome        : $BiomeName"
 if ($NeedsBlender) {
@@ -129,15 +130,21 @@ if ($NeedsBlender) {
 }
 Write-Host "Godot        : $ResolvedGodot"
 
-# Optional A: Rebuild 8 base procedural forest GLB modules via Blender 5.3 CLI
+# Optional A: Rebuild base procedural GLB modules via Blender 5.3 CLI
 if ($RebuildBase) {
+    $BuildScript = ""
     if ($BiomeName -eq "forest") {
-        Write-Host ""
-        Write-Host "[WARN] Rebuilding base procedural GLBs..." -ForegroundColor Yellow
         $BuildScript = Join-Path $ProjectRoot "tools\blender\build_forest_modules.py"
+    } elseif ($BiomeName -eq "dungeon") {
+        $BuildScript = Join-Path $ProjectRoot "tools\blender\build_dungeon_modules.py"
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($BuildScript)) {
+        Write-Host ""
+        Write-Host "[WARN] Rebuilding base procedural GLBs for biome '$BiomeName'..." -ForegroundColor Yellow
         & $ResolvedBlender -b --factory-startup -P $BuildScript
         if ($LASTEXITCODE -ne 0) {
-            Write-Host "[ERROR] Blender build_forest_modules.py failed (exit=$LASTEXITCODE)." -ForegroundColor Red
+            Write-Host "[ERROR] Blender $(Split-Path -Leaf $BuildScript) failed (exit=$LASTEXITCODE)." -ForegroundColor Red
             exit $LASTEXITCODE
         }
     } else {
@@ -207,5 +214,5 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host ""
-Write-Host "=== SPEC-24/25 3D Module Pipeline Completed Successfully ===" -ForegroundColor Green
+Write-Host "=== SPEC-24/25/26 3D Module Pipeline Completed Successfully ===" -ForegroundColor Green
 exit 0

@@ -89,7 +89,7 @@ const VALID_SPELL_EFFECT_TYPES: Array[String] = [
 	"summon",
 	"guaranteed_flee",
 ]
-const VALID_ITEM_CATEGORIES: Array[String] = ["equipment", "consumable", "material"]
+const VALID_ITEM_CATEGORIES: Array[String] = ["equipment", "consumable", "material", "key_item"]
 const VALID_ITEM_SLOT_TYPES: Array[String] = [
 	"main_hand",
 	"sub_hand",

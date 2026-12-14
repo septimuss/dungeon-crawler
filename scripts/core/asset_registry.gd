@@ -322,9 +322,10 @@ func has_logged_prop_scene_warning(path: String) -> bool:
 	return _missing_logged.has("prop_scene:" + path.strip_edges())
 
 
-## SPEC-24: 바이옴 2K PBR 공유 재질 캐시 로더 (Diffuse sRGB + OpenGL Normal +Y + Roughness RED).
+## SPEC-24 / SPEC-28: 바이옴 2K PBR 공유 재질 캐시 로더 (Diffuse sRGB + OpenGL Normal +Y + Roughness RED).
 ## - base_path 기준 _diff / _nor_gl / _rough 에 대해 .png -> .jpg 순으로 ResourceLoader.exists() 탐색.
 ## - _diff 미존재·빈 경로 시 경고 스팸 없이 null 캐시/반환(호출부 기존 재질 안전 폴백).
+## - use_triplanar (기본 true; 하위 호환 키 triplanar 지원)가 false일 때 표준 UV1(1:1) 매핑을 사용한다.
 ## - 동일 config 키에 대해 단일 StandardMaterial3D 인스턴스를 공유한다.
 func load_pbr_material(config: Dictionary) -> StandardMaterial3D:
 	var base_path: String = String(config.get("base_path", "")).strip_edges()
@@ -332,7 +333,7 @@ func load_pbr_material(config: Dictionary) -> StandardMaterial3D:
 		return null
 
 	var normal_scale: float = float(config.get("normal_scale", 0.80))
-	var triplanar: bool = bool(config.get("triplanar", false))
+	var triplanar: bool = bool(config.get("use_triplanar", config.get("triplanar", true)))
 	var triplanar_scale: float = maxf(float(config.get("triplanar_scale", 1.8)), 0.05)
 	var triplanar_sharpness: float = maxf(float(config.get("triplanar_sharpness", 4.0)), 0.01)
 	var uv1_scale: Vector3 = Vector3.ONE

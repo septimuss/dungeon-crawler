@@ -217,4 +217,7 @@ func _apply_torch_light(biome: Dictionary, is_outdoor: bool) -> void:
 	var torch_enabled: bool = bool(biome.get("torch_enabled", not is_outdoor))
 	torch_light.visible = torch_enabled
 	if torch_enabled:
-		torch_light.light_energy = float(biome.get("torch_energy", 1.8))
+		var raw_torch_col: Variant = biome.get("torch_color", Color(1.0, 0.886275, 0.768627, 1.0))
+		torch_light.light_color = raw_torch_col as Color if raw_torch_col is Color else Color(1.0, 0.886275, 0.768627, 1.0)
+		torch_light.light_energy = float(biome.get("torch_energy", 0.62))
+		torch_light.omni_range = float(biome.get("torch_range", 7.0))
