@@ -6,6 +6,7 @@ extends RefCounted
 ## - 고해상도 2D 기조(use_pixel_filter = false, LINEAR_WITH_MIPMAPS)를 준수한다.
 
 const TEXTURE_EXTENSIONS: Array[String] = ["png", "webp", "jpg"]
+const PBR_TEXTURE_EXTENSIONS: Array[String] = ["png", "jpg"]
 const AUDIO_EXTENSIONS: Array[String] = ["ogg", "wav", "mp3"]
 const FALLBACK_COLOR: Color = Color(0.28, 0.20, 0.34, 1.0)
 
@@ -19,6 +20,7 @@ var _vfx_scene_cache: Dictionary = {}
 var _vfx_preset_cache: Dictionary = {}
 var _static_module_mesh_cache: Dictionary = {}
 var _prop_scene_cache: Dictionary = {}
+var _pbr_material_cache: Dictionary = {}
 var _missing_logged: Dictionary = {}
 var _fallback_texture: ImageTexture = null
 
@@ -320,6 +322,107 @@ func has_logged_prop_scene_warning(path: String) -> bool:
 	return _missing_logged.has("prop_scene:" + path.strip_edges())
 
 
+## SPEC-24: 바이옴 2K PBR 공유 재질 캐시 로더 (Diffuse sRGB + OpenGL Normal +Y + Roughness RED).
+## - base_path 기준 _diff / _nor_gl / _rough 에 대해 .png -> .jpg 순으로 ResourceLoader.exists() 탐색.
+## - _diff 미존재·빈 경로 시 경고 스팸 없이 null 캐시/반환(호출부 기존 재질 안전 폴백).
+## - 동일 config 키에 대해 단일 StandardMaterial3D 인스턴스를 공유한다.
+func load_pbr_material(config: Dictionary) -> StandardMaterial3D:
+	var base_path: String = String(config.get("base_path", "")).strip_edges()
+	if base_path.is_empty():
+		return null
+
+	var normal_scale: float = float(config.get("normal_scale", 0.80))
+	var triplanar: bool = bool(config.get("triplanar", false))
+	var triplanar_scale: float = maxf(float(config.get("triplanar_scale", 1.8)), 0.05)
+	var triplanar_sharpness: float = maxf(float(config.get("triplanar_sharpness", 4.0)), 0.01)
+	var uv1_scale: Vector3 = Vector3.ONE
+	var raw_uv1: Variant = config.get("uv1_scale", Vector3.ONE)
+	if raw_uv1 is Vector3:
+		uv1_scale = raw_uv1 as Vector3
+	elif raw_uv1 is Vector2:
+		var uv2: Vector2 = raw_uv1 as Vector2
+		uv1_scale = Vector3(uv2.x, uv2.y, 1.0)
+	var cull_mode: int = int(config.get("cull_mode", BaseMaterial3D.CULL_DISABLED))
+
+	var cache_key: String = "%s|ns=%.4f|tp=%d|ts=%.4f|tsh=%.4f|uv=%.4f,%.4f,%.4f|cm=%d|px=%d" % [
+		base_path,
+		normal_scale,
+		1 if triplanar else 0,
+		triplanar_scale,
+		triplanar_sharpness,
+		uv1_scale.x,
+		uv1_scale.y,
+		uv1_scale.z,
+		cull_mode,
+		1 if use_pixel_filter else 0,
+	]
+	if _pbr_material_cache.has(cache_key):
+		var cached: Variant = _pbr_material_cache[cache_key]
+		return cached as StandardMaterial3D if cached is StandardMaterial3D else null
+
+	var albedo_tex: Texture2D = _load_pbr_map_texture(base_path, "_diff", false)
+	if albedo_tex == null:
+		_pbr_material_cache[cache_key] = null
+		return null
+
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_texture = albedo_tex
+	mat.albedo_color = Color.WHITE
+	mat.metallic = 0.0
+	mat.cull_mode = cull_mode as BaseMaterial3D.CullMode
+	mat.texture_filter = (
+		BaseMaterial3D.TEXTURE_FILTER_NEAREST if use_pixel_filter
+		else BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	)
+	mat.texture_repeat = true
+
+	var normal_tex: Texture2D = _load_pbr_map_texture(base_path, "_nor_gl", true)
+	if normal_tex != null:
+		mat.normal_enabled = true
+		mat.normal_texture = normal_tex
+		mat.normal_scale = normal_scale
+
+	var rough_tex: Texture2D = _load_pbr_map_texture(base_path, "_rough", false)
+	if rough_tex != null:
+		mat.roughness = 1.0
+		mat.roughness_texture = rough_tex
+		mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	else:
+		mat.roughness = 0.86
+
+	if triplanar:
+		mat.uv1_triplanar = true
+		mat.uv1_world_triplanar = true
+		mat.uv1_scale = Vector3.ONE / triplanar_scale
+		mat.uv1_triplanar_sharpness = triplanar_sharpness
+	else:
+		mat.uv1_triplanar = false
+		mat.uv1_world_triplanar = false
+		mat.uv1_scale = uv1_scale
+
+	_pbr_material_cache[cache_key] = mat
+	return mat
+
+
+func _load_pbr_map_texture(base_path: String, suffix: String, is_normal: bool) -> Texture2D:
+	for ext: String in PBR_TEXTURE_EXTENSIONS:
+		var path: String = "%s%s.%s" % [base_path, suffix, ext]
+		if ResourceLoader.exists(path):
+			var res: Resource = load(path)
+			if res is Texture2D:
+				return res as Texture2D
+
+	for ext: String in PBR_TEXTURE_EXTENSIONS:
+		var path: String = "%s%s.%s" % [base_path, suffix, ext]
+		if FileAccess.file_exists(path):
+			var img: Image = Image.load_from_file(ProjectSettings.globalize_path(path))
+			if img != null and not img.is_empty():
+				if not use_pixel_filter and not img.has_mipmaps():
+					img.generate_mipmaps(is_normal)
+				return ImageTexture.create_from_image(img)
+	return null
+
+
 func _collect_mesh_instances(node: Node, out_nodes: Array[MeshInstance3D]) -> void:
 	if node is MeshInstance3D:
 		out_nodes.append(node as MeshInstance3D)
@@ -343,6 +446,7 @@ func clear_cache() -> void:
 	_vfx_preset_cache.clear()
 	_static_module_mesh_cache.clear()
 	_prop_scene_cache.clear()
+	_pbr_material_cache.clear()
 	_missing_logged.clear()
 
 

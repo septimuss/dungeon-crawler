@@ -1,12 +1,15 @@
 extends SceneTree
 
-## SPEC-20 / SPEC-21 / SPEC-22 헤드리스 3D 모듈(.glb) 규격 검수 러너.
-## 실행: godot --headless --path . --script res://tools/validate_3d_modules.gd
-## - res://assets/models/forest/ 하위 .glb가 없으면 SKIP 메시지와 함께 exit code 0 종료.
+## SPEC-20 / SPEC-21 / SPEC-22 / SPEC-25 헤드리스 3D 모듈(.glb) 다중 바이옴 규격 검수 러너.
+## 실행:
+##   godot --headless --path . --script res://tools/validate_3d_modules.gd
+##   godot --headless --path . --script res://tools/validate_3d_modules.gd -- --biome dungeon
+## - 기본 바이옴은 "forest"이며 res://assets/models/<biome>/ 하위 폴더 또는 .glb가 없으면 SKIP 메시지와 함께 exit code 0 종료.
 ## - 파일명 접두사별(bank*, tree*, corner*, canopy*, prop*, event*) Model Contract +
 ##   모든 서페이스의 UV(ARRAY_TEX_UV) 및 재질 슬롯(surface_get_material != null)을 엄격 검증한다.
 
-const TARGET_DIR: String = "res://assets/models/forest"
+const DEFAULT_BIOME: String = "forest"
+const TARGET_ROOT_DIR: String = "res://assets/models"
 const HEADROOM_CUT_Y: float = 2.10
 const MAX_CORRIDOR_PROTRUSION: float = 0.401
 const MAX_HALF_WIDTH_X: float = 1.001
@@ -30,14 +33,16 @@ func _initialize() -> void:
 
 
 func _run() -> void:
-	print("=== SPEC-20 / SPEC-21 / SPEC-22 3D Module Contract Validator ===")
+	var biome_name: String = _parse_biome_arg()
+	var target_dir: String = "%s/%s" % [TARGET_ROOT_DIR, biome_name]
+	print("=== SPEC-20 / SPEC-21 / SPEC-22 / SPEC-25 3D Module Contract Validator (biome=%s) ===" % biome_name)
 
 	var glb_paths: Array[String] = []
-	_collect_glb_files(TARGET_DIR, glb_paths)
+	_collect_glb_files(target_dir, glb_paths)
 	glb_paths.sort()
 
 	if glb_paths.is_empty():
-		print("[SKIP] No .glb files found under %s" % TARGET_DIR)
+		print("SKIP: No 3D modules under %s" % target_dir)
 		quit(0)
 		return
 
@@ -52,13 +57,32 @@ func _run() -> void:
 	registry.clear_cache()
 
 	if failures.is_empty():
-		print("OK: Validated %d 3D module(s) under %s (0 violations)." % [glb_paths.size(), TARGET_DIR])
+		print("OK: Validated %d 3D module(s) under %s (0 violations)." % [glb_paths.size(), target_dir])
 		quit(0)
 	else:
 		printerr("FAIL: %d violation(s) found across %d module(s):" % [failures.size(), glb_paths.size()])
 		for msg: String in failures:
 			printerr("  - %s" % msg)
 		quit(1)
+
+
+func _parse_biome_arg() -> String:
+	var args: PackedStringArray = OS.get_cmdline_user_args()
+	var resolved: String = DEFAULT_BIOME
+	var i: int = 0
+	while i < args.size():
+		var token: String = String(args[i]).strip_edges()
+		if token == "--biome" and i + 1 < args.size():
+			resolved = String(args[i + 1]).strip_edges()
+			i += 2
+			continue
+		if token.begins_with("--biome="):
+			resolved = token.substr(8).strip_edges()
+		i += 1
+	resolved = resolved.trim_prefix("/").trim_suffix("/")
+	if resolved.is_empty():
+		return DEFAULT_BIOME
+	return resolved
 
 
 func _collect_glb_files(dir_path: String, out_paths: Array[String]) -> void:

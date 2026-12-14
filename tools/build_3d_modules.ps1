@@ -1,21 +1,33 @@
 <#
 .SYNOPSIS
-    One-click Blender 5.3 -> Godot 4.7.2 forest 3D module generation and verification pipeline (SPEC-22).
+    GLB-safe multi-biome 3D module verification and optional Blender 5.3 -> Godot 4.7.2 build pipeline (SPEC-24/25).
 
 .DESCRIPTION
-    Resolves Blender 5.3 and Godot 4.7.2 executables, generates the 8 forest biome GLB modules,
-    optionally normalizes raw GLB assets from tools/blender/raw, imports resources in Godot headless,
-    validates all 3D module contracts, runs the full headless test suite, and verifies localization.
+    By default (verify-only mode), preserves all existing .glb files untouched and runs:
+      1. Godot headless --import
+      2. validate_3d_modules.gd -- --biome <Biome> (3D Model Contract validator)
+      3. test_runner.gd (full headless unit/integration test suite, unless -SkipTests)
+      4. validate_localization.py (localization & master data integrity)
+
+    Pass -Biome <name> (default: "forest") to target res://assets/models/<name>/.
+    Pass -RebuildBase to explicitly regenerate the 8 base procedural forest GLB modules via Blender 5.3.
+    Pass -NormalizeRaw to normalize raw GLB assets from tools/blender/raw into assets/models/<Biome>.
+    When both -RebuildBase and -NormalizeRaw are specified, RebuildBase runs first so raw/ assets win.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File tools/build_3d_modules.ps1
-    powershell -ExecutionPolicy Bypass -File tools/build_3d_modules.ps1 -NormalizeRaw -SkipTests
+    powershell -ExecutionPolicy Bypass -File tools/build_3d_modules.ps1 -Biome dungeon
+    powershell -ExecutionPolicy Bypass -File tools/build_3d_modules.ps1 -RebuildBase
+    powershell -ExecutionPolicy Bypass -File tools/build_3d_modules.ps1 -Biome forest -NormalizeRaw -SkipTests
+    powershell -ExecutionPolicy Bypass -File tools/build_3d_modules.ps1 -RebuildBase -NormalizeRaw
 #>
 [CmdletBinding()]
 param(
+    [string]$Biome = "forest",
     [string]$BlenderExe = "",
     [string]$GodotExe = "",
     [string]$PythonExe = "python",
+    [switch]$RebuildBase,
     [switch]$NormalizeRaw,
     [switch]$SkipTests
 )
@@ -96,57 +108,84 @@ function Resolve-GodotExecutable {
 }
 
 $ProjectRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
-$ResolvedBlender = Resolve-BlenderExecutable -CliPath $BlenderExe
+$BiomeName = $Biome.Trim().Trim('/', '\')
+if ([string]::IsNullOrWhiteSpace($BiomeName)) {
+    $BiomeName = "forest"
+}
+$NeedsBlender = $RebuildBase.IsPresent -or $NormalizeRaw.IsPresent
+$ResolvedBlender = ""
+if ($NeedsBlender) {
+    $ResolvedBlender = Resolve-BlenderExecutable -CliPath $BlenderExe
+}
 $ResolvedGodot = Resolve-GodotExecutable -CliPath $GodotExe
 
-Write-Host "=== SPEC-22 Forest 3D Module Build & Verification Pipeline ===" -ForegroundColor Cyan
+Write-Host "=== SPEC-24/25 3D Module Verification & Build Pipeline ===" -ForegroundColor Cyan
 Write-Host "Project Root : $ProjectRoot"
-Write-Host "Blender      : $ResolvedBlender"
+Write-Host "Biome        : $BiomeName"
+if ($NeedsBlender) {
+    Write-Host "Blender      : $ResolvedBlender"
+} else {
+    Write-Host "Mode         : Verify-Only (default, existing .glb files are NOT modified)" -ForegroundColor Green
+}
 Write-Host "Godot        : $ResolvedGodot"
 
-# 1. Generate 8 forest GLB modules via Blender 5.3 CLI
-Write-Host ""
-Write-Host "[1/5] Generating 8 forest 3D modules via Blender 5.3 CLI..." -ForegroundColor Cyan
-$BuildScript = Join-Path $ProjectRoot "tools\blender\build_forest_modules.py"
-& $ResolvedBlender -b --factory-startup -P $BuildScript
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "[ERROR] Blender build_forest_modules.py failed (exit=$LASTEXITCODE)." -ForegroundColor Red
-    exit $LASTEXITCODE
+# Optional A: Rebuild 8 base procedural forest GLB modules via Blender 5.3 CLI
+if ($RebuildBase) {
+    if ($BiomeName -eq "forest") {
+        Write-Host ""
+        Write-Host "[WARN] Rebuilding base procedural GLBs..." -ForegroundColor Yellow
+        $BuildScript = Join-Path $ProjectRoot "tools\blender\build_forest_modules.py"
+        & $ResolvedBlender -b --factory-startup -P $BuildScript
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[ERROR] Blender build_forest_modules.py failed (exit=$LASTEXITCODE)." -ForegroundColor Red
+            exit $LASTEXITCODE
+        }
+    } else {
+        Write-Host ""
+        Write-Host "[WARN] No base procedural builder script registered for biome '$BiomeName'; skipping RebuildBase." -ForegroundColor Yellow
+    }
 }
 
+# Optional B: Normalize raw GLB replacements from tools/blender/raw (runs after RebuildBase so raw/ wins)
 if ($NormalizeRaw) {
     Write-Host ""
-    Write-Host "[1b] Normalizing raw GLBs from tools/blender/raw..." -ForegroundColor Cyan
+    $RawInput = Join-Path $ProjectRoot "tools\blender\raw"
+    $BiomeRawInput = Join-Path $RawInput $BiomeName
+    if (($BiomeName -ne "forest") -and (Test-Path -LiteralPath $BiomeRawInput -PathType Container)) {
+        $RawInput = $BiomeRawInput
+    }
+    $BiomeModelOutput = Join-Path $ProjectRoot "assets\models\$BiomeName"
+    Write-Host "[NormalizeRaw] Normalizing raw GLBs from '$RawInput' -> '$BiomeModelOutput'..." -ForegroundColor Cyan
     $NormScript = Join-Path $ProjectRoot "tools\blender\normalize_raw_glb.py"
-    & $ResolvedBlender -b --factory-startup -P $NormScript -- --input (Join-Path $ProjectRoot "tools\blender\raw") --output (Join-Path $ProjectRoot "assets\models\forest")
+    & $ResolvedBlender -b --factory-startup -P $NormScript -- --input $RawInput --output $BiomeModelOutput
     if ($LASTEXITCODE -ne 0) {
         Write-Host "[ERROR] Blender normalize_raw_glb.py failed (exit=$LASTEXITCODE)." -ForegroundColor Red
         exit $LASTEXITCODE
     }
 }
 
-# 2. Headless Godot resource import
+# 1. Headless Godot resource import
 Write-Host ""
-Write-Host "[2/5] Running Godot headless import..." -ForegroundColor Cyan
+Write-Host "[1/4] Running Godot headless import..." -ForegroundColor Cyan
 & $ResolvedGodot --headless --path $ProjectRoot --import
 if ($LASTEXITCODE -ne 0) {
     Write-Host "[ERROR] Godot --import failed (exit=$LASTEXITCODE)." -ForegroundColor Red
     exit $LASTEXITCODE
 }
 
-# 3. Validate all 3D module contracts (dimensions, protrusion, branches, UV, materials)
+# 2. Validate all 3D module contracts (dimensions, protrusion, branches, UV, materials)
 Write-Host ""
-Write-Host "[3/5] Running 3D module contract validator (validate_3d_modules.gd)..." -ForegroundColor Cyan
-& $ResolvedGodot --headless --path $ProjectRoot --script res://tools/validate_3d_modules.gd
+Write-Host "[2/4] Running 3D module contract validator (validate_3d_modules.gd --biome $BiomeName)..." -ForegroundColor Cyan
+& $ResolvedGodot --headless --path $ProjectRoot --script res://tools/validate_3d_modules.gd -- --biome $BiomeName
 if ($LASTEXITCODE -ne 0) {
     Write-Host "[ERROR] validate_3d_modules.gd failed (exit=$LASTEXITCODE)." -ForegroundColor Red
     exit $LASTEXITCODE
 }
 
-# 4. Run full headless test suite
+# 3. Run full headless test suite
 if (-not $SkipTests) {
     Write-Host ""
-    Write-Host "[4/5] Running full headless test runner (test_runner.gd)..." -ForegroundColor Cyan
+    Write-Host "[3/4] Running full headless test runner (test_runner.gd)..." -ForegroundColor Cyan
     & $ResolvedGodot --headless --path $ProjectRoot --script res://scripts/tests/test_runner.gd
     if ($LASTEXITCODE -ne 0) {
         Write-Host "[ERROR] test_runner.gd failed (exit=$LASTEXITCODE)." -ForegroundColor Red
@@ -157,9 +196,9 @@ if (-not $SkipTests) {
     Write-Host "[SKIP] test_runner.gd skipped (-SkipTests)." -ForegroundColor Yellow
 }
 
-# 5. Localization integrity check
+# 4. Localization integrity check
 Write-Host ""
-Write-Host "[5/5] Running localization validator (validate_localization.py)..." -ForegroundColor Cyan
+Write-Host "[4/4] Running localization validator (validate_localization.py)..." -ForegroundColor Cyan
 $LocScript = Join-Path $ProjectRoot "tools\validate_localization.py"
 & $PythonExe $LocScript
 if ($LASTEXITCODE -ne 0) {
@@ -168,5 +207,5 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host ""
-Write-Host "=== SPEC-22 3D Module Pipeline Completed Successfully ===" -ForegroundColor Green
+Write-Host "=== SPEC-24/25 3D Module Pipeline Completed Successfully ===" -ForegroundColor Green
 exit 0

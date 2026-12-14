@@ -26,6 +26,9 @@ const DIR_VECTORS: Array[Vector2i] = [
 
 const DIR_NAMES: Array[String] = ["N", "E", "S", "W"]
 
+static var _floor_events_overrides: Dictionary = {}
+static var _floor_extra_reserved_overrides: Dictionary = {}
+
 ## 다층 맵 정의 (B1F, B2F, F1 야외 숲)
 ## 각 층은 dungeon_id, dungeon_name_key, name_key, short_name, biome, start_pos, start_facing, grid(20x20), events를 가진다.
 const FLOORS: Dictionary = {
@@ -314,8 +317,20 @@ static func get_floor_start_facing(floor_id: int) -> int:
 
 
 static func get_floor_events(floor_id: int) -> Dictionary:
+	if _floor_events_overrides.has(floor_id):
+		var ov: Variant = _floor_events_overrides[floor_id]
+		if ov is Dictionary:
+			return ov as Dictionary
 	var data: Dictionary = get_floor_data(floor_id)
 	return data.get("events", {})
+
+
+static func set_floor_events_override(floor_id: int, events: Dictionary) -> void:
+	_floor_events_overrides[floor_id] = events.duplicate(true)
+
+
+static func clear_floor_events_overrides() -> void:
+	_floor_events_overrides.clear()
 
 
 static func get_event(floor_id: int, grid_pos: Vector2i) -> Dictionary:
@@ -323,6 +338,34 @@ static func get_event(floor_id: int, grid_pos: Vector2i) -> Dictionary:
 	if events.has(grid_pos):
 		return events[grid_pos]
 	return {}
+
+
+static func get_floor_extra_reserved_cells(floor_id: int) -> Array[Vector2i]:
+	var result: Array[Vector2i] = []
+	var seen: Dictionary = {}
+	var data: Dictionary = get_floor_data(floor_id)
+	var raw: Variant = data.get("extra_reserved_cells", [])
+	if raw is Array:
+		for item: Variant in (raw as Array):
+			if item is Vector2i and not seen.has(item):
+				seen[item] = true
+				result.append(item as Vector2i)
+	if _floor_extra_reserved_overrides.has(floor_id):
+		var ov: Variant = _floor_extra_reserved_overrides[floor_id]
+		if ov is Array:
+			for item: Variant in (ov as Array):
+				if item is Vector2i and not seen.has(item):
+					seen[item] = true
+					result.append(item as Vector2i)
+	return result
+
+
+static func set_floor_extra_reserved_cells_override(floor_id: int, cells: Array[Vector2i]) -> void:
+	_floor_extra_reserved_overrides[floor_id] = cells.duplicate()
+
+
+static func clear_floor_extra_reserved_cells_overrides() -> void:
+	_floor_extra_reserved_overrides.clear()
 
 
 static func get_floor_surface_tags(floor_id: int) -> Dictionary:

@@ -25,7 +25,7 @@ func _assert(condition: bool, label: String) -> void:
 
 
 func _run_all_tests() -> void:
-	print("=== SPEC-08 ~ SPEC-23 Headless Unit & Integration Test Runner ===")
+	print("=== SPEC-08 ~ SPEC-25 Headless Unit & Integration Test Runner ===")
 
 	# SPEC-08 suite
 	test_data_db_load_and_validate()
@@ -161,6 +161,18 @@ func _run_all_tests() -> void:
 	await test_spec23_bank_foliage_and_event_pad_suppression()
 	await test_spec23_environment_ssao_and_glow_layer_preserved()
 	await test_spec23_region_sizes_and_5x_roundtrip_zero_leaks()
+
+	# SPEC-24 suite
+	test_spec24_pbr_2k_material_loader_and_fallback()
+	await test_spec24_dungeon_builder_pbr_overrides_and_swamp_isolation()
+	await test_spec24_environment_biome_sun_rotation_and_glow_preserved()
+	await test_spec24_roundtrip_pbr_cleanup_and_zero_leaks()
+
+	# SPEC-25 suite
+	await test_spec25_biome_intentional_omission_no_forest_leak()
+	await test_spec25_unified_indoor_outdoor_event_props()
+	await test_spec25_event_prop_triggered_visibility_and_cleanup()
+	await test_spec25_extra_reserved_cells_and_forest_regression()
 
 	# Standalone Windows Release Build Pipeline suite
 	await test_windows_release_build_pipeline()
@@ -8499,6 +8511,9 @@ func test_spec20_dungeon_builder_modular_toggle_and_fallbacks() -> void:
 	# 3. use_modular_edges = true + 누락 GLB 경로 -> 크래시 없이 벽/나무/수관 전체 폴백
 	var missing_cfg: BiomeConfig = BiomeConfig.new()
 	missing_cfg.use_modular_edges = true
+	missing_cfg.enable_modular_trees = true
+	missing_cfg.enable_procedural_tree_fallback = true
+	missing_cfg.enable_procedural_canopy = true
 	missing_cfg.modular_wall_paths = PackedStringArray(["res://assets/models/forest/__missing_bank_20__.glb"])
 	missing_cfg.modular_tree_paths = PackedStringArray(["res://assets/models/forest/__missing_tree_20__.glb"])
 	builder.set_biome_modular_override("forest", missing_cfg)
@@ -8912,7 +8927,7 @@ func test_spec21_event_prop_spawn_clearance_and_visibility() -> void:
 	await process_frame
 	builder.build_floor(MapData.FOREST_FLOOR)
 
-	var event_props_root: Node = builder.outdoor_props_root.get_node_or_null("EventProps") if builder.outdoor_props_root != null else null
+	var event_props_root: Node = builder.event_props_root
 	var flower_node: Node3D = builder.get_event_prop_node("f1_plaque_01")
 	var expected_pos: Vector3 = MapData.grid_to_world(Vector2i(3, 1), builder.tile_size, 0.0) + Vector3(0.42, 0.0, -0.38)
 	var has_glow_light: bool = flower_node != null and (
@@ -9076,7 +9091,7 @@ func test_spec21_roundtrip_cleanup_and_optional_fallbacks() -> void:
 		builder.outdoor_props_root != null
 		and builder.outdoor_props_root.get_node_or_null("ModularCorners") == null
 		and builder.outdoor_props_root.get_node_or_null("ModularEdgeProps") == null
-		and builder.outdoor_props_root.get_node_or_null("EventProps") != null
+		and builder.event_props_root != null
 		and builder.outdoor_props_root.get_node_or_null("SurfaceEffects") != null,
 		"[21/Details] Missing optional corner/prop GLBs are silently omitted while EventProps & SurfaceEffects remain active"
 	)
@@ -9521,6 +9536,731 @@ func test_spec23_region_sizes_and_5x_roundtrip_zero_leaks() -> void:
 		and outdoor_after == outdoor_before
 		and orphan_after == orphan_before,
 		"[23/Regions] 5x consecutive Floor 3 <-> 1 round-trips keep exact node counts (%d/%d) with 0 orphan leaks" % [children_after, outdoor_after]
+	)
+
+	builder.queue_free()
+	await process_frame
+
+
+## =========================================================
+## SPEC-24 자동화 테스트 스위트 (95 ~ 98)
+## =========================================================
+
+## 95. SPEC-24 2K PBR 재질 캐시 로더(bark/rock/floor 9장, 2048x2048, normal/rough/triplanar/uv1) 및 안전 폴백 검증
+func test_spec24_pbr_2k_material_loader_and_fallback() -> void:
+	print("-- test_spec24_pbr_2k_material_loader_and_fallback --")
+	var cfg: BiomeConfig = BiomeConfig.get_modular_config("forest")
+	_assert(
+		cfg.pbr_floor_base_path == "res://assets/textures/forest/pbr_2k/floor"
+		and cfg.pbr_wall_rock_base_path == "res://assets/textures/forest/pbr_2k/rock"
+		and cfg.pbr_tree_bark_base_path == "res://assets/textures/forest/pbr_2k/bark"
+		and is_equal_approx(cfg.pbr_normal_scale, 0.80)
+		and is_equal_approx(cfg.pbr_rock_triplanar_scale, 1.8)
+		and is_equal_approx(cfg.pbr_rock_triplanar_sharpness, 4.0)
+		and cfg.pbr_bark_uv_scale.is_equal_approx(Vector2(1.0, 2.2)),
+		"[24/PBR] Forest BiomeConfig defines 2K PBR base paths and validated projection parameters"
+	)
+
+	var reg: AssetRegistry = AssetRegistry.new()
+	var rock_cfg: Dictionary = {
+		"base_path": cfg.pbr_wall_rock_base_path,
+		"normal_scale": cfg.pbr_normal_scale,
+		"triplanar": true,
+		"triplanar_scale": cfg.pbr_rock_triplanar_scale,
+		"triplanar_sharpness": cfg.pbr_rock_triplanar_sharpness,
+	}
+	var bark_cfg: Dictionary = {
+		"base_path": cfg.pbr_tree_bark_base_path,
+		"normal_scale": cfg.pbr_normal_scale,
+		"triplanar": false,
+		"uv1_scale": Vector3(cfg.pbr_bark_uv_scale.x, cfg.pbr_bark_uv_scale.y, 1.0),
+	}
+	var floor_cfg: Dictionary = {
+		"base_path": cfg.pbr_floor_base_path,
+		"normal_scale": cfg.pbr_normal_scale,
+		"triplanar": false,
+		"uv1_scale": Vector3.ONE,
+	}
+
+	var rock_mat: StandardMaterial3D = reg.load_pbr_material(rock_cfg)
+	var bark_mat: StandardMaterial3D = reg.load_pbr_material(bark_cfg)
+	var floor_mat: StandardMaterial3D = reg.load_pbr_material(floor_cfg)
+
+	var all_9_maps_2k: bool = true
+	var all_mipmaps_ok: bool = true
+	var mats: Array[StandardMaterial3D] = [rock_mat, bark_mat, floor_mat]
+	for m: StandardMaterial3D in mats:
+		if m == null:
+			all_9_maps_2k = false
+			all_mipmaps_ok = false
+			continue
+		var maps_ok: bool = (
+			m.albedo_texture != null and m.albedo_texture.get_size() == Vector2(2048.0, 2048.0)
+			and m.albedo_color == Color.WHITE
+			and is_equal_approx(m.metallic, 0.0)
+			and m.texture_filter == BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+			and m.texture_repeat
+			and m.normal_enabled
+			and m.normal_texture != null and m.normal_texture.get_size() == Vector2(2048.0, 2048.0)
+			and is_equal_approx(m.normal_scale, 0.80)
+			and m.roughness_texture != null and m.roughness_texture.get_size() == Vector2(2048.0, 2048.0)
+			and is_equal_approx(m.roughness, 1.0)
+			and m.roughness_texture_channel == BaseMaterial3D.TEXTURE_CHANNEL_RED
+		)
+		if not maps_ok:
+			all_9_maps_2k = false
+		for tex: Texture2D in [m.albedo_texture, m.normal_texture, m.roughness_texture]:
+			if tex == null:
+				all_mipmaps_ok = false
+			else:
+				var img: Image = tex.get_image()
+				if img == null or not img.has_mipmaps():
+					all_mipmaps_ok = false
+
+	_assert(
+		all_9_maps_2k and all_mipmaps_ok,
+		"[24/PBR] AssetRegistry.load_pbr_material() loads all 9 2048x2048 bark/rock/floor maps with mipmaps, normal_scale=0.80, roughness RED, metallic=0"
+	)
+
+	_assert(
+		rock_mat != null
+		and rock_mat.uv1_triplanar
+		and rock_mat.uv1_world_triplanar
+		and rock_mat.uv1_scale.is_equal_approx(Vector3.ONE / 1.8)
+		and is_equal_approx(rock_mat.uv1_triplanar_sharpness, 4.0)
+		and bark_mat != null
+		and not bark_mat.uv1_triplanar
+		and is_equal_approx(bark_mat.uv1_scale.x, 1.0)
+		and is_equal_approx(bark_mat.uv1_scale.y, 2.2)
+		and floor_mat != null
+		and not floor_mat.uv1_triplanar
+		and floor_mat.uv1_scale.is_equal_approx(Vector3.ONE),
+		"[24/PBR] Projection settings match spec (rock triplanar 1.8m/sharp 4.0, bark uv1_scale.y=2.2, floor uv1_scale=1.0)"
+	)
+
+	var rock_mat_cached: StandardMaterial3D = reg.load_pbr_material(rock_cfg)
+	var bark_mat_cached: StandardMaterial3D = reg.load_pbr_material(bark_cfg)
+	var floor_mat_cached: StandardMaterial3D = reg.load_pbr_material(floor_cfg)
+	var missing_mat: StandardMaterial3D = reg.load_pbr_material({"base_path": "res://assets/textures/forest/pbr_2k/does_not_exist"})
+	var empty_mat: StandardMaterial3D = reg.load_pbr_material({"base_path": ""})
+	reg.clear_cache()
+	var rock_mat_reloaded: StandardMaterial3D = reg.load_pbr_material(rock_cfg)
+	reg.clear_cache()
+
+	_assert(
+		rock_mat_cached == rock_mat
+		and bark_mat_cached == bark_mat
+		and floor_mat_cached == floor_mat
+		and missing_mat == null
+		and empty_mat == null
+		and rock_mat_reloaded != null
+		and rock_mat_reloaded != rock_mat,
+		"[24/PBR] Cache returns identical StandardMaterial3D instances, missing/empty paths return null safely, and clear_cache() resets cache"
+	)
+
+
+## 96. SPEC-24 DungeonBuilder 2K PBR 비파괴 오버라이드(Floor/Walls/Corners/Trees), 습지·프롭 격리 및 원본 GLB 무변형 검증
+func test_spec24_dungeon_builder_pbr_overrides_and_swamp_isolation() -> void:
+	print("-- test_spec24_dungeon_builder_pbr_overrides_and_swamp_isolation --")
+	var pre_reg: AssetRegistry = AssetRegistry.new()
+	var bank_mesh: Mesh = pre_reg.load_static_module_mesh("res://assets/models/forest/bank_a.glb")
+	var corner_mesh: Mesh = pre_reg.load_static_module_mesh("res://assets/models/forest/corner_outer.glb")
+	var tree_mesh: Mesh = pre_reg.load_static_module_mesh("res://assets/models/forest/tree_a.glb")
+	var bank_orig_mat: Material = bank_mesh.surface_get_material(0) if bank_mesh != null else null
+	var corner_orig_mat: Material = corner_mesh.surface_get_material(0) if corner_mesh != null else null
+	var tree_orig_mat: Material = tree_mesh.surface_get_material(0) if tree_mesh != null else null
+
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+	builder.build_floor(MapData.FOREST_FLOOR)
+
+	var floor_mat: StandardMaterial3D = builder.floor_mesh_instance.material_override as StandardMaterial3D if builder.floor_mesh_instance != null else null
+	var swamp_mat: StandardMaterial3D = builder.swamp_floor_mesh_instance.material_override as StandardMaterial3D if builder.swamp_floor_mesh_instance != null else null
+	var cfg: BiomeConfig = BiomeConfig.get_modular_config("forest")
+
+	_assert(
+		floor_mat != null
+		and floor_mat.albedo_texture != null
+		and floor_mat.albedo_texture.get_size() == Vector2(2048.0, 2048.0)
+		and floor_mat.normal_enabled
+		and floor_mat.roughness_texture != null
+		and swamp_mat != null
+		and swamp_mat != floor_mat
+		and swamp_mat.roughness_texture == null
+		and is_equal_approx(swamp_mat.roughness, cfg.swamp_floor_roughness)
+		and swamp_mat.albedo_color.is_equal_approx(cfg.swamp_floor_color),
+		"[24/Builder] FloorMesh uses 2K PBR material_override while SwampFloorMesh stays completely isolated"
+	)
+
+	var walls_node: Node = builder.outdoor_props_root.get_node_or_null("ModularWalls") if builder.outdoor_props_root != null else null
+	var corners_node: Node = builder.outdoor_props_root.get_node_or_null("ModularCorners") if builder.outdoor_props_root != null else null
+	var trees_node: Node = builder.outdoor_props_root.get_node_or_null("ModularTrees") if builder.outdoor_props_root != null else null
+	var edge_props_node: Node = builder.outdoor_props_root.get_node_or_null("ModularEdgeProps") if builder.outdoor_props_root != null else null
+	var bank_foliage_node: Node = builder.outdoor_props_root.get_node_or_null("ModularBankFoliage") if builder.outdoor_props_root != null else null
+
+	var wall_mat: StandardMaterial3D = null
+	var walls_ok: bool = walls_node != null and walls_node.get_child_count() > 0
+	if walls_ok:
+		for ch: Node in walls_node.get_children():
+			var mmi: MultiMeshInstance3D = ch as MultiMeshInstance3D
+			var m: StandardMaterial3D = mmi.material_override as StandardMaterial3D if mmi != null else null
+			if m == null or not m.uv1_triplanar or m.albedo_texture == null or m.albedo_texture.get_size() != Vector2(2048.0, 2048.0):
+				walls_ok = false
+				break
+			if wall_mat == null:
+				wall_mat = m
+			elif wall_mat != m:
+				walls_ok = false
+				break
+
+	var corners_ok: bool = corners_node != null and corners_node.get_child_count() > 0 and wall_mat != null
+	if corners_ok:
+		for ch: Node in corners_node.get_children():
+			var mmi: MultiMeshInstance3D = ch as MultiMeshInstance3D
+			if mmi == null or mmi.material_override != wall_mat:
+				corners_ok = false
+				break
+
+	var tree_mat: StandardMaterial3D = null
+	var trees_ok: bool = trees_node != null and trees_node.get_child_count() > 0
+	if trees_ok:
+		for ch: Node in trees_node.get_children():
+			var mmi: MultiMeshInstance3D = ch as MultiMeshInstance3D
+			var m: StandardMaterial3D = mmi.material_override as StandardMaterial3D if mmi != null else null
+			if m == null or m.uv1_triplanar or not is_equal_approx(m.uv1_scale.y, 2.2) or m.albedo_texture == null or m.albedo_texture.get_size() != Vector2(2048.0, 2048.0):
+				trees_ok = false
+				break
+			if tree_mat == null:
+				tree_mat = m
+			elif tree_mat != m:
+				trees_ok = false
+				break
+
+	_assert(
+		walls_ok and corners_ok and trees_ok and wall_mat != tree_mat,
+		"[24/Builder] ModularWalls & ModularCorners share 2K triplanar rock override and ModularTrees share 2K bark override (uv1_scale.y=2.2)"
+	)
+
+	var preserved_ok: bool = true
+	for group_n: Node in [edge_props_node, bank_foliage_node]:
+		if group_n == null:
+			preserved_ok = false
+			continue
+		for ch: Node in group_n.get_children():
+			var mmi: MultiMeshInstance3D = ch as MultiMeshInstance3D
+			if mmi == null or mmi.material_override != null:
+				preserved_ok = false
+				break
+	if builder.foliage_multimesh_instance == null or builder.foliage_multimesh_instance.material_override != null:
+		preserved_ok = false
+	var flower_holder: Node3D = builder.get_event_prop_node("f1_plaque_01")
+	if flower_holder == null or not _subtree_has_emissive_mesh(flower_holder):
+		preserved_ok = false
+
+	# 원본 GLB 캐시 메시의 내장 서페이스 재질은 전혀 변형되지 않았음을 검증
+	var glb_unmodified: bool = (
+		bank_mesh != null and bank_mesh.surface_get_material(0) == bank_orig_mat and bank_orig_mat != wall_mat
+		and corner_mesh != null and corner_mesh.surface_get_material(0) == corner_orig_mat and corner_orig_mat != wall_mat
+		and tree_mesh != null and tree_mesh.surface_get_material(0) == tree_orig_mat and tree_orig_mat != tree_mat
+	)
+
+	_assert(
+		preserved_ok and glb_unmodified,
+		"[24/Builder] ModularEdgeProps/ModularBankFoliage/FoliageMultiMesh/EventProps keep unique materials and source GLB surface materials remain unmodified"
+	)
+
+	# PBR 경로 비활성/미존재 시 기존 재질로 안전 폴백 검증
+	var fallback_cfg: BiomeConfig = BiomeConfig.get_modular_config("forest")
+	fallback_cfg.pbr_floor_base_path = ""
+	fallback_cfg.pbr_wall_rock_base_path = "res://assets/textures/forest/pbr_2k/missing_rock"
+	fallback_cfg.pbr_tree_bark_base_path = ""
+	builder.set_biome_modular_override("forest", fallback_cfg)
+	builder.build_floor(MapData.FOREST_FLOOR)
+
+	var fb_floor_mat: StandardMaterial3D = builder.floor_mesh_instance.material_override as StandardMaterial3D
+	var fb_wall_mmi: MultiMeshInstance3D = builder.outdoor_props_root.get_node("ModularWalls").get_child(0) as MultiMeshInstance3D
+	var fb_tree_mmi: MultiMeshInstance3D = builder.outdoor_props_root.get_node("ModularTrees").get_child(0) as MultiMeshInstance3D
+	_assert(
+		fb_floor_mat != null
+		and fb_floor_mat != floor_mat
+		and fb_floor_mat.roughness_texture == null
+		and fb_wall_mmi.material_override == null
+		and fb_tree_mmi.material_override == null,
+		"[24/Fallback] Empty/missing PBR paths fall back cleanly to legacy floor material and embedded GLB materials"
+	)
+
+	pre_reg.clear_cache()
+	builder.queue_free()
+	await process_frame
+
+
+## 97. SPEC-24 바이옴별 태양 각도(-60, -32, 0)·그림자 최대 거리 데이터화 및 실내 복원·단일 WorldEnvironment 불변 검증
+func test_spec24_environment_biome_sun_rotation_and_glow_preserved() -> void:
+	print("-- test_spec24_environment_biome_sun_rotation_and_glow_preserved --")
+	var forest_cfg: BiomeConfig = BiomeConfig.get_modular_config("forest")
+	var dungeon_cfg: BiomeConfig = BiomeConfig.get_modular_config("dungeon")
+	_assert(
+		forest_cfg.sun_rotation_degrees.is_equal_approx(Vector3(-60.0, -32.0, 0.0))
+		and is_equal_approx(forest_cfg.sun_shadow_max_distance, 0.0)
+		and dungeon_cfg.sun_rotation_degrees.is_equal_approx(Vector3(-45.0, -30.0, 0.0))
+		and is_equal_approx(dungeon_cfg.sun_shadow_max_distance, 0.0),
+		"[24/Sun] BiomeConfig exposes sun_rotation_degrees (forest=(-60,-32,0)) and sun_shadow_max_distance (0.0 default)"
+	)
+
+	var main_scene: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	var main: Node = main_scene.instantiate()
+	root.add_child(main)
+	await process_frame
+
+	var env_ctrl: Node = main.get_node_or_null("EnvironmentController")
+	var world_env: WorldEnvironment = main.get_node_or_null("WorldEnvironment") as WorldEnvironment
+	var sun: DirectionalLight3D = main.get_node_or_null("DirectionalLight3D") as DirectionalLight3D
+	var torch: OmniLight3D = main.get_node_or_null("PlayerController/TorchLight") as OmniLight3D
+	var initial_shadow_dist: float = sun.directional_shadow_max_distance if sun != null else 0.0
+
+	env_ctrl.call("apply_floor", MapData.FOREST_FLOOR)
+	var env: Environment = world_env.environment if world_env != null else null
+	_assert(
+		sun != null
+		and sun.visible
+		and sun.rotation_degrees.is_equal_approx(Vector3(-60.0, -32.0, 0.0))
+		and is_equal_approx(sun.directional_shadow_max_distance, initial_shadow_dist)
+		and env != null
+		and env.background_mode == Environment.BG_SKY
+		and env.background_canvas_max_layer == 2
+		and _count_nodes_of_type(main, "WorldEnvironment") == 1,
+		"[24/Sun] EnvironmentController.apply_floor(3) sets sun rotation (-60,-32,0), preserves default shadow max distance & background_canvas_max_layer==2"
+	)
+
+	# Floor 1(실내 던전) 전환 시 실내 환경 정상 복원 및 단일 WorldEnvironment / Glow 레이어 불변
+	env_ctrl.call("apply_floor", MapData.START_FLOOR)
+	_assert(
+		not sun.visible
+		and (torch == null or torch.visible)
+		and env.background_mode == Environment.BG_COLOR
+		and env.background_canvas_max_layer == 2
+		and _count_nodes_of_type(main, "WorldEnvironment") == 1,
+		"[24/Sun] Switching to indoor Floor 1 restores BG_COLOR, hides sun, enables torch, and keeps single WorldEnvironment & max_layer==2"
+	)
+
+	main.queue_free()
+	await process_frame
+
+
+## 98. SPEC-24 Floor 3 -> 1 -> 3 왕복 빌드 시 2K PBR 캐시 재사용·노드 정리 및 ObjectDB 누수 0 검증
+func test_spec24_roundtrip_pbr_cleanup_and_zero_leaks() -> void:
+	print("-- test_spec24_roundtrip_pbr_cleanup_and_zero_leaks --")
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+
+	builder.build_floor(MapData.FOREST_FLOOR)
+	var orphan_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var children_before: int = builder.get_child_count()
+	var outdoor_before: int = _count_subtree_nodes(builder.outdoor_props_root)
+
+	var floor_mat_first: Material = builder.floor_mesh_instance.material_override
+	var wall_mat_first: Material = (builder.outdoor_props_root.get_node("ModularWalls").get_child(0) as MultiMeshInstance3D).material_override
+	var tree_mat_first: Material = (builder.outdoor_props_root.get_node("ModularTrees").get_child(0) as MultiMeshInstance3D).material_override
+
+	# Floor 3 -> 1 전환: 실내 바닥 복원 및 야외 노드 완전 정리
+	builder.build_floor(MapData.START_FLOOR)
+	var indoor_floor_mat: StandardMaterial3D = builder.floor_mesh_instance.material_override as StandardMaterial3D
+	var indoor_clean: bool = (
+		builder.outdoor_props_root == null
+		and builder.swamp_floor_mesh_instance == null
+		and indoor_floor_mat != null
+		and indoor_floor_mat != floor_mat_first
+		and indoor_floor_mat.roughness_texture == null
+	)
+
+	# Floor 1 -> 3 복귀: 캐시된 2K PBR 재질 동일 인스턴스 재사용 및 노드/고아 0 누수
+	builder.build_floor(MapData.FOREST_FLOOR)
+	var floor_mat_second: Material = builder.floor_mesh_instance.material_override
+	var wall_mat_second: Material = (builder.outdoor_props_root.get_node("ModularWalls").get_child(0) as MultiMeshInstance3D).material_override
+	var tree_mat_second: Material = (builder.outdoor_props_root.get_node("ModularTrees").get_child(0) as MultiMeshInstance3D).material_override
+
+	var orphan_after_rt: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var children_after: int = builder.get_child_count()
+	var outdoor_after: int = _count_subtree_nodes(builder.outdoor_props_root)
+
+	_assert(
+		indoor_clean
+		and floor_mat_second == floor_mat_first
+		and wall_mat_second == wall_mat_first
+		and tree_mat_second == tree_mat_first,
+		"[24/RoundTrip] Floor 3 -> 1 restores indoor floor cleanly and Floor 1 -> 3 reuses cached 2K PBR StandardMaterial3D instances"
+	)
+
+	builder.queue_free()
+	await process_frame
+	var orphan_after_free: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+	_assert(
+		children_after == children_before
+		and outdoor_after == outdoor_before
+		and orphan_after_rt == orphan_before
+		and orphan_after_free == orphan_before,
+		"[24/RoundTrip] Floor 3 -> 1 -> 3 round-trip and teardown preserve exact node counts (%d/%d) with 0 ObjectDB orphan leaks" % [children_after, outdoor_after]
+	)
+
+
+## =========================================================
+## SPEC-25 자동화 테스트 스위트 (99 ~ 102)
+## =========================================================
+
+## 99. SPEC-25 비-숲 바이옴 의도적 레이어 생략(OFF) 시 숲 원기둥/수관/덤불 0 누출 및 모듈 벽체+2K PBR 정상 동작 검증
+func test_spec25_biome_intentional_omission_no_forest_leak() -> void:
+	print("-- test_spec25_biome_intentional_omission_no_forest_leak --")
+	var default_cfg: BiomeConfig = BiomeConfig.new()
+	var dungeon_cfg: BiomeConfig = BiomeConfig.get_modular_config("dungeon")
+	var forest_cfg: BiomeConfig = BiomeConfig.get_modular_config("forest")
+	_assert(
+		default_cfg.enable_modular_walls
+		and default_cfg.enable_modular_corners
+		and not default_cfg.enable_modular_trees
+		and not default_cfg.enable_procedural_tree_fallback
+		and not default_cfg.enable_procedural_canopy
+		and default_cfg.enable_modular_edge_props
+		and not default_cfg.modular_bank_foliage_enabled
+		and not dungeon_cfg.enable_modular_trees
+		and not dungeon_cfg.enable_procedural_tree_fallback
+		and not dungeon_cfg.enable_procedural_canopy
+		and not dungeon_cfg.modular_bank_foliage_enabled
+		and forest_cfg.enable_modular_trees
+		and forest_cfg.enable_procedural_tree_fallback
+		and forest_cfg.enable_procedural_canopy
+		and forest_cfg.modular_bank_foliage_enabled,
+		"[25/Biome] BiomeConfig separates intentional omission defaults (false) from forest-only tree/canopy/foliage toggles (true)"
+	)
+
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+
+	# 비-숲 모듈형 야외 바이옴(예: 사막/유적): 나무·절차적 폴백·수관·덤불·하단소품 모두 의도적 OFF
+	var ruins_cfg: BiomeConfig = BiomeConfig.new()
+	ruins_cfg.use_modular_edges = true
+	ruins_cfg.enable_modular_walls = true
+	ruins_cfg.enable_modular_corners = true
+	ruins_cfg.enable_modular_trees = false
+	ruins_cfg.enable_procedural_tree_fallback = false
+	ruins_cfg.enable_procedural_canopy = false
+	ruins_cfg.enable_modular_edge_props = false
+	ruins_cfg.modular_bank_foliage_enabled = false
+	ruins_cfg.modular_wall_paths = PackedStringArray(["res://assets/models/forest/bank_a.glb"])
+	ruins_cfg.modular_outer_corner_paths = PackedStringArray(["res://assets/models/forest/corner_outer.glb"])
+	ruins_cfg.pbr_wall_rock_base_path = "res://assets/textures/forest/pbr_2k/rock"
+	ruins_cfg.pbr_floor_base_path = "res://assets/textures/forest/pbr_2k/floor"
+
+	builder.set_biome_modular_override("forest", ruins_cfg)
+	builder.build_floor(MapData.FOREST_FLOOR)
+
+	var walls_node: Node = builder.outdoor_props_root.get_node_or_null("ModularWalls") if builder.outdoor_props_root != null else null
+	var corners_node: Node = builder.outdoor_props_root.get_node_or_null("ModularCorners") if builder.outdoor_props_root != null else null
+	var walls_stats: Dictionary = _inspect_modular_multimesh_group(walls_node)
+	var first_wall_mmi: MultiMeshInstance3D = walls_node.get_child(0) as MultiMeshInstance3D if walls_node != null and walls_node.get_child_count() > 0 else null
+	var wall_pbr_mat: StandardMaterial3D = first_wall_mmi.material_override as StandardMaterial3D if first_wall_mmi != null else null
+	var floor_pbr_mat: StandardMaterial3D = builder.floor_mesh_instance.material_override as StandardMaterial3D if builder.floor_mesh_instance != null else null
+
+	_assert(
+		builder.trunk_multimesh_instance == null
+		and builder.foliage_multimesh_instance == null
+		and builder.outdoor_props_root != null
+		and builder.outdoor_props_root.get_node_or_null("ModularTrees") == null
+		and builder.outdoor_props_root.get_node_or_null("ModularCanopy") == null
+		and builder.outdoor_props_root.get_node_or_null("ModularBankFoliage") == null
+		and builder.outdoor_props_root.get_node_or_null("ModularEdgeProps") == null
+		and int(walls_stats["total_instances"]) == 328
+		and corners_node != null
+		and wall_pbr_mat != null and wall_pbr_mat.uv1_triplanar
+		and floor_pbr_mat != null and floor_pbr_mat.roughness_texture != null,
+		"[25/Omission] Non-forest modular biome emits 0 trunks/canopy/bank_foliage/edge_props while building 328 PBR walls & corners"
+	)
+
+	# enable_modular_trees=true + 누락 GLB + enable_procedural_tree_fallback=false -> 원기둥/수관 누출 0건 검증
+	ruins_cfg.enable_modular_trees = true
+	ruins_cfg.modular_tree_paths = PackedStringArray(["res://assets/models/forest/__missing_spec25_tree__.glb"])
+	ruins_cfg.enable_procedural_tree_fallback = false
+	ruins_cfg.enable_procedural_canopy = false
+	builder.build_floor(MapData.FOREST_FLOOR)
+	_assert(
+		builder.trunk_multimesh_instance == null
+		and builder.foliage_multimesh_instance == null
+		and builder.outdoor_props_root.get_node_or_null("ModularTrees") == null,
+		"[25/Omission] Missing tree GLB with enable_procedural_tree_fallback=false omits procedural forest cylinders cleanly"
+	)
+
+	builder.clear_biome_modular_overrides()
+	builder.queue_free()
+	await process_frame
+
+
+## 100. SPEC-25 실내(dungeon, use_modular_edges=false) 공통 EventProps 단일/다중 props 배치, 바닥 마커 자동 생략 및 가시성 API 검증
+func test_spec25_unified_indoor_outdoor_event_props() -> void:
+	print("-- test_spec25_unified_indoor_outdoor_event_props --")
+	var base_events: Dictionary = MapData.get_floor_events(MapData.START_FLOOR).duplicate(true)
+
+	# 단일 3D 이벤트 프롭 (rotation/scale 포함) — (3, 1) 기존 석판 이벤트에 적용
+	var single_ev: Dictionary = (base_events[Vector2i(3, 1)] as Dictionary).duplicate(true)
+	single_ev["prop_scene"] = "res://assets/models/forest/event_flower.glb"
+	single_ev["prop_offset"] = Vector3(0.20, 0.0, -0.30)
+	single_ev["prop_rotation_degrees"] = Vector3(0.0, 90.0, 0.0)
+	single_ev["prop_scale"] = Vector3(1.1, 1.1, 1.1)
+	base_events[Vector2i(3, 1)] = single_ev
+
+	# 다중 props 배열 이벤트 — (5, 1)에 제단 + 화로 2개 배치 (상위 prop_scene이 함께 있어도 props 우선·중복 0건)
+	base_events[Vector2i(5, 1)] = {
+		"id": "b1f_altar_multi",
+		"type": "message",
+		"trigger": "on_interact",
+		"once": false,
+		"prop_scene": "res://assets/models/forest/event_flower.glb",
+		"props": [
+			{
+				"name": "altar",
+				"prop_scene": "res://assets/models/forest/event_flower.glb",
+				"prop_offset": Vector3(0.0, 0.0, -0.35),
+				"prop_rotation_degrees": Vector3(0.0, 180.0, 0.0),
+				"prop_scale": Vector3(1.2, 1.2, 1.2),
+			},
+			{
+				"name": "brazier_l",
+				"prop_fallback": "glow_flower",
+				"prop_offset": Vector3(-0.55, 0.0, -0.25),
+				"prop_light_color": Color(1.0, 0.666667, 0.333333, 1.0),
+				"prop_light_energy": 0.8,
+				"prop_light_range": 3.5,
+			},
+		],
+		"data": {
+			"text": "EVENT_CRYPT_B1F_PLAQUE",
+		},
+	}
+
+	MapData.set_floor_events_override(MapData.START_FLOOR, base_events)
+
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+	builder.build_floor(MapData.START_FLOOR)
+
+	var single_node: Node3D = builder.get_event_prop_node("b1f_plaque_01")
+	var multi_node: Node3D = builder.get_event_prop_node("b1f_altar_multi")
+	var altar_child: Node3D = multi_node.get_node_or_null("altar") as Node3D if multi_node != null else null
+	var brazier_child: Node3D = multi_node.get_node_or_null("brazier_l") as Node3D if multi_node != null else null
+	var exp_single_pos: Vector3 = MapData.grid_to_world(Vector2i(3, 1), builder.tile_size, 0.0) + Vector3(0.20, 0.0, -0.30)
+
+	_assert(
+		builder.outdoor_props_root == null
+		and builder.event_props_root != null
+		and builder.event_props_root.get_parent() == builder
+		and single_node != null
+		and single_node.get_parent() == builder.event_props_root
+		and single_node.position.is_equal_approx(exp_single_pos)
+		and single_node.rotation_degrees.is_equal_approx(Vector3(0.0, 90.0, 0.0))
+		and single_node.scale.is_equal_approx(Vector3(1.1, 1.1, 1.1)),
+		"[25/EventProps] Indoor dungeon (use_modular_edges=false) spawns single EventProp under DungeonBuilder/EventProps with offset/rot/scale"
+	)
+
+	_assert(
+		multi_node != null
+		and multi_node.get_child_count() == 2
+		and altar_child != null
+		and altar_child.position.is_equal_approx(Vector3(0.0, 0.0, -0.35))
+		and altar_child.rotation_degrees.is_equal_approx(Vector3(0.0, 180.0, 0.0))
+		and altar_child.scale.is_equal_approx(Vector3(1.2, 1.2, 1.2))
+		and brazier_child != null
+		and brazier_child.position.is_equal_approx(Vector3(-0.55, 0.0, -0.25))
+		and _subtree_has_emissive_mesh(brazier_child),
+		"[25/EventProps] Multi-prop array spawns exact 2 children (altar + brazier_l) with transforms and ignores duplicate top-level prop_scene"
+	)
+
+	# 3D EventProp이 생성된 실내 칸((3,1), (5,1))은 바닥 평면 마커 자동 생략, 일반 이벤트 칸((1,2))은 유지
+	var marker_tiles: Dictionary = _collect_horizontal_mesh_tile_coords(builder.event_marker_mesh_instance.mesh, builder.tile_size)
+	builder.set_event_prop_visible("b1f_altar_multi", false)
+	var hidden_ok: bool = multi_node != null and not multi_node.visible
+	builder.set_event_prop_visible("b1f_altar_multi", true)
+	var shown_ok: bool = multi_node != null and multi_node.visible
+	_assert(
+		not builder.last_event_marker_positions.has(Vector2i(3, 1))
+		and not marker_tiles.has(Vector2i(3, 1))
+		and not builder.last_event_marker_positions.has(Vector2i(5, 1))
+		and not marker_tiles.has(Vector2i(5, 1))
+		and builder.last_event_marker_positions.has(Vector2i(1, 2))
+		and marker_tiles.has(Vector2i(1, 2))
+		and hidden_ok
+		and shown_ok,
+		"[25/EventProps] Indoor 3D EventProps suppress flat floor markers at (3,1)/(5,1), keep (1,2), and support set_event_prop_visible()"
+	)
+
+	MapData.clear_floor_events_overrides()
+	builder.queue_free()
+	await process_frame
+
+
+## 101. SPEC-25 hide_when_triggered 완료 상태 복원(sync_triggered_event_props + EventManager) 및 1->3->1 왕복 0 누수 검증
+func test_spec25_event_prop_triggered_visibility_and_cleanup() -> void:
+	print("-- test_spec25_event_prop_triggered_visibility_and_cleanup --")
+	var test_events: Dictionary = {
+		Vector2i(3, 1): {
+			"id": "b1f_hide_once_prop",
+			"type": "message",
+			"trigger": "on_interact",
+			"once": true,
+			"hide_when_triggered": true,
+			"prop_fallback": "glow_flower",
+			"data": {"text": "EVENT_CRYPT_B1F_PLAQUE"},
+		},
+		Vector2i(5, 1): {
+			"id": "b1f_keep_once_prop",
+			"type": "message",
+			"trigger": "on_interact",
+			"once": true,
+			"hide_when_triggered": false,
+			"prop_fallback": "glow_flower",
+			"data": {"text": "EVENT_CRYPT_B1F_PLAQUE"},
+		},
+	}
+	MapData.set_floor_events_override(MapData.START_FLOOR, test_events)
+
+	var gs: GameState = GameState.new()
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	builder.game_state = gs
+	var ev_mgr_script: Script = load("res://scripts/event_manager.gd") as Script
+	var ev_mgr: Node = ev_mgr_script.new() as Node
+	ev_mgr.set("game_state", gs)
+	ev_mgr.set("dungeon_builder", builder)
+	root.add_child(gs)
+	root.add_child(builder)
+	root.add_child(ev_mgr)
+	await process_frame
+
+	builder.build_floor(MapData.START_FLOOR)
+	var hide_node: Node3D = builder.get_event_prop_node("b1f_hide_once_prop")
+	var keep_node: Node3D = builder.get_event_prop_node("b1f_keep_once_prop")
+	var initial_visible: bool = hide_node != null and hide_node.visible and keep_node != null and keep_node.visible
+
+	# EventManager 1회성 트리거 -> hide_when_triggered=true 프롭만 즉시 숨김
+	var trig1: bool = bool(ev_mgr.call("try_trigger", MapData.START_FLOOR, Vector2i(3, 1), "on_interact"))
+	var trig2: bool = bool(ev_mgr.call("try_trigger", MapData.START_FLOOR, Vector2i(5, 1), "on_interact"))
+	var after_trigger_ok: bool = trig1 and trig2 and not hide_node.visible and keep_node.visible
+
+	# 층 재빌드 시 GameState.triggered_events 기반 sync_triggered_event_props() 자동 복원 검증
+	builder.build_floor(MapData.START_FLOOR)
+	var rebuilt_hide: Node3D = builder.get_event_prop_node("b1f_hide_once_prop")
+	var rebuilt_keep: Node3D = builder.get_event_prop_node("b1f_keep_once_prop")
+	var auto_sync_ok: bool = rebuilt_hide != null and not rebuilt_hide.visible and rebuilt_keep != null and rebuilt_keep.visible
+
+	# 명시적 sync_triggered_event_props({}) 호출 시 미완료 상태로 재표시 검증
+	builder.sync_triggered_event_props({})
+	var reset_sync_ok: bool = rebuilt_hide.visible and rebuilt_keep.visible
+
+	_assert(
+		initial_visible and after_trigger_ok and auto_sync_ok and reset_sync_ok,
+		"[25/Triggered] hide_when_triggered hides prop on EventManager 1-time trigger and restores state via sync_triggered_event_props()"
+	)
+
+	# Floor 1 -> 3 -> 1 왕복 시 EventProps 잔존 노드 0 및 ObjectDB 고아 노드 누수 0 검증
+	var orphan_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var f1_children_before: int = builder.get_child_count()
+	var f1_ep_before: int = _count_subtree_nodes(builder.event_props_root)
+
+	builder.build_floor(MapData.FOREST_FLOOR)
+	var f3_has_only_forest_prop: bool = (
+		builder.get_event_prop_node("f1_plaque_01") != null
+		and builder.get_event_prop_node("b1f_hide_once_prop") == null
+	)
+	builder.build_floor(MapData.START_FLOOR)
+
+	var f1_children_after: int = builder.get_child_count()
+	var f1_ep_after: int = _count_subtree_nodes(builder.event_props_root)
+	var f1_has_only_b1_props: bool = (
+		builder.get_event_prop_node("b1f_hide_once_prop") != null
+		and builder.get_event_prop_node("f1_plaque_01") == null
+	)
+	var orphan_after_rt: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+	MapData.clear_floor_events_overrides()
+	ev_mgr.queue_free()
+	builder.queue_free()
+	gs.queue_free()
+	await process_frame
+	var orphan_after_free: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+	_assert(
+		f3_has_only_forest_prop
+		and f1_has_only_b1_props
+		and f1_children_after == f1_children_before
+		and f1_ep_after == f1_ep_before
+		and orphan_after_rt == orphan_before
+		and orphan_after_free == orphan_before,
+		"[25/Cleanup] Floor 1 -> 3 -> 1 round-trip cleanly swaps EventProps with exact counts (%d/%d) and 0 ObjectDB leaks" % [f1_children_after, f1_ep_after]
+	)
+
+
+## 102. SPEC-25 MapData extra_reserved_cells 플래너 병합 및 Floor 3 숲 1867 인스턴스 100% 회귀 검증
+func test_spec25_extra_reserved_cells_and_forest_regression() -> void:
+	print("-- test_spec25_extra_reserved_cells_and_forest_regression --")
+	var base_plan: Dictionary = DungeonEdgePlanner.generate(MapData.FOREST_FLOOR)
+	var base_edge_props: Array = base_plan.get("edge_props", []) as Array
+	var sample_cell: Vector2i = Vector2i(5, 1)
+	if not base_edge_props.is_empty():
+		sample_cell = (base_edge_props[0] as Dictionary).get("p", Vector2i(5, 1)) as Vector2i
+
+	MapData.set_floor_extra_reserved_cells_override(MapData.FOREST_FLOOR, [sample_cell])
+	var fetched_extra: Array[Vector2i] = MapData.get_floor_extra_reserved_cells(MapData.FOREST_FLOOR)
+
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+	builder.build_floor(MapData.FOREST_FLOOR)
+
+	var reserved_list: Array = builder.last_modular_plan.get("reserved", []) as Array
+	var filtered_edge_props: Array = builder.last_modular_plan.get("edge_props", []) as Array
+	var filtered_trees: Array = builder.last_modular_plan.get("trees", []) as Array
+	var sample_prop_count: int = 0
+	for ep_raw: Variant in filtered_edge_props:
+		if (ep_raw as Dictionary).get("p", Vector2i(-1, -1)) == sample_cell:
+			sample_prop_count += 1
+	var sample_tree_count: int = 0
+	for tr_raw: Variant in filtered_trees:
+		if (tr_raw as Dictionary).get("p", Vector2i(-1, -1)) == sample_cell:
+			sample_tree_count += 1
+
+	_assert(
+		fetched_extra.size() == 1
+		and fetched_extra[0] == sample_cell
+		and reserved_list.has(sample_cell)
+		and sample_prop_count == 0
+		and sample_tree_count == 0,
+		"[25/Reserved] MapData.extra_reserved_cells merges %s into DungeonEdgePlanner reserved list and clears auto edge_props/trees" % str(sample_cell)
+	)
+
+	# 기본 Floor 3 (forest) 100% 회귀 보존 (328 walls, 108 corners, 88 trees, 132 edge_props, 507 bank_foliage, 704 canopy = 1867)
+	MapData.clear_floor_extra_reserved_cells_overrides()
+	builder.build_floor(MapData.FOREST_FLOOR)
+
+	var w_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularWalls"))["total_instances"])
+	var c_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularCorners"))["total_instances"])
+	var t_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularTrees"))["total_instances"])
+	var p_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularEdgeProps"))["total_instances"])
+	var bf_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularBankFoliage"))["total_instances"])
+	var can_cnt: int = builder.foliage_multimesh_instance.multimesh.instance_count if builder.foliage_multimesh_instance != null and builder.foliage_multimesh_instance.multimesh != null else 0
+	var total_inst: int = w_cnt + c_cnt + t_cnt + p_cnt + bf_cnt + can_cnt
+
+	_assert(
+		w_cnt == 328
+		and c_cnt == 108
+		and t_cnt == 88
+		and p_cnt == 132
+		and bf_cnt == 507
+		and can_cnt == 704
+		and total_inst == 1867
+		and builder.event_props_root != null
+		and builder.get_event_prop_node("f1_plaque_01") != null,
+		"[25/Regression] Default Floor 3 preserves exact 1867 forest instances (W=%d C=%d T=%d P=%d BF=%d Can=%d) and common EventProps/f1_plaque_01" % [w_cnt, c_cnt, t_cnt, p_cnt, bf_cnt, can_cnt]
 	)
 
 	builder.queue_free()

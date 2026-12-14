@@ -43,10 +43,13 @@ static func generate(
 	var counts: Dictionary = {}
 	var edge_lookup: Dictionary = {}
 
-	# 1. 예약 칸 수집 (호출자 전달 reserved_cells + MapData 층 이벤트 좌표)
+	# 1. 예약 칸 수집 (호출자 전달 reserved_cells + MapData extra_reserved_cells + 층 이벤트 좌표)
 	var reserved_set: Dictionary = {}
 	for cell_pos: Vector2i in reserved_cells:
 		reserved_set[cell_pos] = true
+
+	for extra_pos: Vector2i in MapData.get_floor_extra_reserved_cells(floor_id):
+		reserved_set[extra_pos] = true
 
 	var floor_events: Dictionary = MapData.get_floor_events(floor_id)
 	for ev_key: Variant in floor_events.keys():

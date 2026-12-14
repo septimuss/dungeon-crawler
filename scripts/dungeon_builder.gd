@@ -26,6 +26,7 @@ const GENERATED_NODE_NAMES: Array[String] = [
 	"FoliageMultiMesh",
 	"GodRayMesh",
 	"OutdoorProps",
+	"EventProps",
 ]
 
 @export var game_state: GameState
@@ -53,6 +54,7 @@ var _modular_corner_mesh_overrides: Array[Mesh] = []
 var _modular_canopy_mesh_overrides: Array[Mesh] = []
 var _modular_base_prop_mesh_overrides: Array[Mesh] = []
 var _event_prop_nodes: Dictionary = {}
+var _event_prop_meta: Dictionary = {}
 var _local_asset_registry: AssetRegistry = null
 
 var floor_mesh_instance: MeshInstance3D
@@ -67,6 +69,7 @@ var trunk_multimesh_instance: MultiMeshInstance3D
 var foliage_multimesh_instance: MultiMeshInstance3D
 var god_ray_mesh_instance: MeshInstance3D
 var outdoor_props_root: Node3D
+var event_props_root: Node3D
 
 
 func _ready() -> void:
@@ -129,6 +132,16 @@ func set_event_prop_visible(event_id: String, is_visible: bool) -> void:
 		node.visible = is_visible
 
 
+func sync_triggered_event_props(triggered_ids: Dictionary) -> void:
+	for ev_id_key: Variant in _event_prop_meta.keys():
+		var ev_id: String = String(ev_id_key)
+		var meta: Dictionary = _event_prop_meta[ev_id_key] as Dictionary
+		if not bool(meta.get("hide_when_triggered", false)):
+			continue
+		var is_triggered: bool = bool(triggered_ids.get(ev_id, false))
+		set_event_prop_visible(ev_id, not is_triggered)
+
+
 func build_dungeon() -> void:
 	build_floor(current_built_floor)
 
@@ -158,18 +171,24 @@ func build_floor(floor_id: int) -> void:
 	var modular_edge_lookup: Dictionary = {}
 
 	if use_modular_edges:
-		modular_wall_meshes = _resolve_module_meshes(modular_cfg.modular_wall_paths, _modular_wall_mesh_overrides)
-		modular_tree_meshes = _resolve_module_meshes(modular_cfg.modular_tree_paths, _modular_tree_mesh_overrides)
-		modular_corner_meshes = _resolve_module_meshes(modular_cfg.modular_outer_corner_paths, _modular_corner_mesh_overrides)
-		modular_canopy_meshes = _resolve_module_meshes(modular_cfg.modular_canopy_paths, _modular_canopy_mesh_overrides)
-		modular_base_prop_meshes = _resolve_module_meshes(modular_cfg.modular_base_prop_paths, _modular_base_prop_mesh_overrides)
+		if modular_cfg.enable_modular_walls:
+			modular_wall_meshes = _resolve_module_meshes(modular_cfg.modular_wall_paths, _modular_wall_mesh_overrides)
+		if modular_cfg.enable_modular_trees:
+			modular_tree_meshes = _resolve_module_meshes(modular_cfg.modular_tree_paths, _modular_tree_mesh_overrides)
+		if modular_cfg.enable_modular_corners:
+			modular_corner_meshes = _resolve_module_meshes(modular_cfg.modular_outer_corner_paths, _modular_corner_mesh_overrides)
+		if modular_cfg.enable_modular_trees:
+			modular_canopy_meshes = _resolve_module_meshes(modular_cfg.modular_canopy_paths, _modular_canopy_mesh_overrides)
+		if modular_cfg.enable_modular_edge_props:
+			modular_base_prop_meshes = _resolve_module_meshes(modular_cfg.modular_base_prop_paths, _modular_base_prop_mesh_overrides)
+		var extra_reserved: Array[Vector2i] = MapData.get_floor_extra_reserved_cells(floor_id)
 		modular_plan = DungeonEdgePlanner.generate(
 			floor_id,
 			tile_size,
 			modular_cfg.edge_region_size,
 			modular_cfg.modular_tree_density_pct,
 			modular_cfg.modular_tree_min_spacing,
-			[],
+			extra_reserved,
 			maxi(modular_wall_meshes.size(), 1),
 			maxi(modular_tree_meshes.size(), 1),
 			maxi(modular_corner_meshes.size(), 1),
@@ -177,7 +196,7 @@ func build_floor(floor_id: int) -> void:
 			maxi(modular_base_prop_meshes.size(), 1)
 		)
 		last_modular_plan = modular_plan
-		if not modular_wall_meshes.is_empty():
+		if modular_cfg.enable_modular_walls and not modular_wall_meshes.is_empty():
 			modular_edge_lookup = modular_plan.get("edge_lookup", {}) as Dictionary
 
 	var floor_st: SurfaceTool = SurfaceTool.new()
@@ -299,11 +318,13 @@ func build_floor(floor_id: int) -> void:
 		elif ev_type == "town_exit":
 			stairs_up_quads += _add_stairs_marker(stairs_up_st, cx, cz)
 		elif String(ev.get("trigger", "")) == "on_interact":
-			if not (use_modular_edges and _will_spawn_3d_event_prop(ev)):
+			if not _will_spawn_3d_event_prop(ev):
 				event_marker_quads += _add_event_plinth_marker(event_marker_st, cx, cz)
 				last_event_marker_positions.append(ev_pos)
 
-	var floor_mat: StandardMaterial3D = _create_biome_material(resolved_biome_id, "floor")
+	var floor_mat: StandardMaterial3D = _resolve_pbr_floor_material(modular_cfg)
+	if floor_mat == null:
+		floor_mat = _create_biome_material(resolved_biome_id, "floor")
 	var wall_mat: StandardMaterial3D = _create_biome_material(resolved_biome_id, "wall")
 	var door_mat: StandardMaterial3D = _create_biome_material(resolved_biome_id, "door")
 	var stairs_down_mat: StandardMaterial3D = _create_solid_material(STAIRS_DOWN_COLOR)
@@ -356,9 +377,13 @@ func build_floor(floor_id: int) -> void:
 			modular_canopy_meshes,
 			modular_base_prop_meshes
 		)
-		_build_event_props(floor_id)
 		if not swamp_cells.is_empty():
 			_build_swamp_surface_effects(swamp_cells, modular_cfg)
+
+	# 7. 실내·실외 공통 이벤트 3D 오브젝트(EventProps) 생성 및 1회성 완료 상태 복원
+	_build_event_props(floor_id)
+	if game_state != null:
+		sync_triggered_event_props(game_state.triggered_events)
 
 	floor_built.emit(floor_id, resolved_biome_id)
 
@@ -382,6 +407,7 @@ func _clear_existing_meshes() -> void:
 	foliage_multimesh_instance = null
 	god_ray_mesh_instance = null
 	outdoor_props_root = null
+	event_props_root = null
 	last_default_floor_quad_count = 0
 	last_swamp_floor_quad_count = 0
 	last_wall_quad_count = 0
@@ -390,6 +416,7 @@ func _clear_existing_meshes() -> void:
 	last_canopy_transforms.clear()
 	last_event_marker_positions.clear()
 	_event_prop_nodes.clear()
+	_event_prop_meta.clear()
 
 
 func _resolve_modular_edge_config(biome_id: String, biome: Dictionary) -> BiomeConfig:
@@ -405,7 +432,45 @@ func _get_asset_registry() -> AssetRegistry:
 		return game_state.asset_registry
 	if _local_asset_registry == null:
 		_local_asset_registry = AssetRegistry.new()
+		_local_asset_registry.use_pixel_filter = use_pixel_filter
 	return _local_asset_registry
+
+
+func _resolve_pbr_floor_material(modular_cfg: BiomeConfig) -> StandardMaterial3D:
+	if modular_cfg == null or modular_cfg.pbr_floor_base_path.is_empty():
+		return null
+	return _get_asset_registry().load_pbr_material({
+		"base_path": modular_cfg.pbr_floor_base_path,
+		"normal_scale": modular_cfg.pbr_normal_scale,
+		"triplanar": false,
+		"uv1_scale": Vector3.ONE,
+		"cull_mode": BaseMaterial3D.CULL_DISABLED,
+	})
+
+
+func _resolve_pbr_wall_rock_material(modular_cfg: BiomeConfig) -> StandardMaterial3D:
+	if modular_cfg == null or modular_cfg.pbr_wall_rock_base_path.is_empty():
+		return null
+	return _get_asset_registry().load_pbr_material({
+		"base_path": modular_cfg.pbr_wall_rock_base_path,
+		"normal_scale": modular_cfg.pbr_normal_scale,
+		"triplanar": true,
+		"triplanar_scale": modular_cfg.pbr_rock_triplanar_scale,
+		"triplanar_sharpness": modular_cfg.pbr_rock_triplanar_sharpness,
+		"cull_mode": BaseMaterial3D.CULL_DISABLED,
+	})
+
+
+func _resolve_pbr_tree_bark_material(modular_cfg: BiomeConfig) -> StandardMaterial3D:
+	if modular_cfg == null or modular_cfg.pbr_tree_bark_base_path.is_empty():
+		return null
+	return _get_asset_registry().load_pbr_material({
+		"base_path": modular_cfg.pbr_tree_bark_base_path,
+		"normal_scale": modular_cfg.pbr_normal_scale,
+		"triplanar": false,
+		"uv1_scale": Vector3(modular_cfg.pbr_bark_uv_scale.x, modular_cfg.pbr_bark_uv_scale.y, 1.0),
+		"cull_mode": BaseMaterial3D.CULL_DISABLED,
+	})
 
 
 func _resolve_module_meshes(paths: PackedStringArray, overrides: Array[Mesh]) -> Array[Mesh]:
@@ -437,6 +502,16 @@ func _ensure_outdoor_props_root() -> Node3D:
 	return root
 
 
+func _ensure_event_props_root() -> Node3D:
+	if event_props_root != null and is_instance_valid(event_props_root):
+		return event_props_root
+	var root: Node3D = Node3D.new()
+	root.name = "EventProps"
+	add_child(root)
+	event_props_root = root
+	return root
+
+
 func _build_modular_outdoor_layer(
 	floor_id: int,
 	biome_id: String,
@@ -461,18 +536,19 @@ func _build_modular_outdoor_layer(
 		base_prop_meshes
 	)
 
-	var has_modular_trees: bool = not tree_meshes.is_empty()
+	var has_modular_trees: bool = modular_cfg.enable_modular_trees and (not tree_meshes.is_empty())
 	if not has_modular_trees:
-		_build_procedural_trunks(floor_id, biome_id)
-		_build_procedural_canopy(floor_id, biome_id)
-	elif canopy_meshes.is_empty() and modular_cfg.keep_procedural_canopy_with_modular_trees:
+		if modular_cfg.enable_modular_trees and modular_cfg.enable_procedural_tree_fallback:
+			_build_procedural_trunks(floor_id, biome_id)
+		if modular_cfg.enable_procedural_canopy:
+			_build_procedural_canopy(floor_id, biome_id)
+	elif canopy_meshes.is_empty() and modular_cfg.enable_procedural_canopy and modular_cfg.keep_procedural_canopy_with_modular_trees:
 		var planned_trees: Array = modular_plan.get("trees", []) as Array
 		_build_procedural_canopy_for_trees(biome_id, planned_trees, tree_meshes, modular_cfg)
 
 	if modular_cfg.modular_bank_foliage_enabled:
 		_build_modular_bank_foliage(floor_id, biome_id, modular_cfg, modular_plan)
 
-	_build_event_props(floor_id)
 	if not swamp_cells.is_empty():
 		_build_swamp_surface_effects(swamp_cells, modular_cfg)
 
@@ -501,27 +577,29 @@ func _build_modular_props_container(
 		return
 
 	var root: Node3D = _ensure_outdoor_props_root()
+	var rock_pbr_mat: StandardMaterial3D = _resolve_pbr_wall_rock_material(modular_cfg)
+	var bark_pbr_mat: StandardMaterial3D = _resolve_pbr_tree_bark_material(modular_cfg)
 
 	if not wall_meshes.is_empty():
 		var walls_root: Node3D = Node3D.new()
 		walls_root.name = "ModularWalls"
 		root.add_child(walls_root)
 		var edges: Array = modular_plan.get("edges", []) as Array
-		_populate_modular_multimeshes(walls_root, edges, wall_meshes)
+		_populate_modular_multimeshes(walls_root, edges, wall_meshes, rock_pbr_mat)
 
 	if not tree_meshes.is_empty():
 		var trees_root: Node3D = Node3D.new()
 		trees_root.name = "ModularTrees"
 		root.add_child(trees_root)
 		var trees: Array = modular_plan.get("trees", []) as Array
-		_populate_modular_multimeshes(trees_root, trees, tree_meshes)
+		_populate_modular_multimeshes(trees_root, trees, tree_meshes, bark_pbr_mat)
 
 	if not corner_meshes.is_empty():
 		var corners_root: Node3D = Node3D.new()
 		corners_root.name = "ModularCorners"
 		root.add_child(corners_root)
 		var corners: Array = modular_plan.get("outer_corners", []) as Array
-		_populate_modular_multimeshes(corners_root, corners, corner_meshes)
+		_populate_modular_multimeshes(corners_root, corners, corner_meshes, rock_pbr_mat)
 
 	if has_modular_canopy:
 		var canopy_root: Node3D = Node3D.new()
@@ -553,15 +631,47 @@ func _compute_canopy_y_for_tree(
 	return clampf(top_y * 0.72, 2.55, 3.8)
 
 
-func _will_spawn_3d_event_prop(ev: Dictionary) -> bool:
+func _is_multi_prop_event(ev: Dictionary) -> bool:
+	var raw_props: Variant = ev.get("props", null)
+	return raw_props is Array and not (raw_props as Array).is_empty()
+
+
+func _collect_event_prop_entries(ev: Dictionary) -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	if _is_multi_prop_event(ev):
+		var raw_arr: Array = ev.get("props", []) as Array
+		for item: Variant in raw_arr:
+			if item is Dictionary:
+				entries.append(item as Dictionary)
+		return entries
+
 	var prop_scene_path: String = String(ev.get("prop_scene", "")).strip_edges()
 	var prop_fallback: String = String(ev.get("prop_fallback", "")).strip_edges()
+	if not prop_scene_path.is_empty() or not prop_fallback.is_empty():
+		entries.append(ev)
+	return entries
+
+
+func _will_entry_spawn_3d_prop(entry: Dictionary, registry: AssetRegistry) -> bool:
+	var prop_scene_path: String = String(entry.get("prop_scene", "")).strip_edges()
+	var prop_fallback: String = String(entry.get("prop_fallback", "")).strip_edges()
 	if prop_scene_path.is_empty() and prop_fallback.is_empty():
 		return false
 	if not prop_scene_path.is_empty():
-		if _get_asset_registry().load_prop_scene(prop_scene_path) != null:
+		if registry.load_prop_scene(prop_scene_path) != null:
 			return true
 	return prop_fallback == "glow_flower"
+
+
+func _will_spawn_3d_event_prop(ev: Dictionary) -> bool:
+	var entries: Array[Dictionary] = _collect_event_prop_entries(ev)
+	if entries.is_empty():
+		return false
+	var registry: AssetRegistry = _get_asset_registry()
+	for entry: Dictionary in entries:
+		if _will_entry_spawn_3d_prop(entry, registry):
+			return true
+	return false
 
 
 func _build_modular_bank_foliage(
@@ -714,56 +824,99 @@ func _build_event_props(floor_id: int) -> void:
 	)
 
 	var registry: AssetRegistry = _get_asset_registry()
-	var event_props_root: Node3D = null
 
 	for ev_pos: Vector2i in sorted_positions:
 		var ev: Dictionary = events[ev_pos] as Dictionary
-		var prop_scene_path: String = String(ev.get("prop_scene", "")).strip_edges()
-		var prop_fallback: String = String(ev.get("prop_fallback", "")).strip_edges()
-		if prop_scene_path.is_empty() and prop_fallback.is_empty():
+		var entries: Array[Dictionary] = _collect_event_prop_entries(ev)
+		if entries.is_empty():
 			continue
 
 		var ev_id: String = String(ev.get("id", "event_%d_%d" % [ev_pos.x, ev_pos.y])).strip_edges()
 		if ev_id.is_empty():
 			ev_id = "event_%d_%d" % [ev_pos.x, ev_pos.y]
 
-		var packed: PackedScene = registry.load_prop_scene(prop_scene_path) if not prop_scene_path.is_empty() else null
-		if packed == null and prop_fallback != "glow_flower":
-			continue
-
-		if event_props_root == null:
-			var root: Node3D = _ensure_outdoor_props_root()
-			event_props_root = Node3D.new()
-			event_props_root.name = "EventProps"
-			root.add_child(event_props_root)
-
+		var world_base: Vector3 = MapData.grid_to_world(ev_pos, tile_size, 0.0)
 		var holder: Node3D = Node3D.new()
 		holder.name = ev_id
-		var raw_offset: Variant = ev.get("prop_offset", Vector3.ZERO)
-		var prop_offset: Vector3 = raw_offset as Vector3 if raw_offset is Vector3 else Vector3.ZERO
-		holder.position = MapData.grid_to_world(ev_pos, tile_size, 0.0) + prop_offset
+		var spawned_any: bool = false
 
-		if packed != null:
-			var inst: Node = packed.instantiate()
-			if inst != null:
-				holder.add_child(inst)
-			var light_energy: float = float(ev.get("prop_light_energy", 0.65))
-			if light_energy > 0.0:
-				var raw_col: Variant = ev.get("prop_light_color", Color(0.270588, 0.780392, 0.850980, 1.0))
-				var glow_col: Color = raw_col as Color if raw_col is Color else Color(0.270588, 0.780392, 0.850980, 1.0)
-				var glow_light: OmniLight3D = OmniLight3D.new()
-				glow_light.name = "EventPropLight"
-				glow_light.position = Vector3(0.0, 0.85, -0.10)
-				glow_light.light_color = glow_col
-				glow_light.light_energy = light_energy
-				glow_light.omni_range = float(ev.get("prop_light_range", 3.2))
-				glow_light.shadow_enabled = false
-				holder.add_child(glow_light)
+		if _is_multi_prop_event(ev):
+			holder.position = world_base
+			for idx: int in range(entries.size()):
+				var entry: Dictionary = entries[idx]
+				var prop_scene_path: String = String(entry.get("prop_scene", "")).strip_edges()
+				var prop_fallback: String = String(entry.get("prop_fallback", "")).strip_edges()
+				var packed: PackedScene = registry.load_prop_scene(prop_scene_path) if not prop_scene_path.is_empty() else null
+				if packed == null and prop_fallback != "glow_flower":
+					continue
+
+				var sub_holder: Node3D = Node3D.new()
+				var sub_name: String = String(entry.get("name", "")).strip_edges()
+				if sub_name.is_empty():
+					sub_name = "prop_%d" % idx
+				sub_holder.name = sub_name
+				_apply_event_prop_transform(sub_holder, entry, Vector3.ZERO)
+				_populate_event_prop_holder(sub_holder, entry, packed)
+				holder.add_child(sub_holder)
+				spawned_any = true
 		else:
-			_build_glow_flower_fallback(holder, ev)
+			var entry: Dictionary = entries[0]
+			var prop_scene_path: String = String(entry.get("prop_scene", "")).strip_edges()
+			var prop_fallback: String = String(entry.get("prop_fallback", "")).strip_edges()
+			var packed: PackedScene = registry.load_prop_scene(prop_scene_path) if not prop_scene_path.is_empty() else null
+			if packed != null or prop_fallback == "glow_flower":
+				_apply_event_prop_transform(holder, entry, world_base)
+				_populate_event_prop_holder(holder, entry, packed)
+				spawned_any = true
 
-		event_props_root.add_child(holder)
+		if not spawned_any:
+			holder.free()
+			continue
+
+		var root: Node3D = _ensure_event_props_root()
+		root.add_child(holder)
 		_event_prop_nodes[ev_id] = holder
+		_event_prop_meta[ev_id] = {
+			"hide_when_triggered": bool(ev.get("hide_when_triggered", false)),
+		}
+
+
+func _apply_event_prop_transform(target: Node3D, entry: Dictionary, base_pos: Vector3) -> void:
+	var raw_offset: Variant = entry.get("prop_offset", Vector3.ZERO)
+	var prop_offset: Vector3 = raw_offset as Vector3 if raw_offset is Vector3 else Vector3.ZERO
+	target.position = base_pos + prop_offset
+
+	var raw_rot: Variant = entry.get("prop_rotation_degrees", Vector3.ZERO)
+	if raw_rot is Vector3:
+		target.rotation_degrees = raw_rot as Vector3
+
+	var raw_scale: Variant = entry.get("prop_scale", Vector3.ONE)
+	if raw_scale is Vector3:
+		target.scale = raw_scale as Vector3
+	elif raw_scale is float or raw_scale is int:
+		target.scale = Vector3.ONE * float(raw_scale)
+
+
+func _populate_event_prop_holder(holder: Node3D, entry: Dictionary, packed: PackedScene) -> void:
+	if packed != null:
+		var inst: Node = packed.instantiate()
+		if inst != null:
+			holder.add_child(inst)
+		var has_light_spec: bool = entry.has("prop_light_energy") or entry.has("prop_light_color")
+		var light_energy: float = float(entry.get("prop_light_energy", 0.65 if has_light_spec else 0.0))
+		if light_energy > 0.0:
+			var raw_col: Variant = entry.get("prop_light_color", Color(0.270588, 0.780392, 0.850980, 1.0))
+			var glow_col: Color = raw_col as Color if raw_col is Color else Color(0.270588, 0.780392, 0.850980, 1.0)
+			var glow_light: OmniLight3D = OmniLight3D.new()
+			glow_light.name = "EventPropLight"
+			glow_light.position = Vector3(0.0, 0.85, -0.10)
+			glow_light.light_color = glow_col
+			glow_light.light_energy = light_energy
+			glow_light.omni_range = float(entry.get("prop_light_range", 3.2))
+			glow_light.shadow_enabled = false
+			holder.add_child(glow_light)
+	else:
+		_build_glow_flower_fallback(holder, entry)
 
 
 func _build_glow_flower_fallback(holder: Node3D, ev: Dictionary) -> void:
@@ -909,7 +1062,12 @@ func _create_swamp_floor_material(biome_id: String, modular_cfg: BiomeConfig) ->
 	return mat
 
 
-func _populate_modular_multimeshes(parent: Node3D, items: Array, meshes: Array[Mesh]) -> void:
+func _populate_modular_multimeshes(
+	parent: Node3D,
+	items: Array,
+	meshes: Array[Mesh],
+	material_override: Material = null
+) -> void:
 	if items.is_empty() or meshes.is_empty():
 		return
 
@@ -966,6 +1124,8 @@ func _populate_modular_multimeshes(parent: Node3D, items: Array, meshes: Array[M
 		var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
 		mmi.name = "Area_%d_%d_V%d" % [rx, ry, variant]
 		mmi.multimesh = mm
+		if material_override != null:
+			mmi.material_override = material_override
 		if has_bounds:
 			var padded: AABB = bounds.grow(0.01)
 			mm.custom_aabb = padded

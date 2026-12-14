@@ -23,6 +23,7 @@ var current_biome_id: String = ""
 var current_floor_id: int = -1
 var _combat_canvas_glow_active: bool = false
 var _saved_camera_cull_mask: int = -1
+var _default_sun_shadow_max_distance: float = -1.0
 
 
 func _ready() -> void:
@@ -191,14 +192,22 @@ func _apply_sun_light(biome: Dictionary) -> void:
 	if directional_light == null:
 		return
 
+	if _default_sun_shadow_max_distance < 0.0:
+		_default_sun_shadow_max_distance = directional_light.directional_shadow_max_distance
+
 	var sun_enabled: bool = bool(biome.get("sun_enabled", false))
 	directional_light.visible = sun_enabled
 	if sun_enabled:
+		var cfg: BiomeConfig = BiomeConfig.from_biome_dict(biome)
 		directional_light.light_color = biome.get("sun_color", Color(1.0, 0.941176, 0.811765, 1.0))
 		directional_light.light_energy = float(biome.get("sun_energy", 1.45))
 		directional_light.shadow_enabled = bool(biome.get("sun_shadow_enabled", true))
 		directional_light.shadow_blur = float(biome.get("sun_shadow_blur", 1.4))
-		directional_light.rotation_degrees = biome.get("sun_rotation_degrees", Vector3(-42.0, -32.0, 0.0))
+		directional_light.rotation_degrees = cfg.sun_rotation_degrees
+		if cfg.sun_shadow_max_distance > 0.0:
+			directional_light.directional_shadow_max_distance = cfg.sun_shadow_max_distance
+		elif _default_sun_shadow_max_distance > 0.0:
+			directional_light.directional_shadow_max_distance = _default_sun_shadow_max_distance
 
 
 func _apply_torch_light(biome: Dictionary, is_outdoor: bool) -> void:

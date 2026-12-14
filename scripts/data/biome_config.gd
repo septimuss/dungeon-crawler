@@ -6,6 +6,12 @@ extends Resource
 
 @export var use_modular_edges: bool = false
 @export var edge_region_size: int = 5
+@export var enable_modular_walls: bool = true
+@export var enable_modular_corners: bool = true
+@export var enable_modular_trees: bool = false
+@export var enable_procedural_tree_fallback: bool = false
+@export var enable_procedural_canopy: bool = false
+@export var enable_modular_edge_props: bool = true
 @export var modular_wall_paths: PackedStringArray = PackedStringArray()
 @export var modular_tree_paths: PackedStringArray = PackedStringArray()
 @export_range(0, 100) var modular_tree_density_pct: int = 52
@@ -17,7 +23,7 @@ extends Resource
 @export_range(1, 16) var modular_canopy_cards_per_tree: int = 8
 @export var modular_canopy_scale_multiplier: float = 1.45
 @export var modular_canopy_corridor_inward_offset: float = 0.45
-@export var modular_bank_foliage_enabled: bool = true
+@export var modular_bank_foliage_enabled: bool = false
 @export_range(0, 100) var modular_bank_foliage_density_pct: int = 65
 @export var modular_base_prop_paths: PackedStringArray = PackedStringArray()
 @export_range(0, 100) var modular_base_prop_density_pct: int = 38
@@ -26,6 +32,15 @@ extends Resource
 @export var ssao_enabled: bool = true
 @export var ssao_radius: float = 0.85
 @export var ssao_intensity: float = 1.6
+@export var pbr_floor_base_path: String = ""
+@export var pbr_wall_rock_base_path: String = ""
+@export var pbr_tree_bark_base_path: String = ""
+@export var pbr_normal_scale: float = 0.80
+@export var pbr_rock_triplanar_scale: float = 1.8
+@export var pbr_rock_triplanar_sharpness: float = 4.0
+@export var pbr_bark_uv_scale: Vector2 = Vector2(1.0, 2.2)
+@export var sun_rotation_degrees: Vector3 = Vector3(-42.0, -32.0, 0.0)
+@export var sun_shadow_max_distance: float = 0.0
 
 const DEFAULT_BIOME_ID: String = "dungeon"
 
@@ -63,12 +78,19 @@ const BIOMES: Dictionary = {
 		"sun_color": Color(1.0, 0.95, 0.85, 1.0),
 		"sun_energy": 0.0,
 		"sun_rotation_degrees": Vector3(-45.0, -30.0, 0.0),
+		"sun_shadow_max_distance": 0.0,
 		"sun_shadow_enabled": false,
 		"torch_enabled": true,
 		"torch_energy": 1.8,
 		"god_ray_color": Color(1.0, 0.94, 0.72, 0.12),
 		"use_modular_edges": false,
 		"edge_region_size": 5,
+		"enable_modular_walls": true,
+		"enable_modular_corners": true,
+		"enable_modular_trees": false,
+		"enable_procedural_tree_fallback": false,
+		"enable_procedural_canopy": false,
+		"enable_modular_edge_props": true,
 		"modular_wall_paths": [],
 		"modular_tree_paths": [],
 		"modular_tree_density_pct": 52,
@@ -92,6 +114,13 @@ const BIOMES: Dictionary = {
 		"ssao_power": 1.4,
 		"ssao_detail": 0.35,
 		"ssao_horizon": 0.06,
+		"pbr_floor_base_path": "",
+		"pbr_wall_rock_base_path": "",
+		"pbr_tree_bark_base_path": "",
+		"pbr_normal_scale": 0.80,
+		"pbr_rock_triplanar_scale": 1.8,
+		"pbr_rock_triplanar_sharpness": 4.0,
+		"pbr_bark_uv_scale": Vector2(1.0, 2.2),
 	},
 	"forest": {
 		"id": "forest",
@@ -132,7 +161,8 @@ const BIOMES: Dictionary = {
 		"sun_enabled": true,
 		"sun_color": Color(1.0, 0.941176, 0.811765, 1.0),
 		"sun_energy": 1.45,
-		"sun_rotation_degrees": Vector3(-42.0, -32.0, 0.0),
+		"sun_rotation_degrees": Vector3(-60.0, -32.0, 0.0),
+		"sun_shadow_max_distance": 0.0,
 		"sun_shadow_enabled": true,
 		"sun_shadow_blur": 1.4,
 		"torch_enabled": false,
@@ -140,6 +170,12 @@ const BIOMES: Dictionary = {
 		"god_ray_color": Color(1.0, 0.94, 0.72, 0.12),
 		"use_modular_edges": true,
 		"edge_region_size": 5,
+		"enable_modular_walls": true,
+		"enable_modular_corners": true,
+		"enable_modular_trees": true,
+		"enable_procedural_tree_fallback": true,
+		"enable_procedural_canopy": true,
+		"enable_modular_edge_props": true,
 		"modular_wall_paths": [
 			"res://assets/models/forest/bank_a.glb",
 			"res://assets/models/forest/bank_b.glb",
@@ -170,6 +206,13 @@ const BIOMES: Dictionary = {
 		"ssao_power": 1.5,
 		"ssao_detail": 0.4,
 		"ssao_horizon": 0.06,
+		"pbr_floor_base_path": "res://assets/textures/forest/pbr_2k/floor",
+		"pbr_wall_rock_base_path": "res://assets/textures/forest/pbr_2k/rock",
+		"pbr_tree_bark_base_path": "res://assets/textures/forest/pbr_2k/bark",
+		"pbr_normal_scale": 0.80,
+		"pbr_rock_triplanar_scale": 1.8,
+		"pbr_rock_triplanar_sharpness": 4.0,
+		"pbr_bark_uv_scale": Vector2(1.0, 2.2),
 	},
 }
 
@@ -232,6 +275,12 @@ static func from_biome_dict(biome: Dictionary) -> BiomeConfig:
 	var cfg: BiomeConfig = BiomeConfig.new()
 	cfg.use_modular_edges = bool(biome.get("use_modular_edges", false))
 	cfg.edge_region_size = maxi(int(biome.get("edge_region_size", DungeonEdgePlanner.DEFAULT_REGION_SIZE)), 1)
+	cfg.enable_modular_walls = bool(biome.get("enable_modular_walls", true))
+	cfg.enable_modular_corners = bool(biome.get("enable_modular_corners", true))
+	cfg.enable_modular_trees = bool(biome.get("enable_modular_trees", false))
+	cfg.enable_procedural_tree_fallback = bool(biome.get("enable_procedural_tree_fallback", false))
+	cfg.enable_procedural_canopy = bool(biome.get("enable_procedural_canopy", false))
+	cfg.enable_modular_edge_props = bool(biome.get("enable_modular_edge_props", true))
 	cfg.modular_wall_paths = _to_packed_string_array(biome.get("modular_wall_paths", PackedStringArray()))
 	cfg.modular_tree_paths = _to_packed_string_array(biome.get("modular_tree_paths", PackedStringArray()))
 	cfg.modular_tree_density_pct = clampi(int(biome.get("modular_tree_density_pct", DungeonEdgePlanner.DEFAULT_TREE_DENSITY_PCT)), 0, 100)
@@ -253,6 +302,17 @@ static func from_biome_dict(biome: Dictionary) -> BiomeConfig:
 	cfg.ssao_enabled = bool(biome.get("ssao_enabled", true))
 	cfg.ssao_radius = maxf(float(biome.get("ssao_radius", 0.85)), 0.05)
 	cfg.ssao_intensity = maxf(float(biome.get("ssao_intensity", 1.6)), 0.0)
+	cfg.pbr_floor_base_path = String(biome.get("pbr_floor_base_path", "")).strip_edges()
+	cfg.pbr_wall_rock_base_path = String(biome.get("pbr_wall_rock_base_path", "")).strip_edges()
+	cfg.pbr_tree_bark_base_path = String(biome.get("pbr_tree_bark_base_path", "")).strip_edges()
+	cfg.pbr_normal_scale = float(biome.get("pbr_normal_scale", 0.80))
+	cfg.pbr_rock_triplanar_scale = maxf(float(biome.get("pbr_rock_triplanar_scale", 1.8)), 0.05)
+	cfg.pbr_rock_triplanar_sharpness = maxf(float(biome.get("pbr_rock_triplanar_sharpness", 4.0)), 0.01)
+	var raw_bark_uv: Variant = biome.get("pbr_bark_uv_scale", Vector2(1.0, 2.2))
+	cfg.pbr_bark_uv_scale = raw_bark_uv as Vector2 if raw_bark_uv is Vector2 else Vector2(1.0, 2.2)
+	var raw_sun_rot: Variant = biome.get("sun_rotation_degrees", Vector3(-42.0, -32.0, 0.0))
+	cfg.sun_rotation_degrees = raw_sun_rot as Vector3 if raw_sun_rot is Vector3 else Vector3(-42.0, -32.0, 0.0)
+	cfg.sun_shadow_max_distance = maxf(float(biome.get("sun_shadow_max_distance", 0.0)), 0.0)
 	return cfg
 
 

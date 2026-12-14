@@ -40,8 +40,10 @@ func try_trigger(floor_id: int, pos: Vector2i, trigger_type: String) -> bool:
 	if event_type == "dialog":
 		return _handle_dialog(event_id, is_once, event, data)
 
-	if is_once and game_state != null and not event_id.is_empty():
-		game_state.mark_event_triggered(event_id)
+	if is_once and not event_id.is_empty():
+		if game_state != null:
+			game_state.mark_event_triggered(event_id)
+		_hide_event_prop_if_configured(event_id, event)
 
 	match event_type:
 		"message":
@@ -72,21 +74,30 @@ func _handle_dialog(event_id: String, is_once: bool, event: Dictionary, data: Di
 	if game_state != null:
 		game_state.set_mode(GameState.Mode.EVENT)
 
-	_await_dialog_completion(event_id, is_once)
+	_await_dialog_completion(event_id, is_once, event)
 	return true
 
 
-func _await_dialog_completion(event_id: String, is_once: bool) -> void:
+func _await_dialog_completion(event_id: String, is_once: bool, event: Dictionary) -> void:
 	if dialog_manager == null:
 		return
 	await dialog_manager.dialog_finished
 	if not is_inside_tree():
 		return
-	if is_once and game_state != null and not event_id.is_empty():
-		game_state.mark_event_triggered(event_id)
+	if is_once and not event_id.is_empty():
+		if game_state != null:
+			game_state.mark_event_triggered(event_id)
+		_hide_event_prop_if_configured(event_id, event)
 	# 대사 액션이 COMBAT/TOWN 또는 화면 전환으로 넘어가지 않았다면 EXPLORE 복귀
 	if game_state != null and game_state.current_mode == GameState.Mode.EVENT and not game_state.is_transitioning:
 		game_state.set_mode(GameState.Mode.EXPLORE)
+
+
+func _hide_event_prop_if_configured(event_id: String, event: Dictionary) -> void:
+	if dungeon_builder == null or event_id.is_empty():
+		return
+	if bool(event.get("hide_when_triggered", false)):
+		dungeon_builder.set_event_prop_visible(event_id, false)
 
 
 func _handle_message(data: Dictionary) -> void:
