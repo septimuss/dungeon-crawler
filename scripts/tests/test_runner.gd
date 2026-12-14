@@ -25,7 +25,7 @@ func _assert(condition: bool, label: String) -> void:
 
 
 func _run_all_tests() -> void:
-	print("=== SPEC-08 ~ SPEC-29 Headless Unit & Integration Test Runner ===")
+	print("=== SPEC-08 ~ SPEC-29 / BIOME-01.1 Headless Unit & Integration Test Runner ===")
 
 	# SPEC-08 suite
 	test_data_db_load_and_validate()
@@ -198,6 +198,15 @@ func _run_all_tests() -> void:
 	await test_spec29_state_scenes_and_decor_props_anchors()
 	await test_spec29_basic_gimmicks_chest_locked_door_healing_spring()
 	test_spec29_map_data_surface_tags_multi_compat()
+
+	# BIOME-01 suite
+	test_biome01_8_dungeon_prop_glbs_load_and_contract()
+	await test_biome01_floor1_floor2_live_placement_and_state_transitions()
+	await test_biome01_floor1_floor2_floor3_roundtrip_zero_leaks_and_forest_invariants()
+
+	# BIOME-01.1 suite
+	test_biome01_1_props_pbr_2k_9_maps_load_and_fallback()
+	await test_biome01_1_nondestructive_prop_pbr_overrides_and_zero_leaks()
 
 	# Standalone Windows Release Build Pipeline suite
 	await test_windows_release_build_pipeline()
@@ -9430,13 +9439,16 @@ func test_spec23_bank_foliage_and_event_pad_suppression() -> void:
 		"[23/BankFoliage] Disabling modular_bank_foliage_enabled omits ModularBankFoliage cleanly"
 	)
 
-	# Floor 1(dungeon)은 기존 (3,1) 석판 마커 100% 보존
+	# Floor 1(dungeon): BIOME-01에서 (3,1)에 3D 석비 프롭 부착 -> (3,1) 평면 마커 생략, 비-3D 이벤트 칸 (1,2) 마커 보존
 	builder.clear_biome_modular_overrides()
 	builder.build_floor(MapData.START_FLOOR)
 	var b1_marker_tiles: Dictionary = _collect_horizontal_mesh_tile_coords(builder.event_marker_mesh_instance.mesh, builder.tile_size)
 	_assert(
-		builder.last_event_marker_positions.has(Vector2i(3, 1)) and b1_marker_tiles.has(Vector2i(3, 1)),
-		"[23/EventPad] Indoor dungeon Floor 1 preserves existing (3,1) floor event marker unchanged"
+		not builder.last_event_marker_positions.has(Vector2i(3, 1))
+		and not b1_marker_tiles.has(Vector2i(3, 1))
+		and builder.last_event_marker_positions.has(Vector2i(1, 2))
+		and b1_marker_tiles.has(Vector2i(1, 2)),
+		"[23/EventPad] Indoor dungeon Floor 1 suppresses flat marker on 3D landmark (3,1) while preserving non-3D event tile (1,2)"
 	)
 
 	builder.queue_free()
@@ -11820,6 +11832,483 @@ func test_spec29_map_data_surface_tags_multi_compat() -> void:
 		and primary_empty == "default",
 		"[29/SurfaceTags] get_surface_tags_at() normalizes single String, multi Array ['swamp','dark'], and untagged tiles cleanly"
 	)
+
+
+## =========================================================
+## BIOME-01 자동화 테스트 스위트 (120 ~ 122)
+## =========================================================
+
+## 120. BIOME-01 지하 저수조 신규 프롭 8종 GLB 로드, 전 서페이스 UV·재질, 치수 계약 및 0 누수 검증
+func test_biome01_8_dungeon_prop_glbs_load_and_contract() -> void:
+	print("-- test_biome01_8_dungeon_prop_glbs_load_and_contract --")
+	var orphan_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var reg: AssetRegistry = AssetRegistry.new()
+
+	var prop_paths: Array[String] = [
+		"res://assets/models/dungeon/event_chest_closed.glb",
+		"res://assets/models/dungeon/event_chest_open.glb",
+		"res://assets/models/dungeon/event_spring_basin.glb",
+		"res://assets/models/dungeon/event_spring_dry.glb",
+		"res://assets/models/dungeon/event_lock_seal.glb",
+		"res://assets/models/dungeon/event_plaque_stone.glb",
+		"res://assets/models/dungeon/decor_wall_medallion.glb",
+		"res://assets/models/dungeon/decor_urn_cluster.glb",
+	]
+
+	var loaded_ok: int = 0
+	var uv_mat_bounds_ok: int = 0
+	var basin_emissive: bool = false
+	var dry_emissive: bool = true
+
+	for path: String in prop_paths:
+		var packed: PackedScene = reg.load_prop_scene(path)
+		if packed == null:
+			continue
+		var inst: Node = packed.instantiate()
+		if inst == null:
+			continue
+		loaded_ok += 1
+
+		var mesh_count: int = 0
+		var all_uv_mat: bool = true
+		var has_bounds: bool = false
+		var merged_box: AABB = AABB()
+		var stack: Array = [[inst, Transform3D.IDENTITY]]
+		while not stack.is_empty():
+			var item: Array = stack.pop_back() as Array
+			var node: Node = item[0] as Node
+			var pxf: Transform3D = item[1] as Transform3D
+			var cxf: Transform3D = pxf * (node as Node3D).transform if node is Node3D else pxf
+			if node is MeshInstance3D:
+				var mi: MeshInstance3D = node as MeshInstance3D
+				if mi.mesh != null:
+					mesh_count += 1
+					if not _mesh_has_complete_uv_and_materials(mi.mesh):
+						all_uv_mat = false
+					var box: AABB = cxf * mi.mesh.get_aabb()
+					if not has_bounds:
+						merged_box = box
+						has_bounds = true
+					else:
+						merged_box = merged_box.merge(box)
+			for ch: Node in node.get_children():
+				stack.append([ch, cxf])
+
+		if path.ends_with("event_spring_basin.glb"):
+			basin_emissive = _subtree_has_emissive_mesh(inst)
+		elif path.ends_with("event_spring_dry.glb"):
+			dry_emissive = _subtree_has_emissive_mesh(inst)
+
+		inst.free()
+
+		if (
+			mesh_count >= 1
+			and all_uv_mat
+			and has_bounds
+			and merged_box.size.x <= 1.20
+			and merged_box.size.z <= 1.20
+			and merged_box.size.y <= 2.20
+		):
+			uv_mat_bounds_ok += 1
+
+	reg.clear_cache()
+	var orphan_after: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+	_assert(
+		loaded_ok == 8
+		and uv_mat_bounds_ok == 8
+		and basin_emissive
+		and not dry_emissive
+		and orphan_after == orphan_before,
+		"[BIOME-01/Assets] All 8 dungeon prop GLBs load cleanly via AssetRegistry with UV+materials, <=1.2x2.2x1.2m bounds, active/dry water contrast, and 0 leaks (%d/8)" % loaded_ok
+	)
+
+
+## 121. BIOME-01 1~2층 실제 MapData 배치(EventProps/DecorProps) 및 상자->열쇠->잠긴문 / 2회 한정 회복샘 상태 전환 통합 검증
+func test_biome01_floor1_floor2_live_placement_and_state_transitions() -> void:
+	print("-- test_biome01_floor1_floor2_live_placement_and_state_transitions --")
+	MapData.clear_floor_events_overrides()
+	MapData.clear_floor_decor_props_overrides()
+
+	var gs: GameState = GameState.new()
+	var pm: PartyManager = PartyManager.new()
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	builder.game_state = gs
+	var ev_mgr_script: Script = load("res://scripts/event_manager.gd") as Script
+	var ev_mgr: Node = ev_mgr_script.new() as Node
+	ev_mgr.set("game_state", gs)
+	ev_mgr.set("party_manager", pm)
+	ev_mgr.set("dungeon_builder", builder)
+
+	root.add_child(gs)
+	root.add_child(pm)
+	root.add_child(builder)
+	root.add_child(ev_mgr)
+	await process_frame
+
+	# 1. Floor 1 (B1F) 실제 빌드 및 EventProps 4종 + DecorProps 3종 배치 검증
+	builder.build_floor(1)
+	var f1_plaque: Node3D = builder.get_event_prop_node("b1f_plaque_01")
+	var f1_chest: Node3D = builder.get_event_prop_node("b1f_chest_01")
+	var f1_spring: Node3D = builder.get_event_prop_node("b1f_healing_spring_01")
+	var f1_lock: Node3D = builder.get_event_prop_node("b1f_locked_door_01")
+	var f1_d1: Node3D = builder.get_decor_prop_node("b1f_decor_medallion_01")
+	var f1_d2: Node3D = builder.get_decor_prop_node("b1f_decor_urns_01")
+	var f1_d3: Node3D = builder.get_decor_prop_node("b1f_decor_urns_02")
+
+	var f1_spring_light: OmniLight3D = f1_spring.get_node_or_null("EventPropLight") as OmniLight3D if f1_spring != null else null
+	_assert(
+		builder.event_props_root != null
+		and builder.event_props_root.get_child_count() == 4
+		and f1_plaque != null and _subtree_has_mesh_instance(f1_plaque)
+		and f1_chest != null and _subtree_has_mesh_instance(f1_chest)
+		and f1_spring != null and _subtree_has_mesh_instance(f1_spring) and f1_spring_light != null and is_equal_approx(f1_spring_light.light_energy, 0.75)
+		and f1_lock != null and f1_lock.visible and _subtree_has_mesh_instance(f1_lock)
+		and builder.decor_props_root != null
+		and builder.decor_props_root.get_child_count() == 3
+		and f1_d1 != null and is_equal_approx(f1_d1.position.y, 1.35)
+		and f1_d2 != null and f1_d3 != null,
+		"[BIOME-01/B1F] Floor 1 spawns live EventProps (4) with cyan spring light and DecorProps (3) at exact anchors"
+	)
+
+	# 2. B1F 보물상자(1,3) 개봉 -> event_chest_open.glb 교체 + 녹슨 열쇠 획득 -> 잠긴 문(12,5) 해금 + 봉인 숨김
+	var gold_before: int = pm.gold
+	var closed_chest_child: Node = f1_chest.get_child(0) if f1_chest != null and f1_chest.get_child_count() > 0 else null
+	var closed_chest_h: float = _measure_subtree_height_y(f1_chest)
+	var door_blocked_before: bool = not bool(ev_mgr.call("can_enter_tile", 1, Vector2i(12, 5)))
+
+	ev_mgr.call("try_trigger", 1, Vector2i(1, 3), "on_interact")
+	var opened_chest_child: Node = f1_chest.get_child(0) if f1_chest != null and f1_chest.get_child_count() > 0 else null
+	var opened_chest_h: float = _measure_subtree_height_y(f1_chest)
+	var chest_flow_ok: bool = (
+		gs.get_event_state("b1f_chest_01") == "opened"
+		and pm.gold == gold_before + 50
+		and pm.party_inventory.find_items_by_id("item_rusty_key").size() == 1
+		and f1_chest.visible
+		and opened_chest_child != null and opened_chest_child != closed_chest_child
+		and opened_chest_h > closed_chest_h + 0.15
+	)
+
+	ev_mgr.call("try_trigger", 1, Vector2i(12, 5), "on_interact")
+	var door_unlocked_ok: bool = (
+		door_blocked_before
+		and gs.get_event_state("b1f_locked_door_01") == "unlocked"
+		and bool(ev_mgr.call("can_enter_tile", 1, Vector2i(12, 5)))
+		and f1_lock != null and not f1_lock.visible and f1_lock.get_child_count() == 0
+		and pm.party_inventory.find_items_by_id("item_rusty_key").size() == 1
+	)
+
+	# B1F 영구 회복 샘(3,3) 확인
+	var hero: CharacterData = pm.get_member_at(0)
+	hero.chp = 6
+	ev_mgr.call("try_trigger", 1, Vector2i(3, 3), "on_interact")
+	var b1f_spring_ok: bool = hero.chp == hero.mhp and gs.get_event_state("b1f_healing_spring_01") == "default"
+
+	_assert(
+		chest_flow_ok and door_unlocked_ok and b1f_spring_ok,
+		"[BIOME-01/B1F-Flow] Chest swaps closed->open GLB & grants rusty key, unlocking B1F (12,5) door and hiding seal; B1F spring heals cleanly"
+	)
+
+	# 3. Floor 2 (B2F) 실제 빌드: 2회 한정 회복 샘(5,1) 활성->고갈(event_spring_dry.glb + 라이트 제거) 및 DecorProps 1종 검증
+	builder.build_floor(2)
+	var f2_spring: Node3D = builder.get_event_prop_node("b2f_healing_spring_01")
+	var f2_decor: Node3D = builder.get_decor_prop_node("b2f_decor_medallion_01")
+	var f2_init_ok: bool = (
+		builder.event_props_root != null
+		and builder.event_props_root.get_child_count() == 1
+		and f2_spring != null and f2_spring.visible
+		and f2_spring.get_node_or_null("EventPropLight") is OmniLight3D
+		and _subtree_has_emissive_mesh(f2_spring)
+		and builder.decor_props_root != null
+		and builder.decor_props_root.get_child_count() == 1
+		and f2_decor != null and is_equal_approx(f2_decor.position.y, 1.35)
+	)
+
+	hero.chp = 10
+	ev_mgr.call("try_trigger", 2, Vector2i(5, 1), "on_interact")
+	var f2_use1_ok: bool = hero.chp == hero.mhp and gs.get_event_counter("b2f_healing_spring_01") == 1 and gs.get_event_state("b2f_healing_spring_01") == "default"
+
+	hero.chp = 12
+	ev_mgr.call("try_trigger", 2, Vector2i(5, 1), "on_interact")
+	var f2_use2_depleted_ok: bool = (
+		hero.chp == hero.mhp
+		and gs.get_event_counter("b2f_healing_spring_01") == 2
+		and gs.get_event_state("b2f_healing_spring_01") == "depleted"
+		and f2_spring.visible
+		and f2_spring.get_node_or_null("EventPropLight") == null
+		and not _subtree_has_emissive_mesh(f2_spring)
+	)
+
+	hero.chp = 14
+	ev_mgr.call("try_trigger", 2, Vector2i(5, 1), "on_interact")
+	var f2_use3_blocked: bool = hero.chp == 14 and gs.get_event_counter("b2f_healing_spring_01") == 2
+
+	_assert(
+		f2_init_ok and f2_use1_ok and f2_use2_depleted_ok and f2_use3_blocked,
+		"[BIOME-01/B2F] Floor 2 builds spring+medallion, heals 2x, swaps to dry GLB without light on 'depleted', and blocks 3rd use"
+	)
+
+	ev_mgr.queue_free()
+	builder.queue_free()
+	pm.queue_free()
+	gs.queue_free()
+	await process_frame
+
+
+## 122. BIOME-01 Floor 1 <-> Floor 2 <-> Floor 3 3회 왕복 0 누수 및 Floor 3(forest) 불변식 검증
+func test_biome01_floor1_floor2_floor3_roundtrip_zero_leaks_and_forest_invariants() -> void:
+	print("-- test_biome01_floor1_floor2_floor3_roundtrip_zero_leaks_and_forest_invariants --")
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+
+	builder.build_floor(MapData.FOREST_FLOOR)
+	var orphan_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var f3_children_before: int = builder.get_child_count()
+	var f3_outdoor_before: int = _count_subtree_nodes(builder.outdoor_props_root)
+	var all_passes_ok: bool = (
+		f3_children_before == 11
+		and f3_outdoor_before == 133
+		and builder.decor_props_root == null
+	)
+
+	for _k: int in range(3):
+		builder.build_floor(1)
+		if (
+			builder.event_props_root == null or builder.event_props_root.get_child_count() != 4
+			or builder.decor_props_root == null or builder.decor_props_root.get_child_count() != 3
+		):
+			all_passes_ok = false
+		builder.build_floor(2)
+		if (
+			builder.event_props_root == null or builder.event_props_root.get_child_count() != 1
+			or builder.decor_props_root == null or builder.decor_props_root.get_child_count() != 1
+		):
+			all_passes_ok = false
+		builder.build_floor(MapData.FOREST_FLOOR)
+		if (
+			builder.decor_props_root != null
+			or builder.get_node_or_null("DecorProps") != null
+			or builder.get_child_count() != 11
+			or _count_subtree_nodes(builder.outdoor_props_root) != 133
+			or builder.get_event_prop_node("f1_plaque_01") == null
+			or builder.get_event_prop_node("b1f_chest_01") != null
+		):
+			all_passes_ok = false
+
+	var orphan_after_rt: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	builder.queue_free()
+	await process_frame
+	var orphan_after_free: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+	_assert(
+		all_passes_ok and orphan_after_rt == orphan_before and orphan_after_free == orphan_before,
+		"[BIOME-01/RoundTrip] 3x Floor 1 <-> 2 <-> 3 round-trips leak 0 ObjectDB nodes and keep Forest DecorProps==null, children==11, outdoor==133 intact"
+	)
+
+
+## =========================================================
+## BIOME-01.1 자동화 테스트 스위트 (123 ~ 124)
+## =========================================================
+
+## 123. BIOME-01.1 res://assets/textures/props/pbr_2k/ 9장 2K PBR 로드(밉맵/노멀/거칠기) 및 미존재 안전 폴백 검증
+func test_biome01_1_props_pbr_2k_9_maps_load_and_fallback() -> void:
+	print("-- test_biome01_1_props_pbr_2k_9_maps_load_and_fallback --")
+	var reg: AssetRegistry = AssetRegistry.new()
+	var slots: Array[String] = ["wood", "metal", "terracotta"]
+	var loaded_sets: int = 0
+	var all_9_2k_mipmaps: bool = true
+
+	for slot: String in slots:
+		var mat: StandardMaterial3D = reg.load_pbr_material({
+			"base_path": "res://assets/textures/props/pbr_2k/%s" % slot,
+			"normal_scale": 1.0,
+			"use_triplanar": false,
+			"uv1_scale": Vector3(1.5, 1.5, 1.5),
+		})
+		if mat == null:
+			all_9_2k_mipmaps = false
+			continue
+		var set_ok: bool = (
+			mat.albedo_texture != null and mat.albedo_texture.get_size() == Vector2(2048.0, 2048.0)
+			and mat.normal_enabled and mat.normal_texture != null and mat.normal_texture.get_size() == Vector2(2048.0, 2048.0)
+			and mat.roughness_texture != null and mat.roughness_texture.get_size() == Vector2(2048.0, 2048.0)
+			and mat.roughness_texture_channel == BaseMaterial3D.TEXTURE_CHANNEL_RED
+			and is_equal_approx(mat.normal_scale, 1.0)
+			and not mat.uv1_triplanar
+			and mat.uv1_scale.is_equal_approx(Vector3(1.5, 1.5, 1.5))
+		)
+		for tex: Texture2D in [mat.albedo_texture, mat.normal_texture, mat.roughness_texture]:
+			if tex == null:
+				set_ok = false
+			else:
+				var img: Image = tex.get_image()
+				if img == null or not img.has_mipmaps():
+					set_ok = false
+		if set_ok:
+			loaded_sets += 1
+		else:
+			all_9_2k_mipmaps = false
+
+	var missing_mat: StandardMaterial3D = reg.load_pbr_material({
+		"base_path": "res://assets/textures/props/pbr_2k/__missing_prop_pbr__",
+	})
+	reg.clear_cache()
+
+	_assert(
+		loaded_sets == 3 and all_9_2k_mipmaps and missing_mat == null,
+		"[BIOME-01.1/Maps] All 3 prop 2K PBR sets (wood/metal/terracotta = 9 maps, 2048x2048, mipmaps+normal+rough RED) load cleanly and missing paths return null (%d/3)" % loaded_sets
+	)
+
+
+## 124. BIOME-01.1 EventProps/DecorProps 비파괴 2K PBR 오버라이드, 수면/내부/숲 꽃 보존, 안전 폴백 및 0 누수 검증
+func test_biome01_1_nondestructive_prop_pbr_overrides_and_zero_leaks() -> void:
+	print("-- test_biome01_1_nondestructive_prop_pbr_overrides_and_zero_leaks --")
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+
+	# 1. Floor 1: 4종 EventProps + 3종 DecorProps PBR 바인딩 + 수면 발광/어두운 상자 내부 보존 검증
+	builder.build_floor(1)
+	var f1_plaque: Node3D = builder.get_event_prop_node("b1f_plaque_01")
+	var f1_chest: Node3D = builder.get_event_prop_node("b1f_chest_01")
+	var f1_spring: Node3D = builder.get_event_prop_node("b1f_healing_spring_01")
+	var f1_lock: Node3D = builder.get_event_prop_node("b1f_locked_door_01")
+	var f1_med: Node3D = builder.get_decor_prop_node("b1f_decor_medallion_01")
+	var f1_urn1: Node3D = builder.get_decor_prop_node("b1f_decor_urns_01")
+
+	var plaque_ok: bool = _check_prop_pbr_node(f1_plaque, 3, 0, true)
+	var chest_closed_ok: bool = _check_prop_pbr_node(f1_chest, 3, 1, true) # wood + iron + bronze overridden, wood_dark preserved
+	var spring_active_ok: bool = _check_prop_pbr_node(f1_spring, 3, 1, true) and _subtree_has_emissive_mesh(f1_spring) # stone*3 overridden, water emissive preserved
+	var lock_ok: bool = _check_prop_pbr_node(f1_lock, 3, 0, true)
+	var med_ok: bool = _check_prop_pbr_node(f1_med, 4, 0, true)
+	var urn_ok: bool = _check_prop_pbr_node(f1_urn1, 4, 0, true)
+
+	# 상자 열린 상태 전환 직후에도 event_chest_open.glb에 동일 비파괴 PBR 적용 검증
+	builder.set_event_prop_state("b1f_chest_01", "opened")
+	var chest_open_ok: bool = _check_prop_pbr_node(f1_chest, 3, 1, true)
+
+	_assert(
+		plaque_ok and chest_closed_ok and chest_open_ok and spring_active_ok and lock_ok and med_ok and urn_ok,
+		"[BIOME-01.1/B1F] Floor 1 EventProps (plaque/chest closed+open/spring/lock) & DecorProps (medallion/urns) apply non-destructive 2K PBR while preserving water emission, chest cavity, and source GLBs"
+	)
+
+	# 2. Floor 2: 회복 샘 활성->고갈 전환 및 동쪽 벽면 문장 릴리프 PBR 검증
+	builder.build_floor(2)
+	var f2_spring: Node3D = builder.get_event_prop_node("b2f_healing_spring_01")
+	var f2_med: Node3D = builder.get_decor_prop_node("b2f_decor_medallion_01")
+	var f2_active_ok: bool = _check_prop_pbr_node(f2_spring, 3, 1, true) and _subtree_has_emissive_mesh(f2_spring)
+	var f2_med_ok: bool = _check_prop_pbr_node(f2_med, 4, 0, true)
+	builder.set_event_prop_state("b2f_healing_spring_01", "depleted")
+	var f2_dry_ok: bool = _check_prop_pbr_node(f2_spring, 3, 0, true) and not _subtree_has_emissive_mesh(f2_spring)
+	_assert(
+		f2_active_ok and f2_dry_ok and f2_med_ok,
+		"[BIOME-01.1/B2F] Floor 2 active/dry spring and east_wall medallion receive non-destructive 2K PBR across state swaps"
+	)
+
+	# 3. Floor 3 (forest): 자체 텍스처 보유 event_flower.glb 서페이스 무덮어쓰기(0 overrides) 검증
+	builder.build_floor(MapData.FOREST_FLOOR)
+	var f3_flower: Node3D = builder.get_event_prop_node("f1_plaque_01")
+	var f3_flower_untouched: bool = _check_prop_pbr_node(f3_flower, 0, 3, false)
+
+	# 4. 미존재 석재 PBR 경로 폴백 검증 (크래시 없이 원본 석재 재질 유지)
+	var missing_trim_cfg: BiomeConfig = BiomeConfig.get_modular_config("dungeon")
+	missing_trim_cfg.pbr_trim_base_path = "res://assets/textures/dungeon/pbr_2k/__nonexistent_trim__"
+	builder.set_biome_modular_override("dungeon", missing_trim_cfg)
+	builder.build_floor(1)
+	var fallback_plaque: Node3D = builder.get_event_prop_node("b1f_plaque_01")
+	var fallback_plaque_ok: bool = _check_prop_pbr_node(fallback_plaque, 0, 3, false)
+	builder.clear_biome_modular_overrides()
+
+	_assert(
+		f3_flower_untouched and fallback_plaque_ok,
+		"[BIOME-01.1/Safety] Forest event_flower.glb (3 surfaces) stays untouched and missing PBR base path falls back cleanly to original GLB materials"
+	)
+
+	# 5. Floor 1 <-> 2 <-> 3 3회 왕복 0 누수 및 clear_dungeon() 시 _prop_pbr_cache 정리 검증
+	builder.build_floor(MapData.FOREST_FLOOR)
+	var orphan_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	for _k: int in range(3):
+		builder.build_floor(1)
+		builder.build_floor(2)
+		builder.build_floor(MapData.FOREST_FLOOR)
+	var orphan_after_rt: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	builder.clear_dungeon()
+	var cache_cleared: bool = (builder.get("_prop_pbr_cache") as Dictionary).is_empty()
+	builder.queue_free()
+	await process_frame
+	var orphan_after_free: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+	_assert(
+		cache_cleared and orphan_after_rt == orphan_before and orphan_after_free == orphan_before,
+		"[BIOME-01.1/Cleanup] 3x Floor 1 <-> 2 <-> 3 round-trips leak 0 ObjectDB nodes and clear_dungeon() clears _prop_pbr_cache"
+	)
+
+
+func _check_prop_pbr_node(
+	holder: Node,
+	expected_overridden: int,
+	expected_unoverridden: int,
+	verify_source_untextured: bool
+) -> bool:
+	if holder == null:
+		return false
+	var overridden_cnt: int = 0
+	var unoverridden_cnt: int = 0
+	var stack: Array = [holder]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back() as Node
+		if cur is MeshInstance3D:
+			var mi: MeshInstance3D = cur as MeshInstance3D
+			if mi.mesh != null:
+				for s: int in range(mi.mesh.get_surface_count()):
+					var ov: Material = mi.get_surface_override_material(s)
+					var orig: BaseMaterial3D = mi.mesh.surface_get_material(s) as BaseMaterial3D
+					if ov != null:
+						var sm: StandardMaterial3D = ov as StandardMaterial3D
+						if sm == null or sm.albedo_texture == null or sm.normal_texture == null or sm.roughness_texture == null:
+							return false
+						if not sm.normal_enabled or not is_equal_approx(sm.normal_scale, 1.0):
+							return false
+						if (
+							sm.albedo_color.r < 0.849 or sm.albedo_color.r > 1.051
+							or sm.albedo_color.g < 0.849 or sm.albedo_color.g > 1.051
+							or sm.albedo_color.b < 0.849 or sm.albedo_color.b > 1.051
+						):
+							return false
+						if verify_source_untextured and orig != null and orig.albedo_texture != null:
+							return false
+						overridden_cnt += 1
+					else:
+						unoverridden_cnt += 1
+		for ch: Node in cur.get_children():
+			stack.append(ch)
+	return overridden_cnt == expected_overridden and unoverridden_cnt == expected_unoverridden
+
+
+func _measure_subtree_height_y(node: Node) -> float:
+	if node == null:
+		return 0.0
+	var has_b: bool = false
+	var merged: AABB = AABB()
+	var stack: Array = [[node, Transform3D.IDENTITY]]
+	while not stack.is_empty():
+		var item: Array = stack.pop_back() as Array
+		var cur: Node = item[0] as Node
+		var pxf: Transform3D = item[1] as Transform3D
+		var cxf: Transform3D = pxf * (cur as Node3D).transform if cur is Node3D and cur != node else pxf
+		if cur is MeshInstance3D:
+			var mi: MeshInstance3D = cur as MeshInstance3D
+			if mi.mesh != null:
+				var box: AABB = cxf * mi.mesh.get_aabb()
+				if not has_b:
+					merged = box
+					has_b = true
+				else:
+					merged = merged.merge(box)
+		for ch: Node in cur.get_children():
+			stack.append([ch, cxf])
+	return merged.size.y if has_b else 0.0
 
 
 func _get_mmi_surface_material(mmi: MultiMeshInstance3D, surface_idx: int) -> Material:

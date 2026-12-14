@@ -99,8 +99,74 @@ const FLOORS: Dictionary = {
 				"type": "message",
 				"trigger": "on_interact",
 				"once": false,
+				"prop_scene": "res://assets/models/dungeon/event_plaque_stone.glb",
+				"prop_offset": Vector3(0.0, 0.0, -0.62),
+				"prop_rotation_degrees": Vector3(0.0, 180.0, 0.0),
 				"data": {
 					"text": "EVENT_CRYPT_B1F_PLAQUE",
+				},
+			},
+			Vector2i(1, 3): {
+				"id": "b1f_chest_01",
+				"type": "chest",
+				"trigger": "on_interact",
+				"once": false,
+				"state_scenes": {
+					"default": {
+						"prop_scene": "res://assets/models/dungeon/event_chest_closed.glb",
+						"prop_offset": Vector3(0.0, 0.0, 0.0),
+						"prop_rotation_degrees": Vector3(0.0, 0.0, 0.0),
+					},
+					"opened": {
+						"prop_scene": "res://assets/models/dungeon/event_chest_open.glb",
+						"prop_offset": Vector3(0.0, 0.0, 0.0),
+						"prop_rotation_degrees": Vector3(0.0, 0.0, 0.0),
+					},
+				},
+				"data": {
+					"gold": 50,
+					"items": [
+						{"item_id": "item_rusty_key", "quantity": 1, "identified": true},
+					],
+				},
+			},
+			Vector2i(3, 3): {
+				"id": "b1f_healing_spring_01",
+				"type": "healing_spring",
+				"trigger": "on_interact",
+				"once": false,
+				"state_scenes": {
+					"default": {
+						"prop_scene": "res://assets/models/dungeon/event_spring_basin.glb",
+						"prop_offset": Vector3(0.0, 0.0, 0.0),
+						"prop_light_color": Color(0.24, 0.84, 0.90, 1.0),
+						"prop_light_energy": 0.75,
+						"prop_light_range": 3.4,
+					},
+				},
+				"data": {
+					"heal_mode": "alive_full",
+					"max_uses": 0,
+				},
+			},
+			Vector2i(12, 5): {
+				"id": "b1f_locked_door_01",
+				"type": "locked_door",
+				"trigger": "on_interact",
+				"once": false,
+				"conditions": {
+					"required_item_id": "item_rusty_key",
+				},
+				"state_scenes": {
+					"default": {
+						"prop_scene": "res://assets/models/dungeon/event_lock_seal.glb",
+						"prop_offset": Vector3(0.0, 0.75, 0.0),
+						"prop_rotation_degrees": Vector3(0.0, 90.0, 0.0),
+					},
+					"unlocked": "",
+				},
+				"data": {
+					"consume_key": false,
 				},
 			},
 			Vector2i(5, 1): {
@@ -125,6 +191,29 @@ const FLOORS: Dictionary = {
 				},
 			},
 		},
+		"decor_props": [
+			{
+				"id": "b1f_decor_medallion_01",
+				"pos": Vector2i(2, 1),
+				"anchor": "north_wall",
+				"prop_scene": "res://assets/models/dungeon/decor_wall_medallion.glb",
+				"prop_offset": Vector3(0.0, 1.35, 0.0),
+			},
+			{
+				"id": "b1f_decor_urns_01",
+				"pos": Vector2i(1, 1),
+				"anchor": "nw_corner",
+				"prop_scene": "res://assets/models/dungeon/decor_urn_cluster.glb",
+				"prop_offset": Vector3.ZERO,
+			},
+			{
+				"id": "b1f_decor_urns_02",
+				"pos": Vector2i(5, 1),
+				"anchor": "ne_corner",
+				"prop_scene": "res://assets/models/dungeon/decor_urn_cluster.glb",
+				"prop_offset": Vector3.ZERO,
+			},
+		],
 		"surface_tags": {
 			Vector2i(6, 3): "water",
 			Vector2i(7, 3): "water",
@@ -165,6 +254,30 @@ const FLOORS: Dictionary = {
 			[1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], # 19
 		],
 		"events": {
+			Vector2i(5, 1): {
+				"id": "b2f_healing_spring_01",
+				"type": "healing_spring",
+				"trigger": "on_interact",
+				"once": false,
+				"state_scenes": {
+					"default": {
+						"prop_scene": "res://assets/models/dungeon/event_spring_basin.glb",
+						"prop_offset": Vector3(0.0, 0.0, 0.0),
+						"prop_light_color": Color(0.24, 0.84, 0.90, 1.0),
+						"prop_light_energy": 0.75,
+						"prop_light_range": 3.4,
+					},
+					"depleted": {
+						"prop_scene": "res://assets/models/dungeon/event_spring_dry.glb",
+						"prop_offset": Vector3(0.0, 0.0, 0.0),
+						"prop_light_energy": 0.0,
+					},
+				},
+				"data": {
+					"heal_mode": "hp_only",
+					"max_uses": 2,
+				},
+			},
 			Vector2i(5, 3): {
 				"id": "b2f_stairs_up_01",
 				"type": "stairs",
@@ -185,6 +298,15 @@ const FLOORS: Dictionary = {
 				"data": {},
 			},
 		},
+		"decor_props": [
+			{
+				"id": "b2f_decor_medallion_01",
+				"pos": Vector2i(5, 2),
+				"anchor": "east_wall",
+				"prop_scene": "res://assets/models/dungeon/decor_wall_medallion.glb",
+				"prop_offset": Vector3(0.0, 1.35, 0.0),
+			},
+		],
 	},
 	3: {
 		"dungeon_id": "emerald_forest",

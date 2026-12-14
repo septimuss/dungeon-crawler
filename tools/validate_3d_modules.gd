@@ -1,11 +1,11 @@
 extends SceneTree
 
-## SPEC-20 / SPEC-21 / SPEC-22 / SPEC-25 / SPEC-27 헤드리스 3D 모듈(.glb) 다중 바이옴 규격 검수 러너.
+## SPEC-20 / SPEC-21 / SPEC-22 / SPEC-25 / SPEC-27 / BIOME-01 헤드리스 3D 모듈(.glb) 다중 바이옴 규격 검수 러너.
 ## 실행:
 ##   godot --headless --path . --script res://tools/validate_3d_modules.gd
 ##   godot --headless --path . --script res://tools/validate_3d_modules.gd -- --biome dungeon
 ## - 기본 바이옴은 "forest"이며 res://assets/models/<biome>/ 하위 폴더 또는 .glb가 없으면 SKIP 메시지와 함께 exit code 0 종료.
-## - 파일명 접두사별(bank*, tree*, corner*, canopy*, prop*, vault*, event*) Model Contract +
+## - 파일명 접두사별(bank*, tree*, corner*, canopy*, prop*, vault*, event*, decor*) Model Contract +
 ##   모든 서페이스의 UV(ARRAY_TEX_UV) 및 재질 슬롯(surface_get_material != null)을 엄격 검증한다.
 
 const DEFAULT_BIOME: String = "forest"
@@ -36,6 +36,8 @@ const VAULT_MIN_SIZE_Z: float = 0.05
 const VAULT_MAX_SIZE_Z: float = 0.60
 const EVENT_MAX_SIZE_XZ: float = 1.2
 const EVENT_MAX_SIZE_Y: float = 2.2
+const DECOR_MAX_SIZE_XZ: float = 1.2
+const DECOR_MAX_SIZE_Y: float = 2.2
 
 
 func _initialize() -> void:
@@ -120,6 +122,8 @@ func _validate_module(path: String, registry: AssetRegistry) -> Array[String]:
 
 	if file_name.begins_with("event"):
 		return _validate_event_scene(path, registry)
+	if file_name.begins_with("decor"):
+		return _validate_decor_module(path, registry)
 	if file_name.begins_with("corner"):
 		return _validate_corner_module(path, registry)
 	if file_name.begins_with("canopy"):
@@ -439,6 +443,66 @@ func _validate_event_scene(path: String, registry: AssetRegistry) -> Array[Strin
 	if errors.is_empty():
 		print(
 			"[OK] %s [event] | meshes=%d surfs=%d tris=%d | size=(%.4f, %.4f, %.4f) min_y=%.4f | uv+mat=OK"
+			% [path, mesh_count, total_surfs, total_tris, merged_box.size.x, merged_box.size.y, merged_box.size.z, merged_box.position.y]
+		)
+	return errors
+
+
+func _validate_decor_module(path: String, registry: AssetRegistry) -> Array[String]:
+	var errors: Array[String] = []
+	var scene: PackedScene = registry.load_prop_scene(path)
+	if scene == null:
+		errors.append("%s: decor scene failed AssetRegistry.load_prop_scene()" % path)
+		return errors
+
+	var root_node: Node = scene.instantiate()
+	if root_node == null:
+		errors.append("%s: decor PackedScene failed to instantiate" % path)
+		return errors
+
+	var mesh_count: int = 0
+	var total_surfs: int = 0
+	var total_tris: int = 0
+	var has_bounds: bool = false
+	var merged_box: AABB = AABB()
+	var stack: Array = [[root_node, Transform3D.IDENTITY]]
+	while not stack.is_empty():
+		var item: Array = stack.pop_back() as Array
+		var node: Node = item[0] as Node
+		var parent_xf: Transform3D = item[1] as Transform3D
+		var cur_xf: Transform3D = parent_xf * (node as Node3D).transform if node is Node3D else parent_xf
+		if node is MeshInstance3D:
+			var mi: MeshInstance3D = node as MeshInstance3D
+			if mi.mesh != null:
+				mesh_count += 1
+				total_surfs += mi.mesh.get_surface_count()
+				total_tris += mi.mesh.get_faces().size() / 3
+				errors.append_array(_validate_mesh_uv_and_materials(path, mi.mesh))
+				var inst_aabb: AABB = cur_xf * mi.mesh.get_aabb()
+				if not has_bounds:
+					merged_box = inst_aabb
+					has_bounds = true
+				else:
+					merged_box = merged_box.merge(inst_aabb)
+		for child: Node in node.get_children():
+			stack.append([child, cur_xf])
+
+	root_node.free()
+
+	if mesh_count < 1:
+		errors.append("%s: decor scene must contain at least 1 MeshInstance3D with a mesh" % path)
+		return errors
+
+	if merged_box.size.x > DECOR_MAX_SIZE_XZ:
+		errors.append("%s: decor box.size.x=%.4fm exceeds %.2fm" % [path, merged_box.size.x, DECOR_MAX_SIZE_XZ])
+	if merged_box.size.z > DECOR_MAX_SIZE_XZ:
+		errors.append("%s: decor box.size.z=%.4fm exceeds %.2fm" % [path, merged_box.size.z, DECOR_MAX_SIZE_XZ])
+	if merged_box.size.y > DECOR_MAX_SIZE_Y:
+		errors.append("%s: decor box.size.y=%.4fm exceeds %.2fm" % [path, merged_box.size.y, DECOR_MAX_SIZE_Y])
+
+	if errors.is_empty():
+		print(
+			"[OK] %s [decor] | meshes=%d surfs=%d tris=%d | size=(%.4f, %.4f, %.4f) min_y=%.4f | uv+mat=OK"
 			% [path, mesh_count, total_surfs, total_tris, merged_box.size.x, merged_box.size.y, merged_box.size.z, merged_box.position.y]
 		)
 	return errors

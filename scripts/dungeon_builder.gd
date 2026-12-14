@@ -13,6 +13,36 @@ const STAIRS_DOWN_COLOR: Color = Color(0.24, 0.54, 0.72)
 const STAIRS_UP_COLOR: Color = Color(0.76, 0.62, 0.26)
 const EVENT_MARKER_COLOR: Color = Color(0.26, 0.64, 0.40)
 
+const PROP_PBR_WOOD_PATH: String = "res://assets/textures/props/pbr_2k/wood"
+const PROP_PBR_METAL_PATH: String = "res://assets/textures/props/pbr_2k/metal"
+const PROP_PBR_TERRACOTTA_PATH: String = "res://assets/textures/props/pbr_2k/terracotta"
+const PROP_PBR_DEFAULT_STONE_PATH: String = "res://assets/textures/dungeon/pbr_2k/trim"
+const PROP_PBR_SKIP_KEYWORDS: Array[String] = [
+	"water",
+	"glow",
+	"emissive",
+	"interior",
+	"cavity",
+	"shadow",
+	"wood_dark",
+]
+const PROP_PBR_WOOD_KEYWORDS: Array[String] = ["wood", "plank", "oak", "timber"]
+const PROP_PBR_METAL_KEYWORDS: Array[String] = ["iron", "metal", "bronze", "brass", "lock", "band", "chain", "steel"]
+const PROP_PBR_TERRACOTTA_KEYWORDS: Array[String] = ["clay", "terracotta", "ceramic", "pottery", "urn"]
+const PROP_PBR_STONE_KEYWORDS: Array[String] = [
+	"stone",
+	"rock",
+	"plaque",
+	"tablet",
+	"basin",
+	"medallion",
+	"relief",
+	"carved",
+	"marble",
+	"trim",
+	"dry",
+]
+
 const GENERATED_NODE_NAMES: Array[String] = [
 	"FloorMesh",
 	"SwampFloorMesh",
@@ -62,6 +92,8 @@ var _modular_vault_rib_mesh_overrides: Array[Mesh] = []
 var _event_prop_nodes: Dictionary = {}
 var _event_prop_meta: Dictionary = {}
 var _decor_prop_nodes: Dictionary = {}
+var _prop_pbr_cache: Dictionary = {}
+var _current_biome_trim_pbr_path: String = ""
 var _local_asset_registry: AssetRegistry = null
 
 var floor_mesh_instance: MeshInstance3D
@@ -89,6 +121,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_prop_pbr_cache.clear()
 	if _local_asset_registry != null:
 		_local_asset_registry.clear_cache()
 
@@ -255,6 +288,7 @@ func build_floor(floor_id: int) -> void:
 	_clear_existing_meshes()
 
 	var modular_cfg: BiomeConfig = _resolve_modular_edge_config(resolved_biome_id, biome)
+	_current_biome_trim_pbr_path = modular_cfg.pbr_trim_base_path.strip_edges()
 	var use_modular_edges: bool = modular_cfg.use_modular_edges
 	var modular_wall_meshes: Array[Mesh] = []
 	var modular_tree_meshes: Array[Mesh] = []
@@ -564,6 +598,7 @@ func _clear_existing_meshes() -> void:
 	_event_prop_nodes.clear()
 	_event_prop_meta.clear()
 	_decor_prop_nodes.clear()
+	_prop_pbr_cache.clear()
 
 
 func _resolve_modular_edge_config(biome_id: String, biome: Dictionary) -> BiomeConfig:
@@ -1256,6 +1291,7 @@ func _build_decor_props(floor_id: int) -> void:
 		if packed != null:
 			var inst: Node = packed.instantiate()
 			if inst != null:
+				_apply_prop_pbr_overrides(inst)
 				holder.add_child(inst)
 			var light_energy: float = float(entry.get("prop_light_energy", 0.0))
 			if light_energy > 0.0:
@@ -1297,6 +1333,7 @@ func _populate_event_prop_holder(holder: Node3D, entry: Dictionary, packed: Pack
 	if packed != null:
 		var inst: Node = packed.instantiate()
 		if inst != null:
+			_apply_prop_pbr_overrides(inst)
 			holder.add_child(inst)
 		var has_light_spec: bool = entry.has("prop_light_energy") or entry.has("prop_light_color")
 		var light_energy: float = float(entry.get("prop_light_energy", 0.65 if has_light_spec else 0.0))
@@ -1313,6 +1350,156 @@ func _populate_event_prop_holder(holder: Node3D, entry: Dictionary, packed: Pack
 			holder.add_child(glow_light)
 	else:
 		_build_glow_flower_fallback(holder, entry)
+
+
+## BIOME-01.1: EventProps / DecorProps 인스턴스화 직후 단색(albedo_texture == null) 서페이스에
+## 재질명 키워드 기반 2K PBR 오버라이드를 비파괴(set_surface_override_material)로 적용한다.
+func _apply_prop_pbr_overrides(root_node: Node) -> void:
+	if root_node == null:
+		return
+	var stack: Array[Node] = [root_node]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D:
+			var mi: MeshInstance3D = cur as MeshInstance3D
+			var mesh: Mesh = mi.mesh
+			if mesh != null:
+				for s: int in range(mesh.get_surface_count()):
+					var orig_raw: Material = mesh.surface_get_material(s)
+					if not (orig_raw is BaseMaterial3D):
+						continue
+					var orig_mat: BaseMaterial3D = orig_raw as BaseMaterial3D
+					# 자체 임베디드 텍스처(예: forest/event_flower.glb) 또는 발광 재질(수면 등)은 보존
+					if orig_mat.albedo_texture != null or orig_mat.emission_enabled:
+						continue
+					var spec: Dictionary = _resolve_prop_pbr_spec(orig_mat.resource_name)
+					if spec.is_empty():
+						continue
+					var tint: Color = _compute_prop_tint_color(orig_mat.albedo_color)
+					var pbr_mat: StandardMaterial3D = _get_or_create_prop_pbr_material(
+						String(spec["base_path"]),
+						float(spec["metallic"]),
+						spec["uv_scale"] as Vector3,
+						tint
+					)
+					if pbr_mat != null:
+						mi.set_surface_override_material(s, pbr_mat)
+		for ch: Node in cur.get_children():
+			stack.append(ch)
+
+
+func _resolve_prop_pbr_spec(raw_material_name: String) -> Dictionary:
+	var mat_name: String = raw_material_name.strip_edges().to_lower()
+	if mat_name.is_empty():
+		return {}
+	if _contains_any_keyword(mat_name, PROP_PBR_SKIP_KEYWORDS):
+		return {}
+	if _contains_any_keyword(mat_name, PROP_PBR_WOOD_KEYWORDS):
+		return {
+			"base_path": PROP_PBR_WOOD_PATH,
+			"metallic": 0.0,
+			"uv_scale": Vector3(1.5, 1.5, 1.5),
+		}
+	if _contains_any_keyword(mat_name, PROP_PBR_METAL_KEYWORDS):
+		return {
+			"base_path": PROP_PBR_METAL_PATH,
+			"metallic": 0.45,
+			"uv_scale": Vector3(1.5, 1.5, 1.5),
+		}
+	if _contains_any_keyword(mat_name, PROP_PBR_TERRACOTTA_KEYWORDS):
+		return {
+			"base_path": PROP_PBR_TERRACOTTA_PATH,
+			"metallic": 0.0,
+			"uv_scale": Vector3(1.5, 1.5, 1.5),
+		}
+	if _contains_any_keyword(mat_name, PROP_PBR_STONE_KEYWORDS):
+		var stone_path: String = (
+			_current_biome_trim_pbr_path
+			if not _current_biome_trim_pbr_path.is_empty()
+			else PROP_PBR_DEFAULT_STONE_PATH
+		)
+		return {
+			"base_path": stone_path,
+			"metallic": 0.0,
+			"uv_scale": Vector3(1.2, 1.2, 1.2),
+		}
+	return {}
+
+
+static func _contains_any_keyword(text: String, keywords: Array[String]) -> bool:
+	for kw: String in keywords:
+		if text.contains(kw):
+			return true
+	return false
+
+
+static func _compute_prop_tint_color(orig_color: Color) -> Color:
+	var luma: float = orig_color.r * 0.2126 + orig_color.g * 0.7152 + orig_color.b * 0.0722
+	var brightness: float = clampf(0.95 + (luma - 0.64) * 0.75, 0.85, 1.05)
+	var max_c: float = maxf(maxf(orig_color.r, orig_color.g), maxf(orig_color.b, 0.001))
+	var nr: float = orig_color.r / max_c
+	var ng: float = orig_color.g / max_c
+	var nb: float = orig_color.b / max_c
+	var avg_c: float = maxf((nr + ng + nb) / 3.0, 0.001)
+	var rf: float = clampf(brightness * lerpf(1.0, nr / avg_c, 0.25), 0.85, 1.05)
+	var gf: float = clampf(brightness * lerpf(1.0, ng / avg_c, 0.25), 0.85, 1.05)
+	var bf: float = clampf(brightness * lerpf(1.0, nb / avg_c, 0.25), 0.85, 1.05)
+	return Color(rf, gf, bf, 1.0)
+
+
+func _get_or_create_prop_pbr_material(
+	base_path: String,
+	metallic_val: float,
+	uv_scale: Vector3,
+	tint_color: Color
+) -> StandardMaterial3D:
+	if base_path.is_empty():
+		return null
+	var cache_key: String = "%s|m=%.2f|uv=%.2f,%.2f,%.2f|c=%.2f,%.2f,%.2f|px=%d" % [
+		base_path,
+		metallic_val,
+		uv_scale.x,
+		uv_scale.y,
+		uv_scale.z,
+		tint_color.r,
+		tint_color.g,
+		tint_color.b,
+		1 if use_pixel_filter else 0,
+	]
+	if _prop_pbr_cache.has(cache_key):
+		var cached: Variant = _prop_pbr_cache[cache_key]
+		return cached as StandardMaterial3D if cached is StandardMaterial3D else null
+
+	var base_mat: StandardMaterial3D = _get_asset_registry().load_pbr_material({
+		"base_path": base_path,
+		"normal_scale": 1.0,
+		"use_triplanar": false,
+		"uv1_scale": uv_scale,
+		"cull_mode": BaseMaterial3D.CULL_BACK,
+	})
+	if base_mat == null:
+		_prop_pbr_cache[cache_key] = null
+		return null
+
+	var mat: StandardMaterial3D = base_mat.duplicate() as StandardMaterial3D
+	if mat == null:
+		return null
+	mat.albedo_color = tint_color
+	mat.roughness = 1.0
+	mat.metallic = metallic_val
+	if mat.normal_texture != null:
+		mat.normal_enabled = true
+		mat.normal_scale = 1.0
+	mat.uv1_triplanar = false
+	mat.uv1_world_triplanar = false
+	mat.uv1_scale = uv_scale
+	mat.cull_mode = BaseMaterial3D.CULL_BACK
+	mat.texture_filter = (
+		BaseMaterial3D.TEXTURE_FILTER_NEAREST if use_pixel_filter
+		else BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	)
+	_prop_pbr_cache[cache_key] = mat
+	return mat
 
 
 func _build_glow_flower_fallback(holder: Node3D, ev: Dictionary) -> void:

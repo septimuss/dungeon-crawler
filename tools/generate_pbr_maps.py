@@ -54,6 +54,21 @@ SLOT_PRESETS: dict[str, dict[str, float]] = {
         "rough_min": 0.80,
         "rough_max": 0.96,
     },
+    "wood": {
+        "normal_strength": 3.2,
+        "rough_min": 0.68,
+        "rough_max": 0.88,
+    },
+    "metal": {
+        "normal_strength": 3.6,
+        "rough_min": 0.34,
+        "rough_max": 0.62,
+    },
+    "terracotta": {
+        "normal_strength": 2.6,
+        "rough_min": 0.72,
+        "rough_max": 0.90,
+    },
 }
 
 DEFAULT_PRESET: dict[str, float] = {
