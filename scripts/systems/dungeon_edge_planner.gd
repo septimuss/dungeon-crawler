@@ -41,12 +41,14 @@ static func generate(
 ) -> Dictionary:
 	var ground: Array[Vector2i] = []
 	var edges: Array[Dictionary] = []
+	var grate_walls: Array[Dictionary] = []
 	var trees: Array[Dictionary] = []
 	var outer_corners: Array[Dictionary] = []
 	var edge_props: Array[Dictionary] = []
 	var vault_ribs: Array[Dictionary] = []
 	var counts: Dictionary = {}
 	var edge_lookup: Dictionary = {}
+	var wall_overrides: Dictionary = MapData.get_floor_wall_overrides(floor_id)
 
 	# 1. 예약 칸 수집 (호출자 전달 reserved_cells + MapData extra_reserved_cells + 층 이벤트 좌표)
 	var reserved_set: Dictionary = {}
@@ -157,7 +159,9 @@ static func generate(
 					floori(float(p.y) / float(safe_region))
 				)
 				var edge_key: Vector3i = Vector3i(p.x, p.y, i)
-				var wall_variant: int = seed_for(floor_id, p, i, 17) % safe_wall_variants
+				var wall_override_kind: String = String(wall_overrides.get(edge_key, "")).strip_edges().to_lower()
+				var is_grate_wall: bool = (wall_override_kind == "grate")
+				var wall_variant: int = 0 if is_grate_wall else (seed_for(floor_id, p, i, 17) % safe_wall_variants)
 
 				# 내각 모서리 판별: 통로에서 벽을 바라볼 때 좌/우 인접 칸이 벽인지 기록
 				var left_d: Vector2i = MapData.DIR_VECTORS[(i + 3) % 4]
@@ -176,11 +180,15 @@ static func generate(
 					"inner_corner_left": inner_corner_left,
 					"inner_corner_right": inner_corner_right,
 				}
-				edges.append(edge)
+				if is_grate_wall:
+					edge["wall_override"] = "grate"
+					grate_walls.append(edge)
+				else:
+					edges.append(edge)
 				edge_lookup[edge_key] = true
 				counts[wall] = int(counts.get(wall, 0)) + 1
 
-				if not excluded_for_tree:
+				if not excluded_for_tree and not is_grate_wall:
 					# 벽면 프롭 부착점 (바닥 프롭: Y=0, 통로 돌출 0.10~0.25m / 벽걸이 프롭: Y=edge_prop_height_offset, 벽면 밀착 Z=-0.06m)
 					if clamped_prop_density > 0 and (seed_for(floor_id, p, i, 211) % 100 < clamped_prop_density):
 						var rx_norm: float = float(seed_for(floor_id, p, i, 223) % 10001) / 10000.0
@@ -284,6 +292,7 @@ static func generate(
 	return {
 		"ground": ground,
 		"edges": edges,
+		"grate_walls": grate_walls,
 		"trees": trees,
 		"outer_corners": outer_corners,
 		"edge_props": edge_props,

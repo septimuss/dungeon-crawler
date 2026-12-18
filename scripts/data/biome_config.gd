@@ -13,6 +13,9 @@ extends Resource
 @export var enable_procedural_canopy: bool = false
 @export var enable_modular_edge_props: bool = true
 @export var indoor_ceiling_height: float = 2.2
+@export var enable_arched_ceiling: bool = false
+@export var arched_ceiling_spring_y: float = 1.90
+@export_range(4, 32) var arched_ceiling_segments: int = 16
 @export var enable_modular_vault_ribs: bool = false
 @export var modular_vault_rib_paths: PackedStringArray = PackedStringArray()
 @export_range(1, 8) var vault_rib_stride: int = 2
@@ -22,7 +25,13 @@ extends Resource
 @export var lantern_light_range: float = 3.2
 @export_range(1, 8) var lantern_light_stride: int = 2
 @export_range(0, 64) var lantern_light_max_count: int = 24
+@export var lantern_light_height: float = 1.44
+@export var lantern_light_corridor_inset: float = 0.32
+@export var lantern_light_entrance_energy: float = 0.0
+@export var lantern_light_entrance_range: float = 4.2
+@export var fog_depth_curve: float = 1.0
 @export var modular_wall_paths: PackedStringArray = PackedStringArray()
+@export var modular_grate_wall_path: String = ""
 @export var modular_tree_paths: PackedStringArray = PackedStringArray()
 @export_range(0, 100) var modular_tree_density_pct: int = 52
 @export var modular_tree_min_spacing: float = 1.2
@@ -52,6 +61,8 @@ extends Resource
 @export var pbr_wall_use_triplanar: bool = true
 @export var pbr_ceiling_base_path: String = ""
 @export var pbr_trim_base_path: String = ""
+@export var pbr_grate_base_path: String = ""
+@export var pbr_sand_base_path: String = ""
 @export var pbr_tree_bark_base_path: String = ""
 @export var pbr_normal_scale: float = 0.80
 @export var pbr_wall_rock_scale: float = 1.8
@@ -276,6 +287,95 @@ const BIOMES: Dictionary = {
 		"pbr_rock_triplanar_sharpness": 4.0,
 		"pbr_bark_uv_scale": Vector2(1.0, 2.2),
 	},
+	"dungeon_arena": {
+		"id": "dungeon_arena",
+		"display_name": "Arena_GPT",
+		"is_outdoor": false,
+		"texture_dir": "res://assets/textures/dungeon_arena",
+		"wall_height_scale": 1.0,
+		"textures": {
+			"floor": ["res://assets/textures/dungeon_arena/pbr_2k/floor_diff.jpg"],
+			"wall": ["res://assets/textures/dungeon_arena/pbr_2k/rock_diff.jpg"],
+			"ceiling": ["res://assets/textures/dungeon_arena/pbr_2k/ceiling_diff.jpg"],
+			"door": ["res://assets/textures/door.png"],
+		},
+		"fallback_colors": {
+			"floor": Color(0.54, 0.49, 0.45, 1.0),
+			"wall": Color(0.52, 0.47, 0.43, 1.0),
+			"ceiling": Color(0.39, 0.36, 0.37, 1.0),
+			"door": Color(0.32, 0.22, 0.14, 1.0),
+		},
+		"background_color": Color("#4A485B"),
+		"ambient_light_color": Color("#969FC5"),
+		"ambient_light_energy": 0.48,
+		"ambient_sky_contribution": 0.0,
+		"fog_enabled": true,
+		"fog_color": Color("#726F89"),
+		"fog_light_energy": 0.62,
+		"fog_density": 1.0,
+		"fog_depth_begin": 3.5,
+		"fog_depth_end": 16.0,
+		"fog_depth_curve": 1.25,
+		"fog_sky_affect": 1.0,
+		"sun_enabled": false,
+		"sun_energy": 0.0,
+		"sun_shadow_enabled": false,
+		"torch_enabled": false,
+		"torch_energy": 0.0,
+		"use_modular_edges": true,
+		"edge_region_size": 5,
+		"enable_modular_walls": true,
+		"enable_modular_corners": true,
+		"enable_modular_trees": false,
+		"enable_procedural_tree_fallback": false,
+		"enable_procedural_canopy": false,
+		"enable_modular_edge_props": false,
+		"indoor_ceiling_height": 2.56,
+		"enable_arched_ceiling": true,
+		"arched_ceiling_spring_y": 1.90,
+		"arched_ceiling_segments": 16,
+		"enable_modular_vault_ribs": true,
+		"modular_vault_rib_paths": [
+			"res://assets/models/dungeon_arena/vault_rib.glb",
+		],
+		"vault_rib_stride": 2,
+		"lantern_lights_enabled": true,
+		"lantern_light_color": Color("#FFAE60"),
+		"lantern_light_energy": 2.15,
+		"lantern_light_range": 3.8,
+		"lantern_light_stride": 2,
+		"lantern_light_max_count": 24,
+		"lantern_light_height": 1.68,
+		"lantern_light_corridor_inset": 0.32,
+		"lantern_light_entrance_energy": 2.65,
+		"lantern_light_entrance_range": 4.2,
+		"modular_wall_paths": [
+			"res://assets/models/dungeon_arena/bank_a.glb",
+			"res://assets/models/dungeon_arena/bank_b.glb",
+			"res://assets/models/dungeon_arena/bank_c.glb",
+		],
+		"modular_grate_wall_path": "res://assets/models/dungeon_arena/bank_grate.glb",
+		"modular_outer_corner_paths": [
+			"res://assets/models/dungeon_arena/corner_outer.glb",
+		],
+		"modular_base_prop_paths": [],
+		"ssao_enabled": true,
+		"ssao_radius": 0.72,
+		"ssao_intensity": 1.35,
+		"ssao_power": 1.4,
+		"ssao_detail": 0.35,
+		"ssao_horizon": 0.06,
+		"pbr_floor_base_path": "res://assets/textures/dungeon_arena/pbr_2k/floor",
+		"pbr_wall_rock_base_path": "res://assets/textures/dungeon_arena/pbr_2k/rock",
+		"pbr_wall_use_triplanar": false,
+		"pbr_ceiling_base_path": "res://assets/textures/dungeon_arena/pbr_2k/ceiling",
+		"pbr_trim_base_path": "res://assets/textures/dungeon_arena/pbr_2k/trim",
+		"pbr_grate_base_path": "res://assets/textures/dungeon_arena/pbr_2k/forged_iron",
+		"pbr_sand_base_path": "res://assets/textures/dungeon_arena/pbr_2k/arena_sand",
+		"pbr_tree_bark_base_path": "",
+		"pbr_normal_scale": 0.80,
+		"pbr_wall_rock_scale": 1.0,
+	},
 }
 
 
@@ -344,6 +444,9 @@ static func from_biome_dict(biome: Dictionary) -> BiomeConfig:
 	cfg.enable_procedural_canopy = bool(biome.get("enable_procedural_canopy", false))
 	cfg.enable_modular_edge_props = bool(biome.get("enable_modular_edge_props", true))
 	cfg.indoor_ceiling_height = maxf(float(biome.get("indoor_ceiling_height", 2.2)), 1.0)
+	cfg.enable_arched_ceiling = bool(biome.get("enable_arched_ceiling", false))
+	cfg.arched_ceiling_spring_y = maxf(float(biome.get("arched_ceiling_spring_y", 1.90)), 1.0)
+	cfg.arched_ceiling_segments = clampi(int(biome.get("arched_ceiling_segments", 16)), 4, 32)
 	cfg.enable_modular_vault_ribs = bool(biome.get("enable_modular_vault_ribs", false))
 	cfg.modular_vault_rib_paths = _to_packed_string_array(biome.get("modular_vault_rib_paths", PackedStringArray()))
 	cfg.vault_rib_stride = clampi(int(biome.get("vault_rib_stride", 2)), 1, 8)
@@ -354,7 +457,13 @@ static func from_biome_dict(biome: Dictionary) -> BiomeConfig:
 	cfg.lantern_light_range = maxf(float(biome.get("lantern_light_range", 3.2)), 0.1)
 	cfg.lantern_light_stride = clampi(int(biome.get("lantern_light_stride", 2)), 1, 8)
 	cfg.lantern_light_max_count = clampi(int(biome.get("lantern_light_max_count", 24)), 0, 64)
+	cfg.lantern_light_height = maxf(float(biome.get("lantern_light_height", 1.44)), 0.1)
+	cfg.lantern_light_corridor_inset = clampf(float(biome.get("lantern_light_corridor_inset", 0.32)), 0.05, 0.95)
+	cfg.lantern_light_entrance_energy = maxf(float(biome.get("lantern_light_entrance_energy", 0.0)), 0.0)
+	cfg.lantern_light_entrance_range = maxf(float(biome.get("lantern_light_entrance_range", 4.2)), 0.1)
+	cfg.fog_depth_curve = maxf(float(biome.get("fog_depth_curve", 1.0)), 0.01)
 	cfg.modular_wall_paths = _to_packed_string_array(biome.get("modular_wall_paths", PackedStringArray()))
+	cfg.modular_grate_wall_path = String(biome.get("modular_grate_wall_path", "")).strip_edges()
 	cfg.modular_tree_paths = _to_packed_string_array(biome.get("modular_tree_paths", PackedStringArray()))
 	cfg.modular_tree_density_pct = clampi(int(biome.get("modular_tree_density_pct", DungeonEdgePlanner.DEFAULT_TREE_DENSITY_PCT)), 0, 100)
 	cfg.modular_tree_min_spacing = maxf(float(biome.get("modular_tree_min_spacing", DungeonEdgePlanner.DEFAULT_MIN_TREE_SPACING)), 0.0)
@@ -387,6 +496,8 @@ static func from_biome_dict(biome: Dictionary) -> BiomeConfig:
 	cfg.pbr_wall_use_triplanar = bool(biome.get("pbr_wall_use_triplanar", true))
 	cfg.pbr_ceiling_base_path = String(biome.get("pbr_ceiling_base_path", "")).strip_edges()
 	cfg.pbr_trim_base_path = String(biome.get("pbr_trim_base_path", "")).strip_edges()
+	cfg.pbr_grate_base_path = String(biome.get("pbr_grate_base_path", "")).strip_edges()
+	cfg.pbr_sand_base_path = String(biome.get("pbr_sand_base_path", "")).strip_edges()
 	cfg.pbr_tree_bark_base_path = String(biome.get("pbr_tree_bark_base_path", "")).strip_edges()
 	cfg.pbr_normal_scale = float(biome.get("pbr_normal_scale", 0.80))
 	var wall_rock_scale_raw: float = float(

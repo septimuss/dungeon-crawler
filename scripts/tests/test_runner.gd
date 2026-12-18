@@ -25,7 +25,7 @@ func _assert(condition: bool, label: String) -> void:
 
 
 func _run_all_tests() -> void:
-	print("=== SPEC-08 ~ SPEC-29 / BIOME-01.1 Headless Unit & Integration Test Runner ===")
+	print("=== SPEC-08 ~ SPEC-29 / BIOME-01.1 / BIOME-02 Headless Unit & Integration Test Runner ===")
 
 	# SPEC-08 suite
 	test_data_db_load_and_validate()
@@ -207,6 +207,12 @@ func _run_all_tests() -> void:
 	# BIOME-01.1 suite
 	test_biome01_1_props_pbr_2k_9_maps_load_and_fallback()
 	await test_biome01_1_nondestructive_prop_pbr_overrides_and_zero_leaks()
+
+	# BIOME-02 / Arena_GPT suite
+	test_biome02_arena_config_6_glbs_and_18_pbr_maps()
+	await test_biome02_arena_gpt_map_surfaces_grates_and_vault_build()
+	await test_biome02_arena_env_lantern_lights_and_3x_roundtrip_zero_leaks()
+	await test_biome02_existing_biomes_zero_regression()
 
 	# Standalone Windows Release Build Pipeline suite
 	await test_windows_release_build_pipeline()
@@ -1293,10 +1299,10 @@ func test_town_tavern_fixed_ui_flow() -> void:
 	town_ui._input(_make_key_event(KEY_SPACE))
 	_assert(int(town_ui.get_screen_state()) == 0, "[FixedUI] Space returns from TOWN_CONFIG to TOWN_MAIN")
 
-	# World Map 좌측 메뉴 교체 검증 (던전 2종)
+	# World Map 좌측 메뉴 교체 검증 (던전 3종: Crypt / Emerald Forest / Arena_GPT)
 	town_ui._input(_make_key_event(KEY_W)) # wrap 0 -> 3: World Map
 	town_ui._input(_make_key_event(KEY_ENTER))
-	_assert(int(town_ui.get_screen_state()) == 2 and town_ui.get_left_menu_labels().size() == 2, "[FixedUI] World Map swaps left menu to 2 dungeons")
+	_assert(int(town_ui.get_screen_state()) == 2 and town_ui.get_left_menu_labels().size() == 3, "[FixedUI] World Map swaps left menu to 3 dungeons")
 	town_ui._input(_make_key_event(KEY_SPACE))
 	_assert(int(town_ui.get_screen_state()) == 0, "[FixedUI] Space returns from TOWN_WORLD_MAP to TOWN_MAIN")
 
@@ -12242,6 +12248,554 @@ func test_biome01_1_nondestructive_prop_pbr_overrides_and_zero_leaks() -> void:
 	_assert(
 		cache_cleared and orphan_after_rt == orphan_before and orphan_after_free == orphan_before,
 		"[BIOME-01.1/Cleanup] 3x Floor 1 <-> 2 <-> 3 round-trips leak 0 ObjectDB nodes and clear_dungeon() clears _prop_pbr_cache"
+	)
+
+
+## =========================================================
+## BIOME-02 / Arena_GPT 자동화 테스트 스위트 (125 ~ 128)
+## =========================================================
+
+## 125. BIOME-02 dungeon_arena 바이옴 설정, 전용 6종 GLB 계약(UV·재질·치수) 및 18장 2K PBR 로드 검증
+func test_biome02_arena_config_6_glbs_and_18_pbr_maps() -> void:
+	print("-- test_biome02_arena_config_6_glbs_and_18_pbr_maps --")
+	var has_arena: bool = BiomeConfig.has_biome("dungeon_arena")
+	var biome: Dictionary = BiomeConfig.get_biome("dungeon_arena")
+	var cfg: BiomeConfig = BiomeConfig.get_modular_config("dungeon_arena")
+
+	_assert(
+		has_arena
+		and not bool(biome.get("is_outdoor", true))
+		and not bool(biome.get("torch_enabled", true))
+		and is_equal_approx(cfg.indoor_ceiling_height, 2.56)
+		and cfg.enable_arched_ceiling
+		and is_equal_approx(cfg.arched_ceiling_spring_y, 1.90)
+		and cfg.arched_ceiling_segments == 16
+		and cfg.enable_modular_vault_ribs
+		and cfg.vault_rib_stride == 2
+		and not cfg.enable_modular_edge_props
+		and cfg.lantern_lights_enabled
+		and is_equal_approx(cfg.lantern_light_height, 1.68)
+		and is_equal_approx(cfg.lantern_light_corridor_inset, 0.32)
+		and is_equal_approx(cfg.lantern_light_entrance_energy, 2.65)
+		and is_equal_approx(cfg.lantern_light_entrance_range, 4.2)
+		and is_equal_approx(cfg.fog_depth_curve, 1.25)
+		and not cfg.pbr_wall_use_triplanar
+		and cfg.modular_grate_wall_path == "res://assets/models/dungeon_arena/bank_grate.glb"
+		and cfg.pbr_grate_base_path == "res://assets/textures/dungeon_arena/pbr_2k/forged_iron"
+		and cfg.pbr_sand_base_path == "res://assets/textures/dungeon_arena/pbr_2k/arena_sand",
+		"[BIOME-02/Config] BiomeConfig registers dungeon_arena with arched ceiling, grate/sand PBR, shadowless wall lights, and fog_depth_curve=1.25"
+	)
+
+	var orphan_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var reg: AssetRegistry = AssetRegistry.new()
+	var glb_paths: Array[String] = [
+		"res://assets/models/dungeon_arena/bank_a.glb",
+		"res://assets/models/dungeon_arena/bank_b.glb",
+		"res://assets/models/dungeon_arena/bank_c.glb",
+		"res://assets/models/dungeon_arena/bank_grate.glb",
+		"res://assets/models/dungeon_arena/corner_outer.glb",
+		"res://assets/models/dungeon_arena/vault_rib.glb",
+	]
+	var loaded_glbs: int = 0
+	var all_glbs_ok: bool = true
+	var bank_a_uv_ok: bool = false
+	var grate_surfaces_ok: bool = false
+	var vault_dims_ok: bool = false
+
+	for path: String in glb_paths:
+		var mesh: Mesh = reg.load_static_module_mesh(path)
+		if mesh == null or not _mesh_has_complete_uv_and_materials(mesh):
+			all_glbs_ok = false
+			continue
+		loaded_glbs += 1
+		var box: AABB = mesh.get_aabb()
+		var fname: String = path.get_file()
+		if fname.begins_with("bank_"):
+			var max_allowed_d: float = 0.24
+			if fname == "bank_a.glb":
+				max_allowed_d = 0.125
+			elif fname == "bank_b.glb":
+				max_allowed_d = 0.165
+			elif fname == "bank_c.glb":
+				max_allowed_d = 0.205
+			elif fname == "bank_grate.glb":
+				max_allowed_d = 0.225
+			var prot: float = -box.position.z
+			if absf(box.size.x - 2.0) > 0.002 or box.position.y >= 0.0 or box.end.y < 2.55 or prot > max_allowed_d:
+				all_glbs_ok = false
+		if fname == "bank_a.glb":
+			var arr: Array = mesh.surface_get_arrays(0)
+			var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX] as PackedVector3Array
+			var uvs: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV] as PackedVector2Array
+			var bot_n: int = 0
+			var bot_ok: int = 0
+			var top_n: int = 0
+			var top_ok: int = 0
+			var clamp_ok: bool = true
+			for i: int in range(verts.size()):
+				var v: Vector3 = verts[i]
+				var uv: Vector2 = uvs[i]
+				if uv.y < 0.0001 or uv.y > 0.9999:
+					clamp_ok = false
+				if v.y <= 0.005:
+					bot_n += 1
+					if absf(uv.y - 1.0) <= 0.02:
+						bot_ok += 1
+				elif v.y >= 2.55:
+					top_n += 1
+					if absf(uv.y - 0.0) <= 0.02:
+						top_ok += 1
+			bank_a_uv_ok = clamp_ok and bot_n > 0 and bot_ok == bot_n and top_n > 0 and top_ok == top_n
+		elif fname == "bank_grate.glb":
+			var has_rock: bool = false
+			var has_trim: bool = false
+			var has_iron: bool = false
+			for s: int in range(mesh.get_surface_count()):
+				var m: Material = mesh.surface_get_material(s)
+				var mn: String = m.resource_name.to_lower() if m != null else ""
+				if mn.contains("rock"):
+					has_rock = true
+				elif mn.contains("trim"):
+					has_trim = true
+				elif mn.contains("iron") or mn.contains("grate"):
+					has_iron = true
+			grate_surfaces_ok = mesh.get_surface_count() >= 3 and has_rock and has_trim and has_iron
+		elif fname == "corner_outer.glb":
+			if box.size.x > 1.2 or box.size.z > 1.2 or box.position.y >= 0.0 or (-box.position.z) >= 0.401:
+				all_glbs_ok = false
+		elif fname == "vault_rib.glb":
+			vault_dims_ok = (
+				absf(box.size.x - 2.0) <= 0.02
+				and box.position.y >= 1.80
+				and box.end.y <= 2.60
+				and box.size.z > 0.05
+				and box.size.z <= 0.60
+				and is_equal_approx(box.size.z, 0.09)
+			)
+
+	var pbr_slots: Array[String] = ["rock", "floor", "ceiling", "trim", "forged_iron", "arena_sand"]
+	var loaded_pbr_sets: int = 0
+	var all_18_2k_ok: bool = true
+	for slot: String in pbr_slots:
+		var exp_metal: float = 0.64 if slot == "forged_iron" else 0.0
+		var pmat: StandardMaterial3D = reg.load_pbr_material({
+			"base_path": "res://assets/textures/dungeon_arena/pbr_2k/%s" % slot,
+			"normal_scale": 0.80,
+			"use_triplanar": false,
+			"metallic": exp_metal,
+		})
+		if pmat == null:
+			all_18_2k_ok = false
+			continue
+		var ok: bool = (
+			pmat.albedo_texture != null and pmat.albedo_texture.get_size() == Vector2(2048.0, 2048.0)
+			and pmat.normal_enabled and pmat.normal_texture != null and pmat.normal_texture.get_size() == Vector2(2048.0, 2048.0)
+			and pmat.roughness_texture != null and pmat.roughness_texture.get_size() == Vector2(2048.0, 2048.0)
+			and pmat.roughness_texture_channel == BaseMaterial3D.TEXTURE_CHANNEL_RED
+			and is_equal_approx(pmat.metallic, exp_metal)
+		)
+		for tex: Texture2D in [pmat.albedo_texture, pmat.normal_texture, pmat.roughness_texture]:
+			var img: Image = tex.get_image() if tex != null else null
+			if img == null or not img.has_mipmaps():
+				ok = false
+		if ok:
+			loaded_pbr_sets += 1
+		else:
+			all_18_2k_ok = false
+
+	reg.clear_cache()
+	var orphan_after: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	_assert(
+		loaded_glbs == 6
+		and all_glbs_ok
+		and bank_a_uv_ok
+		and grate_surfaces_ok
+		and vault_dims_ok
+		and orphan_after == orphan_before,
+		"[BIOME-02/GLBs] All 6 dungeon_arena GLBs load with exact dims, UV clamping, bank_grate 3+ surfaces, vault_rib 0.09m thickness, and 0 leaks (%d/6)" % loaded_glbs
+	)
+	_assert(
+		loaded_pbr_sets == 6 and all_18_2k_ok,
+		"[BIOME-02/PBR] All 6 dungeon_arena 2K PBR sets (18 maps, 2048x2048, mipmaps+normal+rough RED, iron metallic=0.64) load cleanly (%d/6)" % loaded_pbr_sets
+	)
+
+
+## 126. BIOME-02 Arena_GPT(floor_id=4) 맵·표면 분리·철창 6면 비파괴 PBR·아치 천장·TownUI 연동 검증
+func test_biome02_arena_gpt_map_surfaces_grates_and_vault_build() -> void:
+	print("-- test_biome02_arena_gpt_map_surfaces_grates_and_vault_build --")
+	var walkable_cnt: int = 0
+	var sand_cnt: int = 0
+	var default_cnt: int = 0
+	for gy: int in range(MapData.MAP_HEIGHT):
+		for gx: int in range(MapData.MAP_WIDTH):
+			var p: Vector2i = Vector2i(gx, gy)
+			if MapData.is_walkable(p, MapData.ARENA_GPT_FLOOR):
+				walkable_cnt += 1
+				var tag: String = MapData.get_surface_tag(p, MapData.ARENA_GPT_FLOOR)
+				if tag == "arena_sand":
+					sand_cnt += 1
+				elif tag == "default":
+					default_cnt += 1
+
+	var wall_ov: Dictionary = MapData.get_floor_wall_overrides(MapData.ARENA_GPT_FLOOR)
+	var arch_open: bool = (
+		MapData.get_tile(Vector2i(9, 8), MapData.ARENA_GPT_FLOOR) == MapData.TILE_FLOOR
+		and MapData.get_tile(Vector2i(9, 7), MapData.ARENA_GPT_FLOOR) == MapData.TILE_FLOOR
+	)
+	var town_exit_ev: Dictionary = MapData.get_event(MapData.ARENA_GPT_FLOOR, Vector2i(9, 17))
+	_assert(
+		MapData.ARENA_GPT_FLOOR == 4
+		and MapData.get_dungeon_id(4) == "arena_gpt"
+		and MapData.get_dungeon_name(4) == "Arena_GPT"
+		and MapData.get_floor_name(4) == "Arena_GPT (F1)"
+		and MapData.get_floor_biome(4) == "dungeon_arena"
+		and MapData.get_floor_start_pos(4) == Vector2i(9, 17)
+		and MapData.get_floor_start_facing(4) == 0
+		and walkable_cnt == 52
+		and sand_cnt == 20
+		and default_cnt == 32
+		and wall_ov.size() == 6
+		and arch_open
+		and String(town_exit_ev.get("type", "")) == "town_exit",
+		"[BIOME-02/Map] Arena_GPT (floor_id=4) has 52 walkable cells (20 arena_sand + 32 flagstone), 6 grate overrides, open (9,8)<->(9,7), and (9,17) town_exit"
+	)
+
+	# 원천 bank_grate.glb 비파괴 보호 확인용 사전 참조
+	var pre_reg: AssetRegistry = AssetRegistry.new()
+	var orig_grate_mesh: Mesh = pre_reg.load_static_module_mesh("res://assets/models/dungeon_arena/bank_grate.glb")
+	var orig_grate_mats: Array[Material] = []
+	if orig_grate_mesh != null:
+		for s: int in range(orig_grate_mesh.get_surface_count()):
+			orig_grate_mats.append(orig_grate_mesh.surface_get_material(s))
+
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+	builder.build_floor(MapData.ARENA_GPT_FLOOR)
+
+	# 바닥 Z-fighting 0건 검증
+	var floor_coords: Dictionary = _collect_horizontal_mesh_tile_coords(
+		builder.floor_mesh_instance.mesh if builder.floor_mesh_instance != null else null,
+		builder.tile_size
+	)
+	var sand_coords: Dictionary = _collect_horizontal_mesh_tile_coords(
+		builder.arena_sand_floor_mesh_instance.mesh if builder.arena_sand_floor_mesh_instance != null else null,
+		builder.tile_size
+	)
+	var floor_overlap: int = 0
+	for k: Variant in sand_coords.keys():
+		if floor_coords.has(k):
+			floor_overlap += 1
+	var sand_mat: StandardMaterial3D = (
+		builder.arena_sand_floor_mesh_instance.material_override as StandardMaterial3D
+		if builder.arena_sand_floor_mesh_instance != null else null
+	)
+	_assert(
+		builder.arena_sand_floor_mesh_instance != null
+		and builder.last_arena_sand_floor_quad_count == 20
+		and builder.last_default_floor_quad_count == 32
+		and floor_coords.size() == 32
+		and sand_coords.size() == 20
+		and floor_overlap == 0
+		and sand_mat != null and sand_mat.albedo_texture != null and is_equal_approx(sand_mat.metallic, 0.0)
+		and builder.water_floor_mesh_instance == null
+		and builder.swamp_floor_mesh_instance == null
+		and builder.event_props_root == null
+		and builder.decor_props_root == null
+		and builder.last_wall_quad_count == 0,
+		"[BIOME-02/Floor] ArenaSandFloorMesh (20) & FloorMesh (32) have 0 overlap, metallic=0.0, and 0 water/swamp/EventProps/DecorProps"
+	)
+
+	# 철창 6면 + 멀티서피스 비파괴 키워드 PBR(forged_iron metallic=0.64, trim=0.0, rock=0.0, cavity 보존) + 아치 천장/리브 검증
+	var grate_node: Node = builder.outdoor_props_root.get_node_or_null("ModularGrateWalls") if builder.outdoor_props_root != null else null
+	var grate_stats: Dictionary = _inspect_modular_multimesh_group(grate_node)
+	var grate_mmi: MultiMeshInstance3D = grate_node.get_child(0) as MultiMeshInstance3D if grate_node != null and grate_node.get_child_count() > 0 else null
+	var grate_mesh_live: Mesh = grate_mmi.multimesh.mesh if grate_mmi != null and grate_mmi.multimesh != null else null
+	var iron_metallic_ok: bool = false
+	var trim_bound_ok: bool = false
+	var rock_bound_ok: bool = false
+	var cavity_preserved_ok: bool = false
+	var orig_unmutated: bool = (orig_grate_mesh != null)
+	if orig_grate_mesh != null:
+		for s: int in range(orig_grate_mesh.get_surface_count()):
+			if orig_grate_mesh.surface_get_material(s) != orig_grate_mats[s]:
+				orig_unmutated = false
+	if grate_mesh_live != null and orig_grate_mesh != null:
+		for s: int in range(grate_mesh_live.get_surface_count()):
+			var orig_m: Material = orig_grate_mesh.surface_get_material(s)
+			var live_m: Material = grate_mesh_live.surface_get_material(s)
+			var mn: String = orig_m.resource_name.to_lower() if orig_m != null else ""
+			if mn.contains("iron") or mn.contains("grate"):
+				var sm: StandardMaterial3D = live_m as StandardMaterial3D
+				if sm != null and sm.albedo_texture != null and is_equal_approx(sm.metallic, 0.64):
+					iron_metallic_ok = true
+			elif mn.contains("trim") or mn.contains("frame"):
+				var sm: StandardMaterial3D = live_m as StandardMaterial3D
+				if sm != null and sm.albedo_texture != null and is_equal_approx(sm.metallic, 0.0):
+					trim_bound_ok = true
+			elif mn.contains("cavity") or mn.contains("interior") or mn.contains("glow"):
+				if live_m == orig_m:
+					cavity_preserved_ok = true
+			else:
+				var sm: StandardMaterial3D = live_m as StandardMaterial3D
+				if sm != null and sm.albedo_texture != null and is_equal_approx(sm.metallic, 0.0):
+					rock_bound_ok = true
+
+	var ribs_node: Node = builder.outdoor_props_root.get_node_or_null("ModularVaultRibs") if builder.outdoor_props_root != null else null
+	var ribs_stats: Dictionary = _inspect_modular_multimesh_group(ribs_node)
+	var rib_mmi: MultiMeshInstance3D = ribs_node.get_child(0) as MultiMeshInstance3D if ribs_node != null and ribs_node.get_child_count() > 0 else null
+	var corner_mmi: MultiMeshInstance3D = builder.outdoor_props_root.get_node("ModularCorners").get_child(0) as MultiMeshInstance3D
+	var rib_mat: StandardMaterial3D = _get_mmi_surface_material(rib_mmi, 0) as StandardMaterial3D
+	var corner_mat: StandardMaterial3D = _get_mmi_surface_material(corner_mmi, 0) as StandardMaterial3D
+	var ceil_box: AABB = builder.ceiling_mesh_instance.mesh.get_aabb() if builder.ceiling_mesh_instance != null and builder.ceiling_mesh_instance.mesh != null else AABB()
+	var ceil_mat: StandardMaterial3D = builder.ceiling_mesh_instance.material_override as StandardMaterial3D if builder.ceiling_mesh_instance != null else null
+
+	# 통행 가능한 방향에 wall_override를 지정해도 절대 철창을 생성하지 않음 검증
+	MapData.set_floor_wall_overrides_override(MapData.ARENA_GPT_FLOOR, {
+		Vector3i(9, 8, 0): "grate", # (9, 7)은 통행 가능 -> 무시되어야 함
+		Vector3i(9, 11, 1): "grate",
+	})
+	var safe_plan: Dictionary = DungeonEdgePlanner.generate(MapData.ARENA_GPT_FLOOR)
+	var safe_grates: Array = safe_plan.get("grate_walls", []) as Array
+	MapData.clear_floor_wall_overrides_overrides()
+
+	_assert(
+		int(grate_stats["total_instances"]) == 6
+		and grate_mmi != null and grate_mmi.material_override == null
+		and iron_metallic_ok and trim_bound_ok and rock_bound_ok and cavity_preserved_ok and orig_unmutated
+		and safe_grates.size() == 1
+		and int(ribs_stats["total_instances"]) == 5
+		and rib_mat != null and rib_mat == corner_mat and is_equal_approx(rib_mat.metallic, 0.0)
+		and ceil_mat != null and ceil_mat.albedo_texture != null and is_equal_approx(ceil_mat.metallic, 0.0)
+		and is_equal_approx(ceil_box.position.y, 1.90)
+		and is_equal_approx(ceil_box.end.y, 2.56),
+		"[BIOME-02/GrateVault] 6 grate walls apply non-destructive keyword PBR (iron=0.64/trim/rock/cavity), walkable override rejected, 5 trim vault ribs, and 1.90..2.56m arched ceiling"
+	)
+
+	pre_reg.clear_cache()
+	builder.queue_free()
+	await process_frame
+
+	# TownUI 월드맵 3번째 항목(depart_arena_gpt) 및 ko<->en 0px 레이아웃/무스크롤바 검증
+	var main_packed: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	var main: Node = main_packed.instantiate()
+	root.add_child(main)
+	await process_frame
+
+	var town_ui: Control = main.get_node("DebugHUD/TownUI") as Control
+	var gs: GameState = main.get_node("GameState") as GameState
+	town_ui.call("_set_screen_state", 2) # ScreenState.TOWN_WORLD_MAP
+	var loc: Node = root.get_node_or_null("LocalizationManager")
+	var prev_locale: String = String(loc.get("current_locale")) if loc != null else TranslationServer.get_locale()
+	if loc != null:
+		loc.call("set_locale", "ko")
+	else:
+		TranslationServer.set_locale("ko")
+	var ko_labels: Array = town_ui.call("get_left_menu_labels") as Array
+	var ko_sizes: Dictionary = town_ui.call("get_fixed_panel_sizes") as Dictionary
+	if loc != null:
+		loc.call("set_locale", "en")
+	else:
+		TranslationServer.set_locale("en")
+	var en_labels: Array = town_ui.call("get_left_menu_labels") as Array
+	var en_sizes: Dictionary = town_ui.call("get_fixed_panel_sizes") as Dictionary
+	if loc != null:
+		loc.call("set_locale", prev_locale)
+	else:
+		TranslationServer.set_locale(prev_locale)
+
+	var scrollbars: Array[String] = []
+	_collect_scrollbar_nodes(town_ui, scrollbars)
+	town_ui.set("screen_transition", null)
+	town_ui.call("on_depart_arena_gpt_pressed")
+	await process_frame
+
+	_assert(
+		ko_labels.size() == 3
+		and String(ko_labels[2]).contains("Arena_GPT")
+		and en_labels.size() == 3
+		and String(en_labels[2]).contains("Arena_GPT")
+		and ko_sizes == en_sizes
+		and scrollbars.is_empty()
+		and gs.current_floor == MapData.ARENA_GPT_FLOOR
+		and gs.current_mode == GameState.Mode.EXPLORE,
+		"[BIOME-02/TownUI] TOWN_WORLD_MAP exposes Arena_GPT (3rd entry, 0px ko<->en shift, 0 scrollbars) and departs to floor_id=4"
+	)
+
+	main.queue_free()
+	await process_frame
+
+
+## 127. BIOME-02 환경광/안개(fog_depth_curve=1.25)·LanternLights(입구 강조 2개 포함)·3회 전환 누수 0 검증
+func test_biome02_arena_env_lantern_lights_and_3x_roundtrip_zero_leaks() -> void:
+	print("-- test_biome02_arena_env_lantern_lights_and_3x_roundtrip_zero_leaks --")
+	var main_packed: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	var main: Node = main_packed.instantiate()
+	root.add_child(main)
+	await process_frame
+
+	var env_ctrl: Node = main.get_node_or_null("EnvironmentController")
+	var world_env: WorldEnvironment = main.get_node_or_null("WorldEnvironment") as WorldEnvironment
+	var torch: OmniLight3D = main.get_node_or_null("PlayerController/TorchLight") as OmniLight3D
+	var sun: DirectionalLight3D = main.get_node_or_null("DirectionalLight3D") as DirectionalLight3D
+	var env: Environment = world_env.environment if world_env != null else null
+
+	env_ctrl.call("apply_floor", MapData.ARENA_GPT_FLOOR)
+	_assert(
+		env != null
+		and _count_nodes_of_type(main, "WorldEnvironment") == 1
+		and env.background_canvas_max_layer == 2
+		and env.background_color.is_equal_approx(Color("#4A485B"))
+		and env.ambient_light_color.is_equal_approx(Color("#969FC5"))
+		and is_equal_approx(env.ambient_light_energy, 0.48)
+		and env.fog_enabled
+		and env.fog_light_color.is_equal_approx(Color("#726F89"))
+		and is_equal_approx(env.fog_light_energy, 0.62)
+		and is_equal_approx(env.fog_depth_begin, 3.5)
+		and is_equal_approx(env.fog_depth_end, 16.0)
+		and is_equal_approx(env.fog_depth_curve, 1.25)
+		and env.ssao_enabled
+		and torch != null and not torch.visible
+		and sun != null and not sun.visible,
+		"[BIOME-02/Env] Arena_GPT applies cool ambient (#969FC5) / fog (#726F89, 3.5..16.0m, curve=1.25), torch=OFF, single WorldEnvironment (max_layer=2)"
+	)
+
+	# 기존 바이옴 복귀 시 fog_depth_curve가 1.0으로 정확히 복원되는지 확인
+	env_ctrl.call("apply_floor", MapData.START_FLOOR)
+	var d_curve: float = env.fog_depth_curve
+	env_ctrl.call("apply_floor", MapData.FOREST_FLOOR)
+	var f_curve: float = env.fog_depth_curve
+	_assert(
+		is_equal_approx(d_curve, 1.0) and is_equal_approx(f_curve, 1.0),
+		"[BIOME-02/EnvReset] Switching back to dungeon/forest resets fog_depth_curve to 1.0 cleanly"
+	)
+
+	main.queue_free()
+	await process_frame
+
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+	builder.build_floor(MapData.ARENA_GPT_FLOOR)
+
+	var lights_root: Node3D = builder.lantern_lights_root
+	var light_count: int = lights_root.get_child_count() if lights_root != null else 0
+	var all_shadowless_warm: bool = (lights_root != null and light_count >= 1 and light_count <= 24)
+	var entrance_count: int = 0
+	var positions: Array[Vector3] = []
+	var min_pair_dist: float = INF
+	if lights_root != null:
+		for ch: Node in lights_root.get_children():
+			var omni: OmniLight3D = ch as OmniLight3D
+			if omni == null or omni.shadow_enabled or not omni.light_color.is_equal_approx(Color("#FFAE60")):
+				all_shadowless_warm = false
+				break
+			if is_equal_approx(omni.light_energy, 2.65) and is_equal_approx(omni.omni_range, 4.2):
+				if is_equal_approx(omni.position.y, 1.68) and is_equal_approx(omni.position.z, 16.0):
+					if is_equal_approx(absf(omni.position.x - 18.0), 0.68):
+						entrance_count += 1
+			for prev_p: Vector3 in positions:
+				min_pair_dist = minf(min_pair_dist, prev_p.distance_to(omni.position))
+			positions.append(omni.position)
+
+	_assert(
+		all_shadowless_warm and entrance_count == 2 and min_pair_dist >= 0.5,
+		"[BIOME-02/Lights] Arena_GPT spawns %d shadowless #FFAE60 LanternLights (<=24, 2 entrance accent lights at (9,8), min_dist=%.2fm >= 0.5m)" % [light_count, min_pair_dist]
+	)
+
+	# dungeon(1) -> arena_gpt(4) -> forest(3) -> arena_gpt(4) 3회 전환 및 누수 0 검증
+	var orphan_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var arena_children_before: int = builder.get_child_count()
+	var arena_outdoor_before: int = _count_subtree_nodes(builder.outdoor_props_root)
+	var all_cycles_clean: bool = true
+
+	for _k: int in range(3):
+		builder.build_floor(1)
+		if builder.arena_sand_floor_mesh_instance != null or builder.get_node_or_null("ArenaSandFloorMesh") != null:
+			all_cycles_clean = false
+		builder.build_floor(MapData.ARENA_GPT_FLOOR)
+		if builder.lantern_lights_root == null or builder.lantern_lights_root.get_child_count() != light_count:
+			all_cycles_clean = false
+		builder.build_floor(MapData.FOREST_FLOOR)
+		if (
+			builder.lantern_lights_root != null
+			or builder.get_node_or_null("LanternLights") != null
+			or builder.arena_sand_floor_mesh_instance != null
+			or builder.get_node_or_null("ArenaSandFloorMesh") != null
+			or builder.get_child_count() != 11
+		):
+			all_cycles_clean = false
+		builder.build_floor(MapData.ARENA_GPT_FLOOR)
+
+	var arena_children_after: int = builder.get_child_count()
+	var arena_outdoor_after: int = _count_subtree_nodes(builder.outdoor_props_root)
+	var arena_lights_after: int = builder.lantern_lights_root.get_child_count() if builder.lantern_lights_root != null else 0
+	var orphan_after_rt: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+	builder.queue_free()
+	await process_frame
+	var orphan_after_free: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+	_assert(
+		all_cycles_clean
+		and arena_children_after == arena_children_before
+		and arena_outdoor_after == arena_outdoor_before
+		and arena_lights_after == light_count
+		and orphan_after_rt == orphan_before
+		and orphan_after_free == orphan_before,
+		"[BIOME-02/RoundTrip] 3x dungeon(1)->arena_gpt(4)->forest(3)->arena_gpt(4) transitions leave 0 stale lights and 0 ObjectDB leaks"
+	)
+
+
+## 128. BIOME-02 기존 바이옴(forest Floor 3 / dungeon Floor 1~2) 0 회귀 종합 검증
+func test_biome02_existing_biomes_zero_regression() -> void:
+	print("-- test_biome02_existing_biomes_zero_regression --")
+	var builder: DungeonBuilder = DungeonBuilder.new()
+	root.add_child(builder)
+	await process_frame
+
+	# Forest (Floor 3) 회귀 검증
+	builder.build_floor(MapData.FOREST_FLOOR)
+	var w_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularWalls"))["total_instances"])
+	var c_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularCorners"))["total_instances"])
+	var t_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularTrees"))["total_instances"])
+	var p_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularEdgeProps"))["total_instances"])
+	var bf_cnt: int = int(_inspect_modular_multimesh_group(builder.outdoor_props_root.get_node_or_null("ModularBankFoliage"))["total_instances"])
+	var can_cnt: int = builder.foliage_multimesh_instance.multimesh.instance_count if builder.foliage_multimesh_instance != null and builder.foliage_multimesh_instance.multimesh != null else 0
+	var forest_total: int = w_cnt + c_cnt + t_cnt + p_cnt + bf_cnt + can_cnt
+	var forest_wall_mmi: MultiMeshInstance3D = builder.outdoor_props_root.get_node("ModularWalls").get_child(0) as MultiMeshInstance3D
+	var forest_wall_mat: StandardMaterial3D = forest_wall_mmi.material_override as StandardMaterial3D
+	var forest_ok: bool = (
+		forest_total == 1867
+		and builder.get_child_count() == 11
+		and builder.decor_props_root == null
+		and builder.swamp_floor_mesh_instance != null
+		and builder.arena_sand_floor_mesh_instance == null
+		and builder.outdoor_props_root.get_node_or_null("ModularGrateWalls") == null
+		and forest_wall_mat != null and forest_wall_mat.uv1_triplanar
+		and forest_wall_mat.uv1_scale.is_equal_approx(Vector3.ONE / 1.8)
+	)
+
+	# Dungeon (Floor 1) 회귀 검증
+	builder.build_floor(MapData.START_FLOOR)
+	var d1_ceil_box: AABB = builder.ceiling_mesh_instance.mesh.get_aabb()
+	var d1_lights: int = builder.lantern_lights_root.get_child_count() if builder.lantern_lights_root != null else 0
+	var dungeon_ok: bool = (
+		is_equal_approx(d1_ceil_box.position.y, 2.55)
+		and is_equal_approx(d1_ceil_box.end.y, 2.55)
+		and builder.door_lintel_mesh_instance != null
+		and d1_lights == 24
+		and builder.water_floor_mesh_instance != null
+		and builder.arena_sand_floor_mesh_instance == null
+		and builder.outdoor_props_root.get_node_or_null("ModularGrateWalls") == null
+	)
+
+	builder.queue_free()
+	await process_frame
+
+	_assert(
+		forest_ok and dungeon_ok,
+		"[BIOME-02/Regression] Forest (1867 inst, children=11, DecorProps=null, 1.8m triplanar) & Dungeon (2.55m flat ceiling, DoorLintel, 24 LanternLights, WaterFloor) keep 0 regressions"
 	)
 
 

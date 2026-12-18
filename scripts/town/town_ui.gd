@@ -1421,6 +1421,7 @@ func _refresh_left_menu() -> void:
 			_menu_entries = [
 				{"id": "depart_crypt", "label": _format_depart_button_text("DUNGEON_CRYPT_NAME"), "disabled": false},
 				{"id": "depart_forest", "label": _format_depart_button_text("DUNGEON_EMERALD_FOREST_NAME"), "disabled": false},
+				{"id": "depart_arena_gpt", "label": _format_depart_button_text("DUNGEON_ARENA_GPT_NAME"), "disabled": false},
 			]
 		ScreenState.TAVERN_MAIN:
 			_menu_entries = [
@@ -2057,6 +2058,8 @@ func _activate_left_menu_item() -> void:
 			on_depart_pressed()
 		"depart_forest":
 			on_depart_forest_pressed()
+		"depart_arena_gpt":
+			on_depart_arena_gpt_pressed()
 		"tavern_add":
 			if party_manager != null and party_manager.get_party_size() >= PartyManager.MAX_PARTY_SIZE:
 				_modal_popup.show_notice(LocalizationManager.t("UI_TAVERN_ADD_FULL"))
@@ -2625,6 +2628,10 @@ func on_depart_pressed() -> void:
 
 func on_depart_forest_pressed() -> void:
 	_depart_to_floor(MapData.FOREST_FLOOR)
+
+
+func on_depart_arena_gpt_pressed() -> void:
+	_depart_to_floor(MapData.ARENA_GPT_FLOOR)
 
 
 func on_party_manage_pressed(initial_tab: int = PartyManageUI.Tab.STATUS) -> void:

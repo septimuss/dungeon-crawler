@@ -163,6 +163,7 @@ func _apply_world_environment(biome: Dictionary, is_outdoor: bool) -> void:
 	env.fog_density = float(biome.get("fog_density", 1.0))
 	env.fog_depth_begin = float(biome.get("fog_depth_begin", 3.0))
 	env.fog_depth_end = float(biome.get("fog_depth_end", 13.0))
+	env.fog_depth_curve = float(biome.get("fog_depth_curve", 1.0))
 	env.fog_sky_affect = float(biome.get("fog_sky_affect", 0.25 if is_outdoor else 1.0))
 
 	# 단일 WorldEnvironment SSAO 설정 (Forward+ 벽 굴곡·뿌리·바닥 이음새 입체 음영)

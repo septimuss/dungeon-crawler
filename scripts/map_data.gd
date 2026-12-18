@@ -13,6 +13,7 @@ const TILE_DOOR: int = 2
 
 const START_FLOOR: int = 1
 const FOREST_FLOOR: int = 3
+const ARENA_GPT_FLOOR: int = 4
 const START_GRID_POS: Vector2i = Vector2i(1, 1)
 const START_FACING: int = 1
 
@@ -30,6 +31,7 @@ static var _floor_events_overrides: Dictionary = {}
 static var _floor_extra_reserved_overrides: Dictionary = {}
 static var _floor_decor_props_overrides: Dictionary = {}
 static var _floor_surface_tags_overrides: Dictionary = {}
+static var _floor_wall_overrides: Dictionary = {}
 
 ## 다층 맵 정의 (B1F, B2F, F1 야외 숲)
 ## 각 층은 dungeon_id, dungeon_name_key, name_key, short_name, biome, start_pos, start_facing, grid(20x20), events를 가진다.
@@ -382,6 +384,81 @@ const FLOORS: Dictionary = {
 			Vector2i(10, 4): "swamp",
 		},
 	},
+	4: {
+		"dungeon_id": "arena_gpt",
+		"dungeon_name_key": "DUNGEON_ARENA_GPT_NAME",
+		"name_key": "DUNGEON_ARENA_GPT_F1_NAME",
+		"short_name": "F1",
+		"biome": "dungeon_arena",
+		"bgm_id": "bgm_dungeon_crypt_f1",
+		"start_pos": Vector2i(9, 17),
+		"start_facing": 0,
+		"grid": [
+			#0  1  2  3  4  5  6  7  8  9 10 11 12 13 14 15 16 17 18 19
+			[1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], # 0
+			[1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], # 1
+			[1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1], # 2
+			[1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1], # 3
+			[1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1], # 4
+			[1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1], # 5
+			[1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1], # 6
+			[1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1], # 7
+			[1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], # 8
+			[1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], # 9
+			[1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], # 10
+			[1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], # 11
+			[1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], # 12
+			[1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], # 13
+			[1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], # 14
+			[1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], # 15
+			[1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], # 16
+			[1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], # 17
+			[1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], # 18
+			[1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], # 19
+		],
+		"events": {
+			Vector2i(9, 17): {
+				"id": "arena_gpt_town_exit_01",
+				"type": "town_exit",
+				"trigger": "on_interact",
+				"once": false,
+				"data": {
+					"target_town_key": "TOWN_TREBOR_NAME",
+				},
+			},
+		},
+		"decor_props": [],
+		"surface_tags": {
+			Vector2i(7, 3): "arena_sand",
+			Vector2i(8, 3): "arena_sand",
+			Vector2i(9, 3): "arena_sand",
+			Vector2i(10, 3): "arena_sand",
+			Vector2i(11, 3): "arena_sand",
+			Vector2i(7, 4): "arena_sand",
+			Vector2i(8, 4): "arena_sand",
+			Vector2i(9, 4): "arena_sand",
+			Vector2i(10, 4): "arena_sand",
+			Vector2i(11, 4): "arena_sand",
+			Vector2i(7, 5): "arena_sand",
+			Vector2i(8, 5): "arena_sand",
+			Vector2i(9, 5): "arena_sand",
+			Vector2i(10, 5): "arena_sand",
+			Vector2i(11, 5): "arena_sand",
+			Vector2i(7, 6): "arena_sand",
+			Vector2i(8, 6): "arena_sand",
+			Vector2i(9, 6): "arena_sand",
+			Vector2i(10, 6): "arena_sand",
+			Vector2i(11, 6): "arena_sand",
+		},
+		"wall_overrides": {
+			Vector3i(9, 11, 1): "grate",
+			Vector3i(9, 11, 3): "grate",
+			Vector3i(9, 13, 1): "grate",
+			Vector3i(9, 13, 3): "grate",
+			Vector3i(9, 15, 1): "grate",
+			Vector3i(9, 15, 3): "grate",
+		},
+	},
 }
 
 
@@ -541,6 +618,24 @@ static func set_floor_surface_tags_override(floor_id: int, tags: Dictionary) -> 
 
 static func clear_floor_surface_tags_overrides() -> void:
 	_floor_surface_tags_overrides.clear()
+
+
+static func get_floor_wall_overrides(floor_id: int) -> Dictionary:
+	if _floor_wall_overrides.has(floor_id):
+		var ov: Variant = _floor_wall_overrides[floor_id]
+		if ov is Dictionary:
+			return ov as Dictionary
+	var data: Dictionary = get_floor_data(floor_id)
+	var raw: Variant = data.get("wall_overrides", {})
+	return raw as Dictionary if raw is Dictionary else {}
+
+
+static func set_floor_wall_overrides_override(floor_id: int, overrides: Dictionary) -> void:
+	_floor_wall_overrides[floor_id] = overrides.duplicate(true)
+
+
+static func clear_floor_wall_overrides_overrides() -> void:
+	_floor_wall_overrides.clear()
 
 
 static func get_surface_tags_at(grid_pos: Vector2i, floor_id: int = START_FLOOR) -> Array[String]:

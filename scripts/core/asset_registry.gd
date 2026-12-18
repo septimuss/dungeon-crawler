@@ -344,8 +344,9 @@ func load_pbr_material(config: Dictionary) -> StandardMaterial3D:
 		var uv2: Vector2 = raw_uv1 as Vector2
 		uv1_scale = Vector3(uv2.x, uv2.y, 1.0)
 	var cull_mode: int = int(config.get("cull_mode", BaseMaterial3D.CULL_DISABLED))
+	var metallic_val: float = clampf(float(config.get("metallic", 0.0)), 0.0, 1.0)
 
-	var cache_key: String = "%s|ns=%.4f|tp=%d|ts=%.4f|tsh=%.4f|uv=%.4f,%.4f,%.4f|cm=%d|px=%d" % [
+	var cache_key: String = "%s|ns=%.4f|tp=%d|ts=%.4f|tsh=%.4f|uv=%.4f,%.4f,%.4f|cm=%d|met=%.3f|px=%d" % [
 		base_path,
 		normal_scale,
 		1 if triplanar else 0,
@@ -355,6 +356,7 @@ func load_pbr_material(config: Dictionary) -> StandardMaterial3D:
 		uv1_scale.y,
 		uv1_scale.z,
 		cull_mode,
+		metallic_val,
 		1 if use_pixel_filter else 0,
 	]
 	if _pbr_material_cache.has(cache_key):
@@ -369,7 +371,7 @@ func load_pbr_material(config: Dictionary) -> StandardMaterial3D:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.albedo_texture = albedo_tex
 	mat.albedo_color = Color.WHITE
-	mat.metallic = 0.0
+	mat.metallic = metallic_val
 	mat.cull_mode = cull_mode as BaseMaterial3D.CullMode
 	mat.texture_filter = (
 		BaseMaterial3D.TEXTURE_FILTER_NEAREST if use_pixel_filter

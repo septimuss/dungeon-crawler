@@ -47,6 +47,7 @@ const GENERATED_NODE_NAMES: Array[String] = [
 	"FloorMesh",
 	"SwampFloorMesh",
 	"WaterFloorMesh",
+	"ArenaSandFloorMesh",
 	"CeilingMesh",
 	"WallMesh",
 	"DoorMesh",
@@ -76,6 +77,7 @@ var current_biome_id: String = BiomeConfig.DEFAULT_BIOME_ID
 var last_default_floor_quad_count: int = 0
 var last_swamp_floor_quad_count: int = 0
 var last_water_floor_quad_count: int = 0
+var last_arena_sand_floor_quad_count: int = 0
 var last_wall_quad_count: int = 0
 var last_door_height: float = 0.0
 var last_modular_plan: Dictionary = {}
@@ -99,6 +101,7 @@ var _local_asset_registry: AssetRegistry = null
 var floor_mesh_instance: MeshInstance3D
 var swamp_floor_mesh_instance: MeshInstance3D
 var water_floor_mesh_instance: MeshInstance3D
+var arena_sand_floor_mesh_instance: MeshInstance3D
 var ceiling_mesh_instance: MeshInstance3D
 var wall_mesh_instance: MeshInstance3D
 var door_mesh_instance: MeshInstance3D
@@ -291,6 +294,7 @@ func build_floor(floor_id: int) -> void:
 	_current_biome_trim_pbr_path = modular_cfg.pbr_trim_base_path.strip_edges()
 	var use_modular_edges: bool = modular_cfg.use_modular_edges
 	var modular_wall_meshes: Array[Mesh] = []
+	var modular_grate_wall_mesh: Mesh = null
 	var modular_tree_meshes: Array[Mesh] = []
 	var modular_corner_meshes: Array[Mesh] = []
 	var modular_canopy_meshes: Array[Mesh] = []
@@ -302,6 +306,8 @@ func build_floor(floor_id: int) -> void:
 	if use_modular_edges:
 		if modular_cfg.enable_modular_walls:
 			modular_wall_meshes = _resolve_module_meshes(modular_cfg.modular_wall_paths, _modular_wall_mesh_overrides)
+			if not modular_cfg.modular_grate_wall_path.is_empty():
+				modular_grate_wall_mesh = _get_asset_registry().load_static_module_mesh(modular_cfg.modular_grate_wall_path)
 		if modular_cfg.enable_modular_trees:
 			modular_tree_meshes = _resolve_module_meshes(modular_cfg.modular_tree_paths, _modular_tree_mesh_overrides)
 		if modular_cfg.enable_modular_corners:
@@ -338,6 +344,7 @@ func build_floor(floor_id: int) -> void:
 	var floor_st: SurfaceTool = SurfaceTool.new()
 	var swamp_floor_st: SurfaceTool = SurfaceTool.new()
 	var water_floor_st: SurfaceTool = SurfaceTool.new()
+	var arena_sand_floor_st: SurfaceTool = SurfaceTool.new()
 	var ceiling_st: SurfaceTool = SurfaceTool.new()
 	var wall_st: SurfaceTool = SurfaceTool.new()
 	var door_st: SurfaceTool = SurfaceTool.new()
@@ -349,6 +356,7 @@ func build_floor(floor_id: int) -> void:
 	floor_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	swamp_floor_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	water_floor_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	arena_sand_floor_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	if not is_outdoor:
 		ceiling_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	wall_st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -367,6 +375,7 @@ func build_floor(floor_id: int) -> void:
 	var floor_quads: int = 0
 	var swamp_floor_quads: int = 0
 	var water_floor_quads: int = 0
+	var arena_sand_floor_quads: int = 0
 	var swamp_cells: Array[Vector2i] = []
 	var ceiling_quads: int = 0
 	var wall_quads: int = 0
@@ -402,7 +411,7 @@ func build_floor(floor_id: int) -> void:
 			var se_c: Vector3 = Vector3(x1, wall_h, z1)
 			var sw_c: Vector3 = Vector3(x0, wall_h, z1)
 
-			# 1. 바닥 쿼드 (노멀 +Y) — "swamp" / "water" 태그는 전용 바닥 메시로 완전 분리(동일 평면 중복 0개)
+			# 1. 바닥 쿼드 (노멀 +Y) — "swamp" / "water" / "arena_sand" 태그는 전용 바닥 메시로 완전 분리(동일 평면 중복 0개)
 			var surface_tag: String = MapData.get_surface_tag(pos, floor_id)
 			if surface_tag == "swamp":
 				_add_quad(swamp_floor_st, nw_f, ne_f, se_f, sw_f, Vector3.UP)
@@ -411,14 +420,29 @@ func build_floor(floor_id: int) -> void:
 			elif surface_tag == "water":
 				_add_quad(water_floor_st, nw_f, ne_f, se_f, sw_f, Vector3.UP)
 				water_floor_quads += 1
+			elif surface_tag == "arena_sand":
+				_add_quad(arena_sand_floor_st, nw_f, ne_f, se_f, sw_f, Vector3.UP)
+				arena_sand_floor_quads += 1
 			else:
 				_add_quad(floor_st, nw_f, ne_f, se_f, sw_f, Vector3.UP)
 				floor_quads += 1
 
-			# 2. 천장 쿼드 (실내 바이옴에서만 생성, 야외 시 하늘 개방)
+			# 2. 천장 쿼드 (실내 바이옴에서만 생성, 야외 시 하늘 개방; enable_arched_ceiling=true 시 배럴/교차 볼트 아치)
 			if not is_outdoor:
-				_add_quad(ceiling_st, sw_c, se_c, ne_c, nw_c, Vector3.DOWN)
-				ceiling_quads += 1
+				if modular_cfg.enable_arched_ceiling:
+					ceiling_quads += _add_arched_ceiling_tile(
+						ceiling_st,
+						pos,
+						floor_id,
+						cx,
+						cz,
+						wall_h,
+						modular_cfg.arched_ceiling_spring_y,
+						modular_cfg.arched_ceiling_segments
+					)
+				else:
+					_add_quad(ceiling_st, sw_c, se_c, ne_c, nw_c, Vector3.DOWN)
+					ceiling_quads += 1
 
 			# 3. 인접 4방향이 벽(1)이거나 맵 범위 밖일 때만 벽면 쿼드 생성 (모듈 벽 활성 시 해당 노출면 생략)
 			if MapData.is_wall(Vector2i(gx, gy - 1), floor_id) and not modular_edge_lookup.has(Vector3i(gx, gy, 0)):
@@ -448,6 +472,7 @@ func build_floor(floor_id: int) -> void:
 	last_default_floor_quad_count = floor_quads
 	last_swamp_floor_quad_count = swamp_floor_quads
 	last_water_floor_quad_count = water_floor_quads
+	last_arena_sand_floor_quad_count = arena_sand_floor_quads
 	last_wall_quad_count = wall_quads
 
 	# 5. 층별 이벤트(계단 단차 / 상호작용 표식) 바닥 메시 생성
@@ -494,6 +519,13 @@ func build_floor(floor_id: int) -> void:
 		water_floor_mesh_instance = _finalize_mesh_node("WaterFloorMesh", water_floor_st, water_floor_quads, water_mat)
 	else:
 		water_floor_mesh_instance = null
+	if arena_sand_floor_quads > 0:
+		var sand_mat: StandardMaterial3D = _resolve_pbr_sand_material(modular_cfg)
+		if sand_mat == null:
+			sand_mat = _create_biome_material(resolved_biome_id, "floor")
+		arena_sand_floor_mesh_instance = _finalize_mesh_node("ArenaSandFloorMesh", arena_sand_floor_st, arena_sand_floor_quads, sand_mat)
+	else:
+		arena_sand_floor_mesh_instance = null
 	if not is_outdoor:
 		var ceiling_mat: StandardMaterial3D = _resolve_pbr_ceiling_material(modular_cfg)
 		if ceiling_mat == null:
@@ -533,7 +565,8 @@ func build_floor(floor_id: int) -> void:
 				modular_canopy_meshes,
 				modular_base_prop_meshes,
 				modular_vault_rib_meshes,
-				swamp_cells
+				swamp_cells,
+				modular_grate_wall_mesh
 			)
 		else:
 			_build_outdoor_layer(floor_id, resolved_biome_id, biome)
@@ -547,10 +580,11 @@ func build_floor(floor_id: int) -> void:
 			modular_corner_meshes,
 			modular_canopy_meshes,
 			modular_base_prop_meshes,
-			modular_vault_rib_meshes
+			modular_vault_rib_meshes,
+			modular_grate_wall_mesh
 		)
-		if modular_cfg.lantern_lights_enabled and not modular_base_prop_meshes.is_empty():
-			_build_lantern_lights(modular_cfg, modular_plan)
+		if modular_cfg.lantern_lights_enabled:
+			_build_lantern_lights(floor_id, modular_cfg, modular_plan, not modular_base_prop_meshes.is_empty())
 		if not swamp_cells.is_empty():
 			_build_swamp_surface_effects(swamp_cells, modular_cfg)
 
@@ -573,6 +607,7 @@ func _clear_existing_meshes() -> void:
 	floor_mesh_instance = null
 	swamp_floor_mesh_instance = null
 	water_floor_mesh_instance = null
+	arena_sand_floor_mesh_instance = null
 	ceiling_mesh_instance = null
 	wall_mesh_instance = null
 	door_mesh_instance = null
@@ -590,6 +625,7 @@ func _clear_existing_meshes() -> void:
 	last_default_floor_quad_count = 0
 	last_swamp_floor_quad_count = 0
 	last_water_floor_quad_count = 0
+	last_arena_sand_floor_quad_count = 0
 	last_wall_quad_count = 0
 	last_door_height = 0.0
 	last_modular_plan = {}
@@ -668,6 +704,32 @@ func _resolve_pbr_trim_material(modular_cfg: BiomeConfig) -> StandardMaterial3D:
 	})
 
 
+func _resolve_pbr_grate_material(modular_cfg: BiomeConfig) -> StandardMaterial3D:
+	if modular_cfg == null or modular_cfg.pbr_grate_base_path.is_empty():
+		return null
+	return _get_asset_registry().load_pbr_material({
+		"base_path": modular_cfg.pbr_grate_base_path,
+		"normal_scale": modular_cfg.pbr_normal_scale,
+		"use_triplanar": false,
+		"uv1_scale": Vector3.ONE,
+		"metallic": 0.64,
+		"cull_mode": BaseMaterial3D.CULL_DISABLED,
+	})
+
+
+func _resolve_pbr_sand_material(modular_cfg: BiomeConfig) -> StandardMaterial3D:
+	if modular_cfg == null or modular_cfg.pbr_sand_base_path.is_empty():
+		return null
+	return _get_asset_registry().load_pbr_material({
+		"base_path": modular_cfg.pbr_sand_base_path,
+		"normal_scale": modular_cfg.pbr_normal_scale,
+		"use_triplanar": false,
+		"uv1_scale": Vector3.ONE,
+		"metallic": 0.0,
+		"cull_mode": BaseMaterial3D.CULL_DISABLED,
+	})
+
+
 func _resolve_pbr_tree_bark_material(modular_cfg: BiomeConfig) -> StandardMaterial3D:
 	if modular_cfg == null or modular_cfg.pbr_tree_bark_base_path.is_empty():
 		return null
@@ -741,7 +803,8 @@ func _build_modular_outdoor_layer(
 	canopy_meshes: Array[Mesh],
 	base_prop_meshes: Array[Mesh],
 	vault_rib_meshes: Array[Mesh],
-	swamp_cells: Array[Vector2i]
+	swamp_cells: Array[Vector2i],
+	grate_wall_mesh: Mesh = null
 ) -> void:
 	_build_modular_props_container(
 		floor_id,
@@ -752,10 +815,11 @@ func _build_modular_outdoor_layer(
 		corner_meshes,
 		canopy_meshes,
 		base_prop_meshes,
-		vault_rib_meshes
+		vault_rib_meshes,
+		grate_wall_mesh
 	)
-	if modular_cfg.lantern_lights_enabled and not base_prop_meshes.is_empty():
-		_build_lantern_lights(modular_cfg, modular_plan)
+	if modular_cfg.lantern_lights_enabled:
+		_build_lantern_lights(floor_id, modular_cfg, modular_plan, not base_prop_meshes.is_empty())
 
 	var has_modular_trees: bool = modular_cfg.enable_modular_trees and (not tree_meshes.is_empty())
 	if not has_modular_trees:
@@ -786,11 +850,14 @@ func _build_modular_props_container(
 	corner_meshes: Array[Mesh],
 	canopy_meshes: Array[Mesh],
 	base_prop_meshes: Array[Mesh],
-	vault_rib_meshes: Array[Mesh] = []
+	vault_rib_meshes: Array[Mesh] = [],
+	grate_wall_mesh: Mesh = null
 ) -> void:
 	var has_modular_canopy: bool = (not tree_meshes.is_empty()) and (not canopy_meshes.is_empty())
 	var vault_ribs: Array = modular_plan.get("vault_ribs", []) as Array
 	var has_vault_ribs: bool = (not vault_rib_meshes.is_empty()) and (not vault_ribs.is_empty())
+	var grate_walls: Array = modular_plan.get("grate_walls", []) as Array
+	var has_grate_walls: bool = (grate_wall_mesh != null) and (not grate_walls.is_empty())
 	if (
 		wall_meshes.is_empty()
 		and tree_meshes.is_empty()
@@ -798,6 +865,7 @@ func _build_modular_props_container(
 		and base_prop_meshes.is_empty()
 		and not has_modular_canopy
 		and not has_vault_ribs
+		and not has_grate_walls
 	):
 		return
 
@@ -805,14 +873,29 @@ func _build_modular_props_container(
 	var rock_pbr_mat: StandardMaterial3D = _resolve_pbr_wall_rock_material(modular_cfg)
 	var trim_pbr_mat: StandardMaterial3D = _resolve_pbr_trim_material(modular_cfg)
 	var arch_trim_mat: StandardMaterial3D = trim_pbr_mat if trim_pbr_mat != null else rock_pbr_mat
+	var grate_pbr_mat: StandardMaterial3D = _resolve_pbr_grate_material(modular_cfg)
 	var bark_pbr_mat: StandardMaterial3D = _resolve_pbr_tree_bark_material(modular_cfg)
 
 	if not wall_meshes.is_empty():
 		var walls_root: Node3D = Node3D.new()
 		walls_root.name = "ModularWalls"
 		root.add_child(walls_root)
-		var edges: Array = modular_plan.get("edges", []) as Array
+		var edges: Array = (modular_plan.get("edges", []) as Array).duplicate()
+		if not has_grate_walls and not grate_walls.is_empty():
+			edges.append_array(grate_walls)
 		_populate_modular_multimeshes(walls_root, edges, wall_meshes, rock_pbr_mat, trim_pbr_mat)
+
+	if has_grate_walls:
+		var grate_root: Node3D = Node3D.new()
+		grate_root.name = "ModularGrateWalls"
+		root.add_child(grate_root)
+		var styled_grate_mesh: Mesh = _build_keyword_pbr_mesh(
+			grate_wall_mesh,
+			rock_pbr_mat,
+			arch_trim_mat,
+			grate_pbr_mat
+		)
+		_populate_modular_multimeshes(grate_root, grate_walls, [styled_grate_mesh] as Array[Mesh])
 
 	if not tree_meshes.is_empty():
 		var trees_root: Node3D = Node3D.new()
@@ -850,40 +933,78 @@ func _build_modular_props_container(
 		_populate_modular_multimeshes(vault_root, vault_ribs, vault_rib_meshes, arch_trim_mat)
 
 
-func _build_lantern_lights(modular_cfg: BiomeConfig, modular_plan: Dictionary) -> void:
+func _build_keyword_pbr_mesh(
+	source_mesh: Mesh,
+	rock_mat: Material,
+	trim_mat: Material,
+	grate_mat: Material
+) -> Mesh:
+	if source_mesh == null:
+		return null
+	var dup_mesh: Mesh = source_mesh.duplicate() as Mesh
+	if dup_mesh == null:
+		return source_mesh
+	for s_idx: int in range(dup_mesh.get_surface_count()):
+		var orig_mat: Material = dup_mesh.surface_get_material(s_idx)
+		var mat_name: String = orig_mat.resource_name.strip_edges().to_lower() if orig_mat != null else ""
+		if _contains_any_keyword(mat_name, ["glow", "interior", "cavity"]):
+			continue
+		if _contains_any_keyword(mat_name, ["iron", "grate", "bar"]):
+			if grate_mat != null:
+				dup_mesh.surface_set_material(s_idx, grate_mat)
+		elif _contains_any_keyword(mat_name, ["trim", "frame"]):
+			if trim_mat != null:
+				dup_mesh.surface_set_material(s_idx, trim_mat)
+			elif rock_mat != null:
+				dup_mesh.surface_set_material(s_idx, rock_mat)
+		else:
+			if rock_mat != null:
+				dup_mesh.surface_set_material(s_idx, rock_mat)
+	return dup_mesh
+
+
+func _build_lantern_lights(
+	floor_id: int,
+	modular_cfg: BiomeConfig,
+	modular_plan: Dictionary,
+	has_edge_prop_meshes: bool = true
+) -> void:
 	var max_count: int = clampi(modular_cfg.lantern_light_max_count, 0, 64)
 	if max_count <= 0:
 		return
-	var edge_props: Array = modular_plan.get("edge_props", []) as Array
-	if edge_props.is_empty():
-		return
 
-	var stride: int = maxi(modular_cfg.lantern_light_stride, 1)
 	var lights_root: Node3D = Node3D.new()
 	lights_root.name = "LanternLights"
-
 	var spawned: int = 0
-	for idx: int in range(edge_props.size()):
-		if idx % stride != 0:
-			continue
-		if spawned >= max_count:
-			break
-		var ep_raw: Variant = edge_props[idx]
-		if not (ep_raw is Dictionary):
-			continue
-		var ep_xf: Transform3D = (ep_raw as Dictionary).get("xf", Transform3D.IDENTITY) as Transform3D
-		var light_pos: Vector3 = ep_xf * Vector3(0.0, 0.02, -0.18)
 
-		var light: OmniLight3D = OmniLight3D.new()
-		light.name = "LanternLight_%02d" % spawned
-		light.position = light_pos
-		light.light_color = modular_cfg.lantern_light_color
-		light.light_energy = modular_cfg.lantern_light_energy
-		light.omni_range = modular_cfg.lantern_light_range
-		light.omni_attenuation = 1.35
-		light.shadow_enabled = false
-		lights_root.add_child(light)
-		spawned += 1
+	if has_edge_prop_meshes:
+		var edge_props: Array = modular_plan.get("edge_props", []) as Array
+		if edge_props.is_empty():
+			lights_root.free()
+			return
+
+		var stride: int = maxi(modular_cfg.lantern_light_stride, 1)
+		for idx: int in range(edge_props.size()):
+			if idx % stride != 0:
+				continue
+			if spawned >= max_count:
+				break
+			var ep_raw: Variant = edge_props[idx]
+			if not (ep_raw is Dictionary):
+				continue
+			var ep_xf: Transform3D = (ep_raw as Dictionary).get("xf", Transform3D.IDENTITY) as Transform3D
+			var light_pos: Vector3 = ep_xf * Vector3(0.0, 0.02, -0.18)
+			_spawn_lantern_omni(
+				lights_root,
+				spawned,
+				light_pos,
+				modular_cfg.lantern_light_color,
+				modular_cfg.lantern_light_energy,
+				modular_cfg.lantern_light_range
+			)
+			spawned += 1
+	else:
+		spawned = _populate_wall_based_lantern_lights(floor_id, lights_root, modular_cfg, modular_plan, max_count)
 
 	if spawned == 0:
 		lights_root.free()
@@ -891,6 +1012,230 @@ func _build_lantern_lights(modular_cfg: BiomeConfig, modular_plan: Dictionary) -
 
 	add_child(lights_root)
 	lantern_lights_root = lights_root
+
+
+func _spawn_lantern_omni(
+	parent: Node3D,
+	index: int,
+	light_pos: Vector3,
+	color: Color,
+	energy: float,
+	omni_range: float,
+	attenuation: float = 1.35
+) -> void:
+	var light: OmniLight3D = OmniLight3D.new()
+	light.name = "LanternLight_%02d" % index
+	light.position = light_pos
+	light.light_color = color
+	light.light_energy = energy
+	light.omni_range = omni_range
+	light.omni_attenuation = attenuation
+	light.shadow_enabled = false
+	parent.add_child(light)
+
+
+func _is_light_position_clear(cand: Vector3, placed: Array[Vector3], min_dist: float = 0.5) -> bool:
+	for existing: Vector3 in placed:
+		if existing.distance_to(cand) < min_dist:
+			return false
+	return true
+
+
+func _is_straight_corridor_tile(p: Vector2i, floor_id: int) -> int:
+	# 1 = N-S 통로 (동·서 벽), 2 = E-W 통로 (북·남 벽), 0 = 교차부/홀/기타
+	var ns_walls: bool = (
+		MapData.is_wall(Vector2i(p.x, p.y - 1), floor_id)
+		and MapData.is_wall(Vector2i(p.x, p.y + 1), floor_id)
+	)
+	var ew_walls: bool = (
+		MapData.is_wall(Vector2i(p.x - 1, p.y), floor_id)
+		and MapData.is_wall(Vector2i(p.x + 1, p.y), floor_id)
+	)
+	if ew_walls and not ns_walls:
+		return 1
+	if ns_walls and not ew_walls:
+		return 2
+	return 0
+
+
+func _tile_or_neighbor_has_surface_tag(p: Vector2i, floor_id: int, target_tag: String) -> bool:
+	if MapData.get_surface_tag(p, floor_id) == target_tag:
+		return true
+	for d: Vector2i in MapData.DIR_VECTORS:
+		if MapData.get_surface_tag(p + d, floor_id) == target_tag:
+			return true
+	return false
+
+
+func _populate_wall_based_lantern_lights(
+	floor_id: int,
+	lights_root: Node3D,
+	modular_cfg: BiomeConfig,
+	modular_plan: Dictionary,
+	max_count: int
+) -> int:
+	var placed: Array[Vector3] = []
+	var spawned: int = 0
+	var half: float = tile_size * 0.5
+	var inset: float = clampf(modular_cfg.lantern_light_corridor_inset, 0.05, half - 0.05)
+	var wall_offset: float = half - inset
+	var light_y: float = modular_cfg.lantern_light_height
+	var stride: int = maxi(modular_cfg.lantern_light_stride, 1)
+	var ground: Array = modular_plan.get("ground", []) as Array
+	var entrance_tiles: Dictionary = {}
+	var entrance_parity: int = -1
+
+	# 1. 모래 입구 강조 광원 2개 우선 배정 (arena_sand 영역 진입 열린 경계 좌우 벽)
+	if modular_cfg.lantern_light_entrance_energy > 0.0:
+		for cell_raw: Variant in ground:
+			if spawned >= max_count:
+				break
+			if not (cell_raw is Vector2i):
+				continue
+			var p: Vector2i = cell_raw as Vector2i
+			var corr_axis: int = _is_straight_corridor_tile(p, floor_id)
+			if corr_axis == 0:
+				continue
+			var open_dirs: Array[Vector2i] = []
+			if corr_axis == 1:
+				open_dirs = [Vector2i(0, -1), Vector2i(0, 1)]
+			else:
+				open_dirs = [Vector2i(-1, 0), Vector2i(1, 0)]
+			var is_sand_entrance: bool = false
+			for od: Vector2i in open_dirs:
+				var nb: Vector2i = p + od
+				if not MapData.is_walkable(nb, floor_id):
+					continue
+				if _is_straight_corridor_tile(nb, floor_id) == 0 and _tile_or_neighbor_has_surface_tag(nb, floor_id, "arena_sand"):
+					is_sand_entrance = true
+					break
+			if not is_sand_entrance:
+				continue
+
+			entrance_tiles[p] = true
+			if entrance_parity < 0:
+				entrance_parity = posmod(p.x + p.y, stride)
+			var wc: Vector3 = MapData.grid_to_world(p, tile_size, 0.0)
+			var pair_positions: Array[Vector3] = []
+			if corr_axis == 1:
+				pair_positions.append(Vector3(wc.x - wall_offset, light_y, wc.z))
+				pair_positions.append(Vector3(wc.x + wall_offset, light_y, wc.z))
+			else:
+				pair_positions.append(Vector3(wc.x, light_y, wc.z - wall_offset))
+				pair_positions.append(Vector3(wc.x, light_y, wc.z + wall_offset))
+			for lpos: Vector3 in pair_positions:
+				if spawned >= max_count:
+					break
+				if not _is_light_position_clear(lpos, placed, 0.5):
+					continue
+				_spawn_lantern_omni(
+					lights_root,
+					spawned,
+					lpos,
+					modular_cfg.lantern_light_color,
+					modular_cfg.lantern_light_entrance_energy,
+					modular_cfg.lantern_light_entrance_range,
+					0.95
+				)
+				placed.append(lpos)
+				spawned += 1
+
+	# 2. 직선 통로 벽면 0.32m 안쪽, 4.0m(stride=2) 간격 좌우 교대 배치
+	var corridor_parity: int = entrance_parity if entrance_parity >= 0 else 0
+	var alt_side: int = 0
+	for cell_raw: Variant in ground:
+		if spawned >= max_count:
+			break
+		if not (cell_raw is Vector2i):
+			continue
+		var p: Vector2i = cell_raw as Vector2i
+		if entrance_tiles.has(p):
+			continue
+		var corr_axis: int = _is_straight_corridor_tile(p, floor_id)
+		if corr_axis == 0:
+			continue
+		if posmod(p.x + p.y, stride) != corridor_parity:
+			continue
+		var wc: Vector3 = MapData.grid_to_world(p, tile_size, 0.0)
+		var side_sign: float = -1.0 if (alt_side % 2 == 0) else 1.0
+		var lpos: Vector3 = (
+			Vector3(wc.x + side_sign * wall_offset, light_y, wc.z)
+			if corr_axis == 1
+			else Vector3(wc.x, light_y, wc.z + side_sign * wall_offset)
+		)
+		alt_side += 1
+		if not _is_light_position_clear(lpos, placed, 0.5):
+			continue
+		_spawn_lantern_omni(
+			lights_root,
+			spawned,
+			lpos,
+			modular_cfg.lantern_light_color,
+			modular_cfg.lantern_light_energy,
+			modular_cfg.lantern_light_range,
+			0.95
+		)
+		placed.append(lpos)
+		spawned += 1
+
+	# 3. 경기장 모래 구역(arena_sand) 상단 조명 (아치 너머 밝은 모래 바닥 시선 유도, 예산 내 배치)
+	var sand_cells: Array[Vector2i] = []
+	for cell_raw: Variant in ground:
+		if cell_raw is Vector2i and MapData.get_surface_tag(cell_raw as Vector2i, floor_id) == "arena_sand":
+			sand_cells.append(cell_raw as Vector2i)
+	if not sand_cells.is_empty():
+		var sand_y: float = maxf(modular_cfg.indoor_ceiling_height - 0.36, light_y)
+		for sp: Vector2i in sand_cells:
+			if spawned >= max_count:
+				break
+			if posmod(sp.x, 2) != 1 or posmod(sp.y, 2) != 0:
+				continue
+			var swc: Vector3 = MapData.grid_to_world(sp, tile_size, 0.0)
+			var spos: Vector3 = Vector3(swc.x, sand_y, swc.z)
+			if not _is_light_position_clear(spos, placed, 1.8):
+				continue
+			_spawn_lantern_omni(
+				lights_root,
+				spawned,
+				spos,
+				modular_cfg.lantern_light_color,
+				modular_cfg.lantern_light_energy,
+				modular_cfg.lantern_light_range,
+				0.85
+			)
+			placed.append(spos)
+			spawned += 1
+
+	# 4. 경기장 홀 외곽 벽면 보조 국소 광원 (입구 인접 제외, stride 간격, 총합 max_count 이하)
+	var all_edges: Array = modular_plan.get("edges", []) as Array
+	for edge_raw: Variant in all_edges:
+		if spawned >= max_count:
+			break
+		if not (edge_raw is Dictionary):
+			continue
+		var edge: Dictionary = edge_raw as Dictionary
+		var p: Vector2i = edge.get("p", Vector2i.ZERO) as Vector2i
+		if entrance_tiles.has(p) or _is_straight_corridor_tile(p, floor_id) != 0:
+			continue
+		if posmod(p.x + p.y, stride) != 0:
+			continue
+		var xf: Transform3D = edge.get("xf", Transform3D.IDENTITY) as Transform3D
+		var lpos: Vector3 = xf * Vector3(0.0, light_y, -inset)
+		if not _is_light_position_clear(lpos, placed, 2.2):
+			continue
+		_spawn_lantern_omni(
+			lights_root,
+			spawned,
+			lpos,
+			modular_cfg.lantern_light_color,
+			modular_cfg.lantern_light_energy,
+			modular_cfg.lantern_light_range,
+			0.95
+		)
+		placed.append(lpos)
+		spawned += 1
+
+	return spawned
 
 
 func _compute_canopy_y_for_tree(
@@ -2365,6 +2710,231 @@ func _add_box_no_bottom(st: SurfaceTool, min_p: Vector3, max_p: Vector3) -> int:
 	_add_quad(st, Vector3(x0, y1, z0), Vector3(x0, y1, z1), Vector3(x0, y0, z1), Vector3(x0, y0, z0), Vector3.LEFT)
 
 	return 5
+
+
+func _add_arched_ceiling_tile(
+	st: SurfaceTool,
+	pos: Vector2i,
+	floor_id: int,
+	cx: float,
+	cz: float,
+	ceil_h: float,
+	spring_y: float,
+	segments: int
+) -> int:
+	var half: float = tile_size * 0.5
+	var rise: float = maxf(ceil_h - spring_y, 0.01)
+	var segs: int = clampi(segments, 4, 32)
+	var uv_unit: float = 2.0
+
+	var ns_walls: bool = (
+		MapData.is_wall(Vector2i(pos.x, pos.y - 1), floor_id)
+		and MapData.is_wall(Vector2i(pos.x, pos.y + 1), floor_id)
+	)
+	var ew_walls: bool = (
+		MapData.is_wall(Vector2i(pos.x - 1, pos.y), floor_id)
+		and MapData.is_wall(Vector2i(pos.x + 1, pos.y), floor_id)
+	)
+
+	var offsets: PackedFloat32Array = PackedFloat32Array()
+	var heights: PackedFloat32Array = PackedFloat32Array()
+	var arcs: PackedFloat32Array = PackedFloat32Array()
+	var cos_vals: PackedFloat32Array = PackedFloat32Array()
+	var sin_vals: PackedFloat32Array = PackedFloat32Array()
+	offsets.resize(segs + 1)
+	heights.resize(segs + 1)
+	arcs.resize(segs + 1)
+	cos_vals.resize(segs + 1)
+	sin_vals.resize(segs + 1)
+
+	var cum_arc: float = 0.0
+	for i: int in range(segs + 1):
+		var theta: float = (PI * float(i)) / float(segs)
+		var ct: float = cos(theta)
+		var st_v: float = sin(theta)
+		var off: float = -half * ct
+		var hy: float = spring_y + rise * st_v
+		offsets[i] = off
+		heights[i] = hy
+		cos_vals[i] = ct
+		sin_vals[i] = st_v
+		if i > 0:
+			var dx: float = offsets[i] - offsets[i - 1]
+			var dy: float = heights[i] - heights[i - 1]
+			cum_arc += sqrt(dx * dx + dy * dy)
+		arcs[i] = cum_arc
+
+	# 1. 남북 직선 통로 (동·서 벽): X축 아치 배럴 볼트, Z축 진행
+	if ew_walls and not ns_walls:
+		var v_prog: float = tile_size / uv_unit
+		var z0: float = cz - half
+		var z1: float = cz + half
+		for i: int in range(segs):
+			var n0: Vector3 = Vector3(rise * cos_vals[i], -half * sin_vals[i], 0.0).normalized()
+			var n1: Vector3 = Vector3(rise * cos_vals[i + 1], -half * sin_vals[i + 1], 0.0).normalized()
+			var u0: float = arcs[i] / uv_unit
+			var u1: float = arcs[i + 1] / uv_unit
+			var p_sw: Vector3 = Vector3(cx + offsets[i], heights[i], z1)
+			var p_se: Vector3 = Vector3(cx + offsets[i + 1], heights[i + 1], z1)
+			var p_ne: Vector3 = Vector3(cx + offsets[i + 1], heights[i + 1], z0)
+			var p_nw: Vector3 = Vector3(cx + offsets[i], heights[i], z0)
+			_add_smooth_tri(st, p_sw, p_se, p_ne, n0, n1, n1, Vector2(u0, v_prog), Vector2(u1, v_prog), Vector2(u1, 0.0))
+			_add_smooth_tri(st, p_sw, p_ne, p_nw, n0, n1, n0, Vector2(u0, v_prog), Vector2(u1, 0.0), Vector2(u0, 0.0))
+		return segs
+
+	# 2. 동서 직선 통로 (북·남 벽): Z축 아치 배럴 볼트, X축 진행
+	if ns_walls and not ew_walls:
+		var u_prog: float = tile_size / uv_unit
+		var x0: float = cx - half
+		var x1: float = cx + half
+		for i: int in range(segs):
+			var n0: Vector3 = Vector3(0.0, -half * sin_vals[i], rise * cos_vals[i]).normalized()
+			var n1: Vector3 = Vector3(0.0, -half * sin_vals[i + 1], rise * cos_vals[i + 1]).normalized()
+			var v0: float = arcs[i] / uv_unit
+			var v1: float = arcs[i + 1] / uv_unit
+			var p_sw: Vector3 = Vector3(x0, heights[i + 1], cz + offsets[i + 1])
+			var p_se: Vector3 = Vector3(x1, heights[i + 1], cz + offsets[i + 1])
+			var p_ne: Vector3 = Vector3(x1, heights[i], cz + offsets[i])
+			var p_nw: Vector3 = Vector3(x0, heights[i], cz + offsets[i])
+			_add_smooth_tri(st, p_sw, p_se, p_ne, n1, n1, n0, Vector2(0.0, v1), Vector2(u_prog, v1), Vector2(u_prog, v0))
+			_add_smooth_tri(st, p_sw, p_ne, p_nw, n1, n0, n0, Vector2(0.0, v1), Vector2(u_prog, v0), Vector2(0.0, v0))
+		return segs
+
+	# 3. 교차부 및 홀 타일: 벽면·직선 통로 접합면만 아치 곡면으로 빈틈없이 연결하고 개방 홀 내부는 2.56m 천장 유지
+	var n_wall: bool = MapData.is_wall(Vector2i(pos.x, pos.y - 1), floor_id)
+	var s_wall: bool = MapData.is_wall(Vector2i(pos.x, pos.y + 1), floor_id)
+	var w_wall: bool = MapData.is_wall(Vector2i(pos.x - 1, pos.y), floor_id)
+	var e_wall: bool = MapData.is_wall(Vector2i(pos.x + 1, pos.y), floor_id)
+
+	var n_corr: bool = (not n_wall) and (_is_straight_corridor_tile(Vector2i(pos.x, pos.y - 1), floor_id) == 1)
+	var s_corr: bool = (not s_wall) and (_is_straight_corridor_tile(Vector2i(pos.x, pos.y + 1), floor_id) == 1)
+	var w_corr: bool = (not w_wall) and (_is_straight_corridor_tile(Vector2i(pos.x - 1, pos.y), floor_id) == 2)
+	var e_corr: bool = (not e_wall) and (_is_straight_corridor_tile(Vector2i(pos.x + 1, pos.y), floor_id) == 2)
+
+	if not (n_wall or s_wall or w_wall or e_wall or n_corr or s_corr or w_corr or e_corr):
+		var uv_tile: float = tile_size / uv_unit
+		_add_quad(
+			st,
+			Vector3(cx - half, ceil_h, cz + half),
+			Vector3(cx + half, ceil_h, cz + half),
+			Vector3(cx + half, ceil_h, cz - half),
+			Vector3(cx - half, ceil_h, cz - half),
+			Vector3.DOWN,
+			Vector2(uv_tile, uv_tile)
+		)
+		return 1
+
+	var half_segs: int = segs / 2
+	var grid_y: PackedFloat32Array = PackedFloat32Array()
+	var row_stride: int = segs + 1
+	grid_y.resize(row_stride * row_stride)
+
+	for j: int in range(row_stride):
+		var y_v: float = heights[j]
+		for i: int in range(row_stride):
+			var y_u: float = heights[i]
+			var y_val: float = ceil_h
+			if w_wall and i < half_segs:
+				y_val = minf(y_val, y_u)
+			if e_wall and i > half_segs:
+				y_val = minf(y_val, y_u)
+			if n_wall and j < half_segs:
+				y_val = minf(y_val, y_v)
+			if s_wall and j > half_segs:
+				y_val = minf(y_val, y_v)
+			if n_corr and j < half_segs:
+				y_val = minf(y_val, maxf(y_u, y_v))
+			if s_corr and j > half_segs:
+				y_val = minf(y_val, maxf(y_u, y_v))
+			if w_corr and i < half_segs:
+				y_val = minf(y_val, maxf(y_u, y_v))
+			if e_corr and i > half_segs:
+				y_val = minf(y_val, maxf(y_u, y_v))
+			grid_y[j * row_stride + i] = y_val
+
+	for j: int in range(segs):
+		for i: int in range(segs):
+			var p_nw: Vector3 = Vector3(cx + offsets[i], grid_y[j * row_stride + i], cz + offsets[j])
+			var p_ne: Vector3 = Vector3(cx + offsets[i + 1], grid_y[j * row_stride + i + 1], cz + offsets[j])
+			var p_se: Vector3 = Vector3(cx + offsets[i + 1], grid_y[(j + 1) * row_stride + i + 1], cz + offsets[j + 1])
+			var p_sw: Vector3 = Vector3(cx + offsets[i], grid_y[(j + 1) * row_stride + i], cz + offsets[j + 1])
+
+			var use_nw_se_split: bool = (i < half_segs and j < half_segs) or (i >= half_segs and j >= half_segs)
+			if use_nw_se_split:
+				_emit_vault_tri(st, p_sw, p_se, p_nw, i, j + 1, i + 1, j + 1, i, j, half, uv_unit, offsets, arcs)
+				_emit_vault_tri(st, p_nw, p_se, p_ne, i, j, i + 1, j + 1, i + 1, j, half, uv_unit, offsets, arcs)
+			else:
+				_emit_vault_tri(st, p_sw, p_se, p_ne, i, j + 1, i + 1, j + 1, i + 1, j, half, uv_unit, offsets, arcs)
+				_emit_vault_tri(st, p_sw, p_ne, p_nw, i, j + 1, i + 1, j, i, j, half, uv_unit, offsets, arcs)
+	return segs * segs
+
+
+func _emit_vault_tri(
+	st: SurfaceTool,
+	pa: Vector3,
+	pb: Vector3,
+	pc: Vector3,
+	ia: int,
+	ja: int,
+	ib: int,
+	jb: int,
+	ic: int,
+	jc: int,
+	half: float,
+	uv_unit: float,
+	offsets: PackedFloat32Array,
+	arcs: PackedFloat32Array
+) -> void:
+	# CW 앞면 법선 = (pc - pa).cross(pb - pa) (실내 천장 하향 법선)
+	var face_n: Vector3 = (pc - pa).cross(pb - pa)
+	if face_n.length_squared() > 1e-10:
+		face_n = face_n.normalized()
+	else:
+		face_n = Vector3.DOWN
+
+	var use_x_arc: bool = absf(face_n.x) >= absf(face_n.z)
+	var uva: Vector2
+	var uvb: Vector2
+	var uvc: Vector2
+	if absf(face_n.x) < 0.05 and absf(face_n.z) < 0.05:
+		uva = Vector2((offsets[ia] + half) / uv_unit, (offsets[ja] + half) / uv_unit)
+		uvb = Vector2((offsets[ib] + half) / uv_unit, (offsets[jb] + half) / uv_unit)
+		uvc = Vector2((offsets[ic] + half) / uv_unit, (offsets[jc] + half) / uv_unit)
+	elif use_x_arc:
+		uva = Vector2(arcs[ia] / uv_unit, (offsets[ja] + half) / uv_unit)
+		uvb = Vector2(arcs[ib] / uv_unit, (offsets[jb] + half) / uv_unit)
+		uvc = Vector2(arcs[ic] / uv_unit, (offsets[jc] + half) / uv_unit)
+	else:
+		uva = Vector2((offsets[ia] + half) / uv_unit, arcs[ja] / uv_unit)
+		uvb = Vector2((offsets[ib] + half) / uv_unit, arcs[jb] / uv_unit)
+		uvc = Vector2((offsets[ic] + half) / uv_unit, arcs[jc] / uv_unit)
+
+	_add_smooth_tri(st, pa, pb, pc, face_n, face_n, face_n, uva, uvb, uvc)
+
+
+func _add_smooth_tri(
+	st: SurfaceTool,
+	pa: Vector3,
+	pb: Vector3,
+	pc: Vector3,
+	na: Vector3,
+	nb: Vector3,
+	nc: Vector3,
+	uva: Vector2,
+	uvb: Vector2,
+	uvc: Vector2
+) -> void:
+	st.set_normal(na)
+	st.set_uv(uva)
+	st.add_vertex(pa)
+
+	st.set_normal(nb)
+	st.set_uv(uvb)
+	st.add_vertex(pb)
+
+	st.set_normal(nc)
+	st.set_uv(uvc)
+	st.add_vertex(pc)
 
 
 func _add_quad(
